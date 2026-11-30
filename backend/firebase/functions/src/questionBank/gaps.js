@@ -37,6 +37,8 @@ const REASON_GROUPS = Object.freeze({
   none_suitable: "none_suitable",
   check_disagreed: "answer_check",
   answer_unconfirmed: "answer_check",
+  // RES-137: no clean worked solution could be printed for the question.
+  working_unclear: "answer_check",
   crop_unfit: "crop_unfit",
   // RES-136: the tutor's request named the exact diagram, so it was drawn.
   tutor_specified: "tutor_specified",

@@ -671,7 +671,8 @@ describe("question bank fill: diagram first", () => {
         searches.push(search);
         const query = {
           where: (...args) => { search.where.push(args); return query; },
-          findNearest: () => ({ get: async () => {
+          findNearest: (options) => ({ get: async () => {
+            search.nearest = options.limit;
             const typed = search.where.some(([field]) => field === "diagramType");
             if (typed && typeError) throw new Error("index missing");
             return { docs: typed ? docs("type", ofType, "parabola") : docs("near", nearest, "other_curve") };
@@ -700,6 +701,22 @@ describe("question bank fill: diagram first", () => {
       await applyQuestionBank({ job, parsed: parabolaSheet(), ...env, embed, logger: {} });
       assert.equal(env.searches.length, 2);
       assert.deepEqual(env.searches.map((s) => s.where.filter(([field]) => field === "diagramType").map(([, , value]) => value)), [[], ["parabola"]]);
+    });
+
+    // RES-138: when the nearest questions are already of the slot's type,
+    // both searches used to return the same sixteen.
+    it("reads further down the ranking in the diagram-type search than in the wording search", async () => {
+      const env = typedBank({ choose: pickFirst });
+      await applyQuestionBank({ job, parsed: parabolaSheet(), ...env, embed, logger: {} });
+      assert.deepEqual(env.searches.map((s) => s.nearest), [320, 480]);
+    });
+
+    it("tells the writer not to ask for what the diagram prints, and to use its letters (RES-138)", async () => {
+      const env = typedBank({ choose: pickFirst });
+      await applyQuestionBank({ job, parsed: parabolaSheet(), ...env, embed, logger: {} });
+      const prompt = chooseCalls(env)[0].userMessage.at(-1).text;
+      assert.match(prompt, /must use the diagram's own letters and axis names/);
+      assert.match(prompt, /must not ask for anything the diagram prints \(if the coordinates of an intersection or the size of an angle are printed, ask for something else the diagram supports\), nor ask the student to draw something already drawn/);
     });
 
     it("embeds a slot's brief once for both searches", async () => {
@@ -817,12 +834,19 @@ describe("question bank fill: diagram first", () => {
     });
   });
 
-  it("retries a refused call once, then leaves the slot to be drawn", async () => {
+  it("retries a refused call once, then looks at other crops, and draws only when every look is refused", async () => {
     const once = sharedBank({ choose: pickFirst, refuse: 1 });
     const filled = await applyQuestionBank({ job, parsed: worksheet(1), ...once, embed, logger: {} });
     assert.equal(filled.used.length, 1, "the second attempt goes through");
-    const twice = sharedBank({ choose: pickFirst, refuse: 2 });
-    const drawn = await applyQuestionBank({ job, parsed: worksheet(1), ...twice, embed, logger: {} });
+    assert.equal(filled.used[0].looks, undefined);
+    // RES-138: two refusals cost the look, not the slot.
+    const twice = sharedBank({ choose: pickFirst, refuse: 2, crops: 8 });
+    const second = await applyQuestionBank({ job, parsed: worksheet(1), ...twice, embed, logger: {} });
+    assert.equal(second.used.length, 1);
+    assert.equal(second.used[0].questionId, "crop5", "the second look shows crops the refused look did not");
+    assert.equal(second.used[0].looks, 2);
+    const always = sharedBank({ choose: pickFirst, refuse: 99, crops: 8 });
+    const drawn = await applyQuestionBank({ job, parsed: worksheet(1), ...always, embed, logger: {} });
     assert.equal(drawn.used.length, 0);
     assert.match(drawn.skipped[0].reason, /^failed: AI declined/);
   });
@@ -923,5 +947,167 @@ describe("question bank fill: the book's answer", () => {
     assert.doesNotMatch(JSON.stringify(parsed), /Not confirmed|not confirmed|Check before use/);
     assert.equal(flags.length, 2, "both ruled-out crops are flagged");
     assert.ok(flags.every((f) => f.reason === "answer"));
+  });
+});
+
+// RES-137. The answer is checked; the working printed under it was not.
+describe("question bank fill: the worked solution (RES-137)", () => {
+  const { answerRefersElsewhere, readWorking, workingLooksUnsettled } = require("../../src/resources/questionBankWorking");
+  // The working the 1 December live test printed under a correct 90°.
+  const MUDDLED = "Join DB. Angle ABD is the angle in a semicircle on diameter AD, so $\\angle ABD = 90^\\circ$.\nSo $\\alpha + \\beta - \\gamma = 90^\\circ$.\nTherefore $\\alpha + \\beta + \\gamma = 90^\\circ + 2\\gamma$, which is not a fixed value, so check the segment used.\nCorrect step: C and D are on the same side of AB.\nHence the value is $90^\\circ + 2\\gamma$.";
+  const CLEAN = "Angle ABD is an angle in a semicircle, so it is $90^\\circ$.\n$\\alpha + \\beta + \\gamma = 90^\\circ$";
+
+  // One bank with three crops; each kind of call is answered by its own handler.
+  function bank(handlers) {
+    const db = { collection: () => {
+      const query = { where: () => query, findNearest: () => ({ get: async () => ({ docs: [1, 2, 3].map((n) => {
+        const q = { ...bankQuestion(`crop${n}`), ...(handlers.bookAnswer ? { bookAnswer: { answer: handlers.bookAnswer } } : {}) };
+        return { id: q.id, data: () => ({ ...q, years: [9], distance: 0.1 + n / 100 }) };
+      }) }) }) };
+      return query;
+    } };
+    const calls = [];
+    const kindOf = (request) => {
+      const required = request.responseSchema.required;
+      if (required.includes("choice")) return "choose";
+      if (required.includes("agrees")) return "check";
+      if (required.includes("fits")) return "fit";
+      if (required.includes("ok")) return "working";
+      if (required.includes("answered")) return "final";
+      if (required.includes("same")) return "same";
+      return "resolve";
+    };
+    const defaults = {
+      choose: () => ({ choice: 1, reason: "", tutorSpecified: false, approach: "adapted", stem: "Find the value of $\\alpha + \\beta + \\gamma$.", options: [], answer: "$90^\\circ$", workingOut: CLEAN }),
+      check: () => ({ answer: "The angle in a semicircle is $90^\\circ$, so the sum is $90^\\circ$.", agrees: true, note: "" }),
+      fit: () => ({ fits: true, problems: [], note: "" }),
+      working: () => ({ ok: true, problems: [], note: "" }),
+      final: () => ({ answered: true, answer: "$90^\\circ$" }),
+      same: () => ({ same: true }),
+      resolve: () => ({ answer: "$90^\\circ$", workingOut: CLEAN }),
+    };
+    const callAi = async (request) => {
+      const kind = kindOf(request);
+      calls.push({ kind, request });
+      return { parsed: (handlers[kind] || defaults[kind])(request, calls.filter((c) => c.kind === kind).length) };
+    };
+    return { db, bucket: memoryBucket(), callAi, calls, count: (kind) => calls.filter((c) => c.kind === kind).length };
+  }
+  const run = (env, parsed = worksheet(1)) => applyQuestionBank({ job, parsed, ...env, embed, logger: {} }).then((result) => ({ result, parsed }));
+
+  it("reads the working once, as text, and prints it when it is clean", async () => {
+    const env = bank({});
+    const { result, parsed } = await run(env);
+    assert.equal(env.count("working"), 1);
+    const request = env.calls.find((c) => c.kind === "working").request;
+    assert.equal(request.userMessage.some((block) => block.type === "image"), false);
+    assert.equal(request.effort, "low");
+    assert.match(request.userMessage.at(-1).text, /Answer: \$90\^\\circ\$\n\nWorked solution: Angle ABD/);
+    assert.equal(parsed.answers[0].workingOut, CLEAN);
+    assert.equal(result.used[0].workingSource, undefined);
+  });
+
+  it("never prints working that argues with itself: the check's own solution is used instead", async () => {
+    const env = bank({ choose: () => ({ choice: 1, reason: "", tutorSpecified: false, approach: "adapted", stem: "Find the value of $\\alpha + \\beta + \\gamma$.", options: [], answer: "$90^\\circ$", workingOut: MUDDLED }) });
+    const { result, parsed } = await run(env);
+    assert.equal(workingLooksUnsettled(MUDDLED), true);
+    assert.equal(parsed.answers[0].workingOut, "The angle in a semicircle is $90^\\circ$, so the sum is $90^\\circ$.");
+    assert.equal(result.used[0].workingSource, "second_solve");
+    assert.equal(env.count("working"), 1, "the muddled working is ruled out by its wording, without a call");
+  });
+
+  it("replaces working the reader finds contradicts the answer", async () => {
+    const env = bank({ working: (request, n) => (n === 1 ? { ok: false, problems: ["contradicts_answer"], note: "It ends at 100°." } : { ok: true, problems: [], note: "" }) });
+    const { result, parsed } = await run(env);
+    assert.equal(result.used.length, 1);
+    assert.equal(result.used[0].workingSource, "second_solve");
+    assert.match(parsed.answers[0].workingOut, /^The angle in a semicircle/);
+  });
+
+  it("solves once more for clean working when none is to hand, and uses it only if it reaches the answer", async () => {
+    const reader = () => ({ ok: false, problems: ["self_correcting"], note: "It restarts." });
+    const fresh = "A fresh, clean solution ending at $90^\\circ$.";
+    const env = bank({ working: (request) => (request.userMessage.at(-1).text.includes(fresh) ? { ok: true, problems: [], note: "" } : reader()), resolve: () => ({ answer: "$90^\\circ$", workingOut: fresh }) });
+    const { result, parsed } = await run(env);
+    assert.equal(parsed.answers[0].workingOut, fresh);
+    assert.equal(result.used[0].workingSource, "fresh_solve");
+
+    const other = bank({ working: reader, resolve: () => ({ answer: "$100^\\circ$", workingOut: fresh }), same: () => ({ same: false }) });
+    const drawn = await run(other);
+    assert.equal(drawn.result.used.length, 0);
+    assert.equal(drawn.result.skipped[0].reason, "working_unclear");
+    assert.match(drawn.result.skipped[0].detail, /No clean worked solution: self_correcting/);
+    assert.equal(other.count("choose"), 3, "each crop is tried before the diagram is drawn");
+  });
+
+  it("when two solves outvote the book, prints the second solve's working if the first is muddled", async () => {
+    const env = bank({
+      bookAnswer: "$80^\\circ$",
+      choose: () => ({ choice: 1, reason: "", tutorSpecified: false, approach: "original", stem: "Find the value of $\\alpha + \\beta + \\gamma$.", options: [], answer: "$90^\\circ$", workingOut: MUDDLED }),
+      same: (request) => ({ same: !/80/.test(request.userMessage.at(-1).text) }),
+    });
+    const { result, parsed } = await run(env);
+    assert.equal(result.used[0].answerSource, "solves");
+    assert.equal(parsed.answers[0].workingOut, CLEAN);
+    assert.equal(result.used[0].workingSource, "second_solve");
+  });
+
+  it("writes out an answer that only points at the working", async () => {
+    const env = bank({
+      choose: () => ({ choice: 1, reason: "", tutorSpecified: false, approach: "adapted", stem: "Where do you finish?", options: [], answer: "Finish at B2 (hexagon)... see working", workingOut: "Start at D4. Two columns left is B, two rows down is 2. The hexagon is at B2. The heart is at G1, to the south-east." }),
+      final: () => ({ answered: true, answer: "B2, the hexagon; the heart is at G1, to the south-east" }),
+    });
+    const { parsed } = await run(env);
+    assert.equal(parsed.answers[0].answer, "B2, the hexagon; the heart is at G1, to the south-east");
+    assert.match(env.calls.find((c) => c.kind === "final").request.userMessage.at(-1).text, /Solution: Start at D4/);
+  });
+
+  it("does not use a question whose answer points at working it cannot write out", async () => {
+    const env = bank({
+      choose: () => ({ choice: 1, reason: "", tutorSpecified: false, approach: "adapted", stem: "Where do you finish?", options: [], answer: "See working", workingOut: "" }),
+      check: () => ({ answer: "", agrees: true, note: "" }),
+    });
+    const { result } = await run(env);
+    assert.equal(result.used.length, 0);
+    assert.equal(result.skipped[0].reason, "working_unclear");
+  });
+
+  it("reads no working for a resource that prints none", async () => {
+    const parsed = worksheet(1);
+    parsed.answers = [];
+    const env = bank({});
+    const { result } = await run(env, parsed);
+    assert.equal(result.used.length, 1);
+    assert.equal(env.count("working"), 0);
+  });
+
+  it("tries the next crop when a call fails while the working is being settled", async () => {
+    let solves = 0;
+    const env = bank({
+      working: (request, n) => (n === 1 ? { ok: false, problems: ["incomplete"], note: "It trails off." } : { ok: true, problems: [], note: "" }),
+      check: () => ({ answer: "", agrees: true, note: "" }),
+      resolve: () => { solves += 1; throw Object.assign(new Error("AI declined"), { code: "RESOURCE_OPTIONAL_SKIPPED" }); },
+    });
+    const { result } = await run(env);
+    assert.equal(solves, 1);
+    assert.equal(result.used.length, 1, "the slot was not failed by one refused call");
+    assert.equal(result.used[0].questionId, "crop2");
+    assert.equal(result.used[0].looks, 2);
+  });
+
+  it("uses the working when the reader itself fails", async () => {
+    const env = bank({ working: () => { throw new Error("provider down"); } });
+    const { result, parsed } = await run(env);
+    assert.equal(result.used.length, 1);
+    assert.equal(parsed.answers[0].workingOut, CLEAN);
+  });
+
+  it("knows thinking aloud and pointing elsewhere from ordinary working and answers", () => {
+    for (const text of [MUDDLED, "x = 4. No, wait: x = 5.", "Let me check that again.", "Instead: use the cosine rule."]) assert.equal(workingLooksUnsettled(text), true, text);
+    for (const text of [CLEAN, "Check: $3^2 + 4^2 = 25$, so the answer is correct.", "Use the sine rule instead of the cosine rule.", "", null]) assert.equal(workingLooksUnsettled(text), false, String(text));
+    for (const text of ["Finish at B2 (hexagon)... see working", "See the working out", "As above", "Refer to the solution", "(a) Oval at G4? No: the oval is at G5. (a) Circle... Final:", "x = 4. Wait, x = 5", "The pentagon at F4. Final answer:"]) assert.equal(answerRefersElsewhere(text), true, text);
+    for (const text of ["$x = 0.333...$", "5 cm", "The point lies above the line", "See-saw B is higher", "No, because the lines are parallel", "Yes: both angles are 90°", "Is it a function? It is, by the vertical line test.", null]) assert.equal(answerRefersElsewhere(text), false, String(text));
+    assert.deepEqual(readWorking(null), { ok: true, problems: [], note: "working check unavailable" });
+    assert.equal(readWorking({ ok: true, problems: ["incomplete"], note: "" }).ok, false, "a problem listed outweighs an ok");
   });
 });

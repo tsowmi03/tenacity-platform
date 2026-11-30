@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-01 | [Maths bank diagrams: a fairer fit check, and every worked solution read before it prints (RES-138, RES-137)](#2026-12-01--maths-bank-diagrams-a-fairer-fit-check-and-every-worked-solution-read-before-it-prints-res-138-res-137) |
 | 2026-12-01 | [Maths diagrams: any bank diagram of the right kind is used before one is drawn (RES-136)](#2026-12-01--maths-diagrams-any-bank-diagram-of-the-right-kind-is-used-before-one-is-drawn-res-136) |
 | 2026-12-01 | [One bad question, plan or diagram no longer fails a booklet (RES-129)](#2026-12-01--one-bad-question-plan-or-diagram-no-longer-fails-a-booklet-res-129) |
 | 2026-11-30 | [Booklets print from a checked PDF and repair themselves (RES-128)](#2026-11-30--booklets-print-from-a-checked-pdf-and-repair-themselves-res-128) |
@@ -278,6 +279,52 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-01 — Maths bank diagrams: a fairer fit check, and every worked solution read before it prints (RES-138, RES-137)
+
+**What changed**
+- The check that a textbook diagram fits its question is fairer. It used to
+  reject a diagram for anything a student could read off it (a point on a
+  grid, a drawn tangent), for printing no values when a stated fact gives them
+  (an angle in a semicircle), for a curve not labelled y = f(x) when the
+  question gives f(x), and for the other angles of the same triangle. Its
+  rules now say what they meant. It still rejects a diagram that prints the
+  very thing asked for, carries stray page content or answer boxes, or is
+  cluttered with another question's markings, and now also a question with
+  leftover drafting in it ("… is not needed. Find …").
+- The writer is told to use the diagram's own letters and not to ask for
+  anything the diagram prints, so a graph that labels its intersection gets a
+  question about something else.
+- The kind-of-diagram search reads further down the bank's ranking (the 48
+  nearest of 480, was 16 of 320).
+- A model call that is refused twice, or fails, now costs one look at the
+  bank, not the question: the question looks at other diagrams.
+- Every bank question's worked solution is read before it prints. Working that
+  thinks aloud, changes its mind, trails off or ends at a different result is
+  replaced by another solve's working, or the diagram is not used. An answer
+  line must be a plain statement: one that says "see working" or argues with
+  itself is rewritten from the working, or the diagram is not used. Resources
+  made without working skip this.
+
+**Why:** After RES-136 the fit check was the main reason a diagram was still
+drawn: in two live runs it rejected 24 of 62 diagrams, about a third of them
+wrongly. Separately, a bank question's answer was checked but its worked
+solution was not, and muddled working and answers had reached print.
+
+**Status:** Live. Functions deployed after the merge. Tested on 1 December
+with the real models and bank, writing nothing to production. The 20 diagram
+questions production drew were re-run: 15 and 16 came from the bank before,
+17 to 19 after (six runs). The 19 November Year 9 circles request, generated
+end to end, took 10 of 12 diagrams from the bank before and 12 to 14 of 14
+after; the 30 November calculus request took 2 of 2 (0 of 2 in production).
+One run's 19 questions were checked by hand: 17 good, 2 weak, both from two
+poor Year 5 textbook crops, which were then hidden in the bank. The bank step
+makes about 15% more model calls.
+
+**Next steps**
+- RES-135: number lines for primary years are not in the bank at all.
 
 ---
 
