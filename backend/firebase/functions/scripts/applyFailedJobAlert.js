@@ -52,6 +52,10 @@ const OMITTED_FILTER = [
   'jsonPayload.event="diagrams.required_omitted"',
 ].join(" AND ");
 
+// A policy with a log-match condition may have only that one condition, so the
+// two cases share a filter.
+const LOG_FILTER = `(${FAILED_FILTER}) OR (${OMITTED_FILTER})`;
+
 function parseArgs(argv) {
   const args = { projectId: "", email: DEFAULT_EMAIL, commit: false, yes: false };
   for (const raw of argv.slice(2)) {
@@ -94,8 +98,7 @@ function policyBody(channelName) {
       ].join("\n"),
     },
     conditions: [
-      { displayName: "A booklet failed", conditionMatchedLog: { filter: FAILED_FILTER } },
-      { displayName: "A booklet lost a required diagram", conditionMatchedLog: { filter: OMITTED_FILTER } },
+      { displayName: "A booklet failed or lost a required diagram", conditionMatchedLog: { filter: LOG_FILTER } },
     ],
     alertStrategy: {
       // One email an hour at most, however many jobs are affected.
@@ -151,4 +154,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { EXPECTED_CODES, FAILED_FILTER, OMITTED_FILTER, POLICY_NAME, parseArgs, policyBody };
+module.exports = { EXPECTED_CODES, FAILED_FILTER, LOG_FILTER, OMITTED_FILTER, POLICY_NAME, parseArgs, policyBody };

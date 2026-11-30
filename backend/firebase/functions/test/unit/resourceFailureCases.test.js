@@ -24,7 +24,7 @@ const { repairDiagrams } = require("../../src/resources/diagramRepair");
 const { buildResourceDocx } = require("../../src/resources/builder");
 const { validatePlan } = require("../../src/resources/plannedGeneration");
 const { createDurableCaller } = require("../../src/resources/durableStages");
-const { EXPECTED_CODES, FAILED_FILTER, OMITTED_FILTER, policyBody } = require("../../scripts/applyFailedJobAlert");
+const { EXPECTED_CODES, FAILED_FILTER, LOG_FILTER, OMITTED_FILTER, policyBody } = require("../../scripts/applyFailedJobAlert");
 
 const fixture = (name) => structuredClone(JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/resourceFailures", `${name}.json`), "utf8")).resource);
 const job = { jobId: "case", year: 10, subject: "maths", resourceType: "worksheet" };
@@ -194,8 +194,9 @@ describe("failure cases: planning", () => {
 describe("failure cases: the alert", () => {
   it("emails for a failed job and for a booklet that lost a required diagram", () => {
     const body = policyBody("projects/p/notificationChannels/1");
-    assert.deepEqual(body.conditions.map((condition) => condition.conditionMatchedLog.filter), [FAILED_FILTER, OMITTED_FILTER]);
-    assert.equal(body.combiner, "OR");
+    // Cloud Monitoring allows a log-match policy only one condition.
+    assert.deepEqual(body.conditions.map((condition) => condition.conditionMatchedLog.filter), [LOG_FILTER]);
+    assert.equal(LOG_FILTER, `(${FAILED_FILTER}) OR (${OMITTED_FILTER})`);
     assert.match(FAILED_FILTER, /jsonPayload\.event="job\.failed"/);
     assert.match(OMITTED_FILTER, /jsonPayload\.event="diagrams\.required_omitted"/);
     assert.deepEqual(body.notificationChannels, ["projects/p/notificationChannels/1"]);
