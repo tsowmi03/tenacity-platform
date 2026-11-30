@@ -748,7 +748,7 @@ describe("question bank fill: diagram first", () => {
     });
 
     it("knows a request that names an exact function or measurement", () => {
-      for (const text of ["Graph y = x² + 2x + 3 and ask for its vertex", "f(x) = 2x - 1", "a rectangle 3 cm by 4 cm", "a 40° angle at the centre"]) assert.equal(tutorNamesExactDiagram(text), true, text);
+      for (const text of ["Graph y = x² + 2x + 3 and ask for its vertex", "f(x) = 2x - 1", "Graph y = |x - 2|", "Graph y = √(x - 2)", "Draw x² + y² = 25", "y=-x+4", "a rectangle 3 cm by 4 cm", "a 40° angle at the centre"]) assert.equal(tutorNamesExactDiagram(text), true, text);
       for (const text of ["Give me questions with relationships and angles, featuring circles", "Quadratics revision, 20 questions", "Year 9 trigonometry", "", null]) assert.equal(tutorNamesExactDiagram(text), false, String(text));
     });
 

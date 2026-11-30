@@ -424,7 +424,9 @@ function slotSkill(slot) {
  */
 function tutorNamesExactDiagram(customPrompt) {
   const text = typeof customPrompt === "string" ? customPrompt : "";
-  return /[A-Za-z)]\s*=\s*[-−(]?\s*[\dA-Za-z]/.test(text) || /\d\s*(mm|cm|km|m|°|degrees?)(?![A-Za-z])/.test(text);
+  // An equals sign with something on both sides: "y = x² + 2x + 3",
+  // "y = |x - 2|", "y = √(x - 2)", "x² + y² = 25".
+  return /[\w)\]|²³⁴]\s*=\s*[-−+(|√\\\w]/.test(text) || /\d\s*(mm|cm|km|m|°|degrees?)(?![A-Za-z])/.test(text);
 }
 
 function choosePrompt({ job, topic, slot, candidates, difficulty, relaxSkill = false }) {
