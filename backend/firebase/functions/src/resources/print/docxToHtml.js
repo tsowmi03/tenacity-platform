@@ -25,7 +25,6 @@ const pt = (value) => `${round(value)}pt`;
 
 const escapeHtml = (value) => String(value)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const escapeAttr = (value) => escapeHtml(value).replace(/"/g, "&quot;");
 
 const kids = (node, name) => (node?.elements || []).filter((child) => child.type === "element" && (!name || child.name === name));
 const kid = (node, name) => kids(node, name)[0] || null;
@@ -179,7 +178,7 @@ class Converter {
               const type = attr(part, "w:fldCharType");
               if (type === "begin") field = "";
               else if (type === "end") {
-                if (/^\s*PAGE\b/.test(field || "")) { pageField = true; parts.push("\u0000PAGE\u0000"); }
+                if (/^\s*PAGE\b/.test(field || "")) pageField = true;
                 field = null;
               }
               continue;
@@ -226,7 +225,9 @@ class Converter {
     const indent = kid(props, "w:ind");
     const borders = kid(props, "w:pBdr");
     const tabStops = kids(kid(props, "w:tabs"), "w:tab").map((tab) => ({ kind: attr(tab, "w:val"), pos: PT(attr(tab, "w:pos")) }));
-    const { parts, tabs, pageBreak, paragraphSize } = await this.inline(node, relationships, base);
+    const { parts, tabs, pageBreak, pageField, paragraphSize } = await this.inline(node, relationships, base);
+    // A page number can only be drawn in the page's margin (the footer).
+    if (pageField) throw new PrintUnsupportedError("A page number outside the footer is not supported by the print typesetter");
 
     const left = PT(attr(indent, "w:left") || 0);
     const right = PT(attr(indent, "w:right") || 0);
