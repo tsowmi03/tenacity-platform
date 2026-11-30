@@ -21,6 +21,7 @@ omitted, and open follow-ups are tracked at the bottom.
 | Date | Entry |
 | --- | --- |
 | 2026-11-30 | [Booklets print from a checked PDF and repair themselves (RES-128)](#2026-11-30--booklets-print-from-a-checked-pdf-and-repair-themselves-res-128) |
+| 2026-11-28 | [Website asks who to thank, shows the Google rating and links its social icons (WEB-17)](#2026-11-28--website-asks-who-to-thank-shows-the-google-rating-and-links-its-social-icons-web-17) |
 | 2026-11-28 | [Admin portal and enrolment edits accept two new "how did you hear" choices (TP-48)](#2026-11-28--admin-portal-and-enrolment-edits-accept-two-new-how-did-you-hear-choices-tp-48) |
 | 2026-11-27 | [Website gives search engines and AI assistants the basics to read (WEB-5)](#2026-11-27--website-gives-search-engines-and-ai-assistants-the-basics-to-read-web-5) |
 | 2026-11-27 | [Names on the website forms saved in normal case, not all capitals (WEB-16)](#2026-11-27--names-on-the-website-forms-saved-in-normal-case-not-all-capitals-web-16) |
@@ -344,6 +345,21 @@ fails holds the booklet back, never ships it.
   work out where maths starts in a sentence. Marks are honoured today when the
   AI uses them, but the prompt still asks for none. The change touches every
   generation, so it needs live generations to test (about a day).
+
+---
+
+## 2026-11-28 — Website asks who to thank, shows the Google rating and links its social icons (WEB-17)
+
+**What changed**
+- The home page shows "5.0 on Google" beside the stars at the top, linking to the Google listing, and a "Read our Google reviews" link under the reviews. No review count is shown.
+- On the registration form, "How did you hear about us?" gains two choices: "Google ad" and "AI assistant (ChatGPT, Gemini)". When a family picks a friend or a current family, the follow-up question is now "Who can we thank?" with "Their name" as a hint. It can still be skipped.
+- The Facebook and Instagram icons in the footer of every page now open Tenacity's pages. They went nowhere before.
+- Website events sent from the server now carry the `environment` label (production or staging), as the browser events already do, so staging tests can be filtered out.
+- In PostHog, the "filter out internal and test users" switch now also leaves out bots and overseas visits to the website. Payment, app and report events are untouched.
+
+**Why:** Only about one enrolment in four records where the family came from, and the referral question was rarely answered. The Google rating is the strongest proof the site was not showing. This is proposals 8, 10 and 13 of the "Software for growth" proposal in Confluence.
+
+**Status:** Live. The website deploys to production when merged. It went out after the admin portal and the enrolment-edit Function learnt the two new choices (TP-48).
 
 ---
 
