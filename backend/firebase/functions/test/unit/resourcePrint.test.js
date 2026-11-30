@@ -420,6 +420,35 @@ describe("rewriting text that printed as code", () => {
     assert.deepEqual(paths(fields), ["questions.0.stem", "questions.0.section", "answers.0.answer", "answers.0.workingOut"]);
   });
 
+  // A passage fetched from its source prints word for word. Its characters
+  // are the author's: never rewritten, and never a leak.
+  const sourced = () => ({
+    ...paper(),
+    passageVerbatim: true,
+    passageText: "¿Qué hora es? she asked, and nobody answered.",
+    stimulus: [
+      { label: "Text 1", title: "An Old Poem", body: "He wrote **never** in the margin.", verbatim: true },
+      { label: "Text 2", title: "Tenacity Original", body: "A draft with **bold** left in." },
+    ],
+  });
+
+  it("never offers verified source text for a rewrite", () => {
+    const { printedFromSourceText } = require("../../src/resources/mathRepair");
+    const quoted = { page: 2, kind: "raw_markup", question: "", excerpt: "¿Qué hora es? she asked" };
+    assert.deepEqual(fieldsForPrintFaults(sourced(), [quoted], tools), []);
+    assert.equal(printedFromSourceText(sourced(), quoted), true);
+    assert.equal(printedFromSourceText(sourced(), { excerpt: "wrote **never** in the" }), true);
+    // A text the model wrote is not protected, and neither is a question.
+    const drafted = { page: 3, kind: "raw_markup", question: "", excerpt: "draft with **bold** left" };
+    assert.equal(printedFromSourceText(sourced(), drafted), false);
+    assert.deepEqual(paths(fieldsForPrintFaults(sourced(), [drafted], tools)), ["stimulus.1.body"]);
+    assert.equal(printedFromSourceText(sourced(), { excerpt: "Check: \tstudents.</br>" }), false);
+    // The same characters in a question as well are a leak there.
+    const both = sourced();
+    both.questions[1].stem = "Explain why he wrote **never** in the margin.";
+    assert.equal(printedFromSourceText(both, { excerpt: "wrote **never** in the" }), false);
+  });
+
   it("finds nothing for a fault it cannot place", () => {
     assert.deepEqual(fieldsForPrintFaults(paper(), [{ page: 2, kind: "raw_markup", question: "", excerpt: "zz¿zz" }], tools), []);
   });

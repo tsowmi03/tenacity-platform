@@ -419,6 +419,19 @@ describe("runVisualCheck", () => {
     }), { code: "RESOURCE_PRINT_CHECK_FAILED" });
   });
 
+  it("does not treat a verified source text's own characters as a leak", async () => {
+    const original = built();
+    original.resource.stimulus = [{ label: "Text 1", title: "A Poem", body: "He wrote **never** in the margin.", verbatim: true }];
+    const result = await runVisualCheck({
+      job: { ...job, subject: "english" }, built: original, fileName: "a.docx", pdfConverter: converter(), callAi: null,
+      readPages: async () => ["Text 1: A Poem\nHe wrote **never** in the margin."],
+      repairPrint: async () => assert.fail("a quotation is never rewritten"),
+      rebuild: async () => assert.fail("no rebuild"),
+    });
+    assert.equal(result.summary.outcome, "passed");
+    assert.deepEqual(result.warnings, []);
+  });
+
   it("never holds back a draft: it is delivered with its faults listed", async () => {
     const result = await runVisualCheck({
       job, built: built(), fileName: "a.docx", pdfConverter: converter(), callAi: null, draft: true,

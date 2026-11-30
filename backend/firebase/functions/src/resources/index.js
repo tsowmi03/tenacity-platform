@@ -32,7 +32,7 @@ const { isDiagramRenderError, optionalDiagramOmittedWarning } = require("./build
 const { classifyResourceFailure, describeResourceFailure } = require("./failure");
 const { readReferenceFile } = require("./referenceReader");
 const { mathFallbackWarning } = require("./mathNotation");
-const { MATH_REPAIR_ROUNDS, printCheckError, repairMathFallbacks, repairPrintFaults, unresolvedMathError } = require("./mathRepair");
+const { MATH_REPAIR_ROUNDS, printCheckError, printedFromSourceText, repairMathFallbacks, repairPrintFaults, unresolvedMathError } = require("./mathRepair");
 const {
   buildResponseSchema,
   buildSplitResponseSchemas,
@@ -1965,10 +1965,13 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
   let looked = false;
   // Both checks of one PDF: the plain scan, which needs nothing but the
   // pages, and the model's look. Either may be unavailable; the other stands.
-  const check = async (document) => {
+  const check = async (document, resource) => {
     let scanned = [];
     try {
-      scanned = scanRawMarkup(await readPages(document), { maths: !isEnglishSubject(job.subject) });
+      // A verified source text is printed word for word. Characters in it
+      // that look like code are the author's, not a leak.
+      scanned = scanRawMarkup(await readPages(document), { maths: !isEnglishSubject(job.subject) })
+        .filter((fault) => !printedFromSourceText(resource, fault));
     } catch (err) {
       if (mustPropagate(err)) throw err;
       resourceEvent(job, "print.scan_failed", { errorCode: err?.code || "PRINT_SCAN_FAILED" }, "warn");
@@ -1986,7 +1989,7 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
     return mergeFaults(scanned, seen);
   };
 
-  let faults = await check(pdf);
+  let faults = await check(pdf, built.resource);
   // What the first check found, kept on the job: the record of every fault
   // caught, and what the daily print check replays (print/printHealth.js).
   const found = faults.slice(0, 12).map((fault) => ({
@@ -2031,7 +2034,7 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
     // raise again are carried over: a diagram left out of an earlier build.
     delivered = { ...rebuilt, warnings: mergeWarnings((delivered.warnings || []).filter((warning) => warning?.code === "OPTIONAL_DIAGRAM_OMITTED"), rebuilt.warnings) };
     pdf = rebuiltPdf;
-    faults = await check(pdf);
+    faults = await check(pdf, delivered.resource);
     faults.forEach((fault) => { kinds.add(fault.kind); seenKeys.add(faultKey(fault)); });
     resourceEvent(job, "print.repair_round", { repairRound: rounds, issueCount: faults.length, printEngine: print.engine });
   }

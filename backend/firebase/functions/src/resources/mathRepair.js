@@ -153,6 +153,40 @@ For each numbered text you are told what was printed as code. Return the text re
 
 Return only JSON: { "fixes": [{ "index": number, "text": string }] }. No markdown fences.`;
 
+/**
+ * Fields holding verified source text: a passage fetched from its source and
+ * printed word for word (`stimulus[].verbatim`, `passageVerbatim`, set only by
+ * the pipeline). Whatever characters such a text holds are the author's, so
+ * it is never rewritten, and code "found" in it is not a leak.
+ */
+function sourceTextPaths(resource) {
+  const paths = new Set();
+  if (!resource || typeof resource !== "object") return paths;
+  if (resource.passageVerbatim === true) for (const key of ["passageText", "passageTitle", "passageAuthor", "passageSource"]) paths.add(key);
+  (Array.isArray(resource.stimulus) ? resource.stimulus : []).forEach((entry, index) => {
+    if (entry?.verbatim === true) for (const key of ["body", "title", "author", "source"]) paths.add(`stimulus.${index}.${key}`);
+  });
+  return paths;
+}
+
+/**
+ * True when what a fault quotes is printed from verified source text and
+ * from nowhere else in the resource: a quotation, not a formatting leak.
+ */
+function printedFromSourceText(resource, fault) {
+  const excerpt = squash(String(fault?.excerpt || "").replace(/…$/, ""));
+  if (excerpt.length < 3) return false;
+  const sources = sourceTextPaths(resource);
+  if (!sources.size) return false;
+  let inSource = false;
+  for (const field of stringFields(resource)) {
+    if (!squash(field.text).includes(excerpt)) continue;
+    if (!sources.has(field.path.join("."))) return false;
+    inSource = true;
+  }
+  return inSource;
+}
+
 function answerEntries(resource, number, part) {
   const found = [];
   const walk = (node) => {
@@ -171,8 +205,9 @@ function answerEntries(resource, number, part) {
  * visual check's (visualCheck.js), passed in to keep this module free of it.
  */
 function fieldsForPrintFaults(resource, faults, { resolveQuestion, parseQuestionRef }) {
+  const sources = sourceTextPaths(resource);
   const all = stringFields(resource)
-    .filter((field) => field.text.trim() && !UNPRINTED_KEYS.has(String(field.path[field.path.length - 1])))
+    .filter((field) => field.text.trim() && !UNPRINTED_KEYS.has(String(field.path[field.path.length - 1])) && !sources.has(field.path.join(".")))
     .map((field) => ({ ...field, squashed: squash(field.text) }));
   const chosen = new Map();
   const add = (field, fault) => {
@@ -293,6 +328,7 @@ module.exports = {
   affectedFields,
   fieldsForPrintFaults,
   printCheckError,
+  printedFromSourceText,
   repairMathFallbacks,
   repairPrintFaults,
   unresolvedMathError,
