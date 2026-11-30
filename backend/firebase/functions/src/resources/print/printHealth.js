@@ -139,7 +139,7 @@ async function replayJob({ job, bucket, pdfConverter, readPages, buildDocx }) {
   }
   try {
     const printed = await printResourcePdf({ docxBuffer: docx, fileName: "replay.docx", converter: pdfConverter, engine: ENGINES.CHROMIUM, readPages });
-    const faults = scanRawMarkup(await readPages(printed.pdf));
+    const faults = scanRawMarkup(await readPages(printed.pdf), { maths: !/english/i.test(String(job.subject || "")) });
     return {
       ...row,
       engine: printed.engine,

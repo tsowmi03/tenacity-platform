@@ -16,21 +16,25 @@ const EXCERPT_CHARS = 90;
 // A link or file path may hold underscores, carets and backslashes legitimately.
 const LINK = /(?:https?:\/\/|www\.)\S+|\S+\.(?:org|com|net|edu|gov|au)(?:\/\S*)?/gi;
 
+// `maths: true` rules read notation, and apply only where the builder typesets
+// maths. In an English resource a backslash, a caret or a pair of dollar signs
+// is part of somebody's prose, printed as written, and nobody's leak.
 const RULES = [
   // \frac, \sqrt, \times, \text … and the delimiters \( \) \[ \].
-  { name: "latex_command", pattern: /\\(?:[A-Za-z]{2,}|[()[\]])/g },
+  { name: "latex_command", maths: true, pattern: /\\(?:[A-Za-z]{2,}|[()[\]])/g },
   // x^2, x^{2}, 10^-3.
-  { name: "caret", pattern: /[A-Za-z0-9)\]}]\s?\^\s?[{(A-Za-z0-9+\-−]/g },
+  { name: "caret", maths: true, pattern: /[A-Za-z0-9)\]}]\s?\^\s?[{(A-Za-z0-9+\-−]/g },
   // x_{1}, a_n. A run of underscores is a blank to fill in, not a subscript.
-  { name: "subscript", pattern: /[A-Za-z0-9)\]}]_\{|(?<![A-Za-z_])[A-Za-z]_[A-Za-z0-9](?![A-Za-z_])/g },
+  { name: "subscript", maths: true, pattern: /[A-Za-z0-9)\]}]_\{|(?<![A-Za-z_])[A-Za-z]_[A-Za-z0-9](?![A-Za-z_])/g },
   // $x + 3$: a pair hugging its content, closed straight after it. Money is
   // never closed by a second $ ("$5 and $10" has a space before the second).
-  { name: "dollar_maths", pattern: /(?<![\\$\w])\$\s?(?=\S)[^$\n]{1,80}?(?<=[^\s$])\$(?![\d$])/g, accept: (match) => !/^\$[\d.,]+\s*(?:[-–—]|to|and|or)\s*\$?$/i.test(match) },
-  { name: "dollar_maths", pattern: /\$\$[^$\n]{1,120}\$\$/g },
-  // **bold** that was never made bold.
-  { name: "markdown", pattern: /\*\*[^*\s][^*\n]{0,80}\*\*|(?<!\*)\*\*(?!\*)/g },
+  { name: "dollar_maths", maths: true, pattern: /(?<![\\$\w])\$\s?(?=\S)[^$\n]{1,80}?(?<=[^\s$])\$(?![\d$])/g, accept: (match) => !/^\$[\d.,]+\s*(?:[-–—]|to|and|or)\s*\$?$/i.test(match) },
+  { name: "dollar_maths", maths: true, pattern: /\$\$[^$\n]{1,120}\$\$/g },
+  // **bold** that was never made bold. Only a whole pair: two asterisks on
+  // their own can be a footnote mark, or a word somebody starred out.
+  { name: "markdown", pattern: /(?<![\w*])\*\*[^*\s](?:[^*\n]{0,80}[^*\s])?\*\*(?![\w*])/g },
   // The readable fallback of an expression nothing could typeset.
-  { name: "fallback_text", pattern: /\b(?:frac|sqrt|cbrt)\s?\(/g },
+  { name: "fallback_text", maths: true, pattern: /\b(?:frac|sqrt|cbrt)\s?\(/g },
   // LibreOffice's placeholder for the missing side of an operator.
   { name: "placeholder", pattern: /¿/g },
   { name: "html", pattern: /<\/?(?:sup|sub|b|i|br|em|strong|span)\s*\/?>|&(?:nbsp|amp|lt|gt|times|minus);/gi },
@@ -59,9 +63,10 @@ function questionAbove(lines, lineIndex) {
 /**
  * Raw markup found in the text of each page. `pageTexts[i]` is page i + 1.
  * Returns faults shaped like the visual check's: { page, kind, question,
- * excerpt, description, rule, confirmed: true }.
+ * excerpt, description, rule, confirmed: true }. `maths: false` (an English
+ * resource) leaves out the rules that read maths notation.
  */
-function scanRawMarkup(pageTexts) {
+function scanRawMarkup(pageTexts, { maths = true } = {}) {
   const faults = [];
   const seen = new Set();
   (pageTexts || []).forEach((text, pageIndex) => {
@@ -70,6 +75,7 @@ function scanRawMarkup(pageTexts) {
       // Links are blanked to the same length, so positions still line up.
       const masked = line.replace(LINK, (link) => " ".repeat(link.length));
       for (const rule of RULES) {
+        if (rule.maths && !maths) continue;
         rule.pattern.lastIndex = 0;
         for (const match of masked.matchAll(rule.pattern)) {
           if (rule.accept && !rule.accept(match[0])) continue;

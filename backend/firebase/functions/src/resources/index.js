@@ -1968,7 +1968,7 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
   const check = async (document) => {
     let scanned = [];
     try {
-      scanned = scanRawMarkup(await readPages(document));
+      scanned = scanRawMarkup(await readPages(document), { maths: !isEnglishSubject(job.subject) });
     } catch (err) {
       if (mustPropagate(err)) throw err;
       resourceEvent(job, "print.scan_failed", { errorCode: err?.code || "PRINT_SCAN_FAILED" }, "warn");

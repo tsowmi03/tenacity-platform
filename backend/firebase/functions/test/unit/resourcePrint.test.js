@@ -483,3 +483,20 @@ describe("the maths corpus prints cleanly", () => {
     });
   }
 });
+
+describe("the plain scan in an English resource", () => {
+  it("reads maths notation only where maths is typeset: an English text keeps its own characters", () => {
+    const prose = [
+      "Open C:\\Users\\mei\\notes and press the ^ key (shift^6 on most keyboards).",
+      "She wrote a_b on the board and paid $5 for it, $ and all$.",
+      "He was a f**king liar, the review said.** Conditions apply.",
+    ].join("\n");
+    assert.deepEqual(scanRawMarkup([prose], { maths: false }), []);
+    assert.ok(scanRawMarkup([prose]).length >= 2);
+  });
+
+  it("still finds markup that is never anybody's prose", () => {
+    const leaks = scanRawMarkup(["This is **important** to know.\nThe end.</br>"], { maths: false });
+    assert.deepEqual(leaks.map((fault) => fault.rule), ["markdown", "html"]);
+  });
+});
