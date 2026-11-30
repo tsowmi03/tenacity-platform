@@ -46,7 +46,8 @@ const {
   isCancellationError,
   throwIfCancelled,
 } = require("./cancellation");
-const { diagramOwnerLabel, questionTextFor, repairDiagrams, withDiagramBrief } = require("./diagramRepair");
+const { diagramOwnerLabel, questionTextFor, releaseMissingRequiredDiagrams, repairDiagrams, withDiagramBrief } = require("./diagramRepair");
+const { normaliseDiagramSpec } = require("./diagramNormalise");
 const { createProviderBudget, queuePolicy } = require("./providerBudget");
 const { QUESTION_BANK_MODES, applyQuestionBank, questionBankModeFor } = require("./questionBankFill");
 const { cloneWithSourceImages, loadSourceImages, withoutSourceImageBytes } = require("./sourceImages");
@@ -1621,6 +1622,13 @@ async function buildDocxWithDiagramReliability({
   const sketchBlanked = blankSketchDiagrams(resource);
   if (sketchBlanked.length) logger.info("Blanked graphs on sketch questions", { count: sketchBlanked.length, where: sketchBlanked.slice(0, 5) });
   const warnings = [];
+  // RES-129. The last line of defence: the diagram pass has already settled
+  // these, so anything still marked as needing a diagram it does not have is
+  // released here with a warning rather than refused by validation.
+  for (const missing of releaseMissingRequiredDiagrams(resource)) {
+    warnings.push(optionalDiagramOmittedWarning(missing));
+    logger.warn("Released a question marked as needing a diagram it does not have", { diagramLabel: missing.label });
+  }
   let mathRepairRounds = 0;
   let mathFieldsRepaired = 0;
 
@@ -1650,19 +1658,19 @@ async function buildDocxWithDiagramReliability({
       return { buffer, warnings, resource };
     } catch (err) {
       if (!isDiagramRenderError(err)) throw err;
-      if (err.diagramRequired !== false) {
-        const detail = errorMessage(err);
-        err.message = `Required diagram for ${err.diagramLabel || "a question"} could not be rendered: ${detail}`;
-        throw err;
-      }
+      // RES-129. A required diagram that will not draw is left out with a
+      // warning, as an optional one always was. Every diagram was drawn once
+      // by the repair pass, so this is rare; it must still never cost the
+      // tutor the whole resource.
       if (!omitDiagramReference(resource, err.diagramSpec)) {
         throw new Error(
-          `Optional diagram for ${err.diagramLabel || "a question"} failed, but could not be omitted safely`
+          `The diagram for ${err.diagramLabel || "a question"} failed, but could not be omitted safely`
         );
       }
+      if (err.diagramRequired !== false) logger.warn("Required diagram left out at build", { diagramLabel: err.diagramLabel || null, diagramType: err.diagramType || null, detail: errorMessage(err).slice(0, 300) });
       warnings.push(diagramWarning(err));
       if (warnings.length >= 50) {
-        throw new Error("Too many optional diagram failures to build this resource safely");
+        throw new Error("Too many diagram failures to build this resource safely");
       }
     }
   }
@@ -3005,9 +3013,20 @@ async function fillDiagrams(args) {
   return resourceStage(args.job, "diagrams.fill", () => fillDiagramsLogged(args));
 }
 
-async function fillDiagramsLogged({ job, parsed, callAi, apiKey, model, signal }) {
+// RES-129. A required diagram the fill could not produce is left out and
+// reported, like an optional one, instead of failing the resource. Signals
+// that stop or hand over the job still propagate; a stage that has used up its
+// retries does not, because every later worker would meet the same refusal.
+function fillFailureEndsJob(err) {
+  if (isCancellationError(err)) return true;
+  return Boolean(err?.resourceControl) && err.code !== "RESOURCE_RECOVERY_EXHAUSTED" && err.code !== "RESOURCE_STAGE_TIMEOUT";
+}
+
+async function fillDiagramsLogged({ job, parsed, callAi, apiKey, model, signal, onlyMissing = false }) {
   const targets = collectDiagramTargets(parsed);
-  const wanted = targets.filter((target) => target.diagramType !== "none");
+  // A revision returns the diagrams it kept; only a question that names a type
+  // and carries none still needs one drawn.
+  const wanted = targets.filter((target) => target.diagramType !== "none" && !(onlyMissing && target.diagram));
   if (!wanted.length) resourceEvent(job, "stage.skipped", { stageId: "diagrams.fill", reason: "no_diagrams_requested" });
 
   const omitted = [];
@@ -3027,54 +3046,72 @@ async function fillDiagramsLogged({ job, parsed, callAi, apiKey, model, signal }
   await Promise.all([...byType].map(async ([type, group]) => {
     const definition = DIAGRAM_REGISTRY[type];
     if (!definition) {
-      if (group.some((target) => target.diagramRequired !== false)) {
-        const err = new Error(`Required diagram type is unsupported: ${type}`);
-        err.modelFailure = true;
-        err.diagramRequired = true;
-        err.diagramLabel = group[0]?.stem || group[0]?.instruction || type;
-        throw err;
-      }
+      for (const target of group) omissionDetail.set(target, `the diagram type "${String(type).slice(0, 40)}" is not one the generator can draw`);
       return;
     }
     const schema = buildDiagramFillSchema(type);
     const optionalGroup = group.every((target) => target.diagramRequired === false);
+    const request = {
+      progressPhase: "diagrams",
+      apiKey,
+      model,
+      maxTokens: diagramFillMaxTokens(group.length),
+      effort: RESOURCE_VERIFY_EFFORT,
+      systemPrompt: buildDiagramFillPrompt({ job, type, definition, constrained: Boolean(schema) }),
+      userMessage: [
+        `Produce one "${type}" diagram for each of these ${group.length} item(s), using the matching index.`,
+        describeDiagramTargets(group, contexts),
+      ].join("\n\n"),
+      signal,
+      responseSchema: schema,
+      mathBearing: true,
+    };
+    const apply = (filled) => {
+      for (const entry of filled?.diagrams || []) {
+        const target = group[Number(entry?.index) - 1];
+        if (target && entry.diagram) {
+          target.diagram = stripDiagramNulls(entry.diagram);
+          normaliseDiagramSpec(target.diagram);
+        }
+      }
+    };
     try {
       const { parsed: filled } = await callAi({
-        progressPhase: "diagrams",
-        apiKey,
-        model,
-        maxTokens: diagramFillMaxTokens(group.length),
-        effort: RESOURCE_VERIFY_EFFORT,
-        systemPrompt: buildDiagramFillPrompt({ job, type, definition, constrained: Boolean(schema) }),
-        userMessage: [
-          `Produce one "${type}" diagram for each of these ${group.length} item(s), using the matching index.`,
-          describeDiagramTargets(group, contexts),
-        ].join("\n\n"),
-        signal,
-        responseSchema: schema,
-        mathBearing: true,
+        ...request,
         // RES-70: a failed optional fill is recorded and not sent again by
         // later workers; the diagrams are omitted with a warning instead.
         ...(optionalGroup ? { bestEffort: true } : { validateStageResult: requireDiagramsFor(group) }),
       });
-      for (const entry of filled?.diagrams || []) {
-        const target = group[Number(entry?.index) - 1];
-        if (target && entry.diagram) target.diagram = stripDiagramNulls(entry.diagram);
-      }
+      apply(filled);
     } catch (err) {
-      // A timed-out optional fill omits its diagrams rather than failing the
-      // resource; every other control signal (yield, cancel) still propagates.
-      if (isCancellationError(err) || (err?.resourceControl && !(optionalGroup && err.code === "RESOURCE_STAGE_TIMEOUT"))) throw err;
-      if (group.some((target) => target.diagramRequired !== false)) {
-        err.modelFailure = true;
-        err.diagramRequired = true;
-        err.diagramLabel = err.diagramLabel || group[0]?.stem || group[0]?.instruction || type;
-        throw err;
+      // RES-129. A required group whose retries are spent (a diagram left out
+      // of every response, a provider that kept failing) gets one last call
+      // that keeps whatever comes back. Nine diagrams out of ten is better
+      // than none, and the tenth is reported like any other omission.
+      if (!optionalGroup && !fillFailureEndsJob(err) && err?.code !== "RESOURCE_STAGE_TIMEOUT") {
+        try {
+          const { parsed: partial } = await callAi({
+            ...request,
+            bestEffort: true,
+            userMessage: `${request.userMessage}\n\nReturn a diagram for every item you can. Leave out an item only if its diagram cannot be expressed as a "${type}".`,
+          });
+          apply(partial);
+          resourceEvent(job, "diagrams.fill_salvaged", { diagramType: type, diagramCount: group.length, diagramsDone: group.filter((target) => target.diagram).length, recoveryDecision: "accept_partial" }, "warn");
+        } catch (salvageErr) {
+          if (fillFailureEndsJob(salvageErr)) throw salvageErr;
+        }
+        if (group.every((target) => target.diagram)) return;
       }
+      // A fill that fails omits its diagrams rather than failing the resource;
+      // control signals (yield, cancel, superseded) still propagate. A required
+      // group's timeout is retried by the stage runner first, and reaches here
+      // as RESOURCE_RECOVERY_EXHAUSTED once those retries are spent.
+      if (fillFailureEndsJob(err) || (!optionalGroup && err?.code === "RESOURCE_STAGE_TIMEOUT")) throw err;
       logger.warn("[resource] diagram fill failed", {
         jobId: job.jobId,
         diagramType: type,
         count: group.length,
+        required: !optionalGroup,
         reasonCode: classifyResourceFailure(err).reasonCode,
       });
       const detail = err?.code === "RESOURCE_OPTIONAL_SKIPPED"
@@ -3089,21 +3126,41 @@ async function fillDiagramsLogged({ job, parsed, callAi, apiKey, model, signal }
     delete target.diagramType;
     // A question that asked for a diagram and did not get one keeps its stem but
     // loses the requirement — the same degradation buildDocxWithDiagramReliability
-    // already applies to a diagram that will not render.
-    if (!target.diagram && target.diagramRequired !== false) {
-      const err = new Error("A required diagram was not returned by the model");
-      err.modelFailure = true;
-      err.diagramRequired = true;
-      err.diagramLabel = target.stem || target.instruction || "a question";
-      throw err;
-    }
-    if (!target.diagram && diagramType !== "none") {
-      omitted.push({ label: labels.get(target), diagramType, detail: omissionDetail.get(target) || "the model did not return it", owner: target });
+    // already applies to a diagram that will not render. RES-129: a required
+    // one too. It is reported as an omission, so the question is reworded to
+    // stand without it or the tutor is told which question lost its diagram.
+    const required = target.diagramRequired === true || (target.diagramRequired !== false && diagramType !== "none");
+    if (!target.diagram && (diagramType !== "none" || target.diagramRequired === true)) {
+      omitted.push({ label: labels.get(target), diagramType, detail: omissionDetail.get(target) || "the model did not return it", owner: target, ...(required ? { required: true } : {}) });
     }
     if (!target.diagram) target.diagramRequired = false;
   }
+  const requiredOmitted = omitted.filter((entry) => entry.required).length;
+  if (requiredOmitted) resourceEvent(job, "diagrams.required_omitted", { stageId: "diagrams.fill", diagramCount: requiredOmitted, recoveryDecision: "omit_required" }, "warn");
 
   return { requested: wanted.length, filled: wanted.filter((t) => t.diagram).length, omitted };
+}
+
+/**
+ * RES-129. A revision or a whole-document repair returns the diagrams it kept,
+ * but a question it wrote afresh can name a diagram type and carry no diagram.
+ * Those are drawn here, as generation draws them. Before this the question
+ * reached the build marked as needing a diagram it did not have, and the
+ * revision failed. Returns the warnings for diagrams that still could not be
+ * made; never fails the resource.
+ */
+async function fillMissingDiagrams({ job, parsed, callAi, model, signal }) {
+  const missing = collectDiagramTargets(parsed).filter((target) => target.diagramType !== "none" && !target.diagram);
+  if (!missing.length) return [];
+  try {
+    const fill = await fillDiagrams({ job, parsed, callAi, apiKey: null, model, signal, onlyMissing: true });
+    return (fill.omitted || []).map((entry) => optionalDiagramOmittedWarning(entry));
+  } catch (err) {
+    if (isCancellationError(err) || err?.resourceControl) throw err;
+    // The diagram pass releases what is still missing and warns about it.
+    logger.warn("[resource] missing diagrams could not be drawn", { jobId: job.jobId, count: missing.length, error: errorMessage(err).slice(0, 300) });
+    return [];
+  }
 }
 
 /**
@@ -3127,10 +3184,15 @@ async function runDiagramRepairPassLogged({ job, parsed, deps, callAi, model }) 
     callAi,
     model,
     provider: providerForModel(model),
+    // RES-129. Half of each diagram's attempts go to the other provider.
+    backupModel: deps?.enableFailover === false ? null : backupModelFor(model),
     signal: deps?.signal,
     isCancelled: deps?.isCancelled,
   });
   if (!result.summary?.checked) resourceEvent(job, "stage.skipped", { stageId: "diagrams.validate_repair", reason: "no_diagrams_to_check" });
+  if (result.summary?.requiredOmitted) {
+    resourceEvent(job, "diagrams.required_omitted", { diagramCount: result.summary.requiredOmitted, recoveryDecision: "omit_required" }, "warn");
+  }
   return result;
 }
 
@@ -3842,6 +3904,7 @@ async function runRepairPipelineLogged(job, deps) {
   });
   throwIfCancelled(deps);
 
+  const missingDiagramWarnings = await fillMissingDiagrams({ job, parsed, callAi: trackedCallAi, model: repairModel, signal: deps.signal });
   let diagramRepair;
   try {
     diagramRepair = await runDiagramRepairPass({
@@ -3872,7 +3935,7 @@ async function runRepairPipelineLogged(job, deps) {
     });
     return {
       ...saved,
-      warnings: [...(saved.warnings || []), ...diagramRepair.warnings],
+      warnings: [...(saved.warnings || []), ...missingDiagramWarnings, ...diagramRepair.warnings],
       ...diagramRepairPatch(diagramRepair),
       effectiveModel: repairModel,
       effectiveProvider: providerForModel(repairModel),
@@ -4148,6 +4211,7 @@ async function runRevisionPipelineLogged(job, deps) {
   // tutor as the revision having rewritten a question it never touched.
   const revisionChanges = detectRevisionChanges(sourceJob.generatedJson, parsed);
 
+  const missingDiagramWarnings = await fillMissingDiagrams({ job, parsed, callAi: trackedCallAi, model: revisionModel, signal: deps.signal });
   let diagramRepair;
   try {
     diagramRepair = await runDiagramRepairPass({
@@ -4180,6 +4244,7 @@ async function runRevisionPipelineLogged(job, deps) {
       ...saved,
       warnings: [
         ...revisionDriftWarnings(revisionChanges),
+        ...missingDiagramWarnings,
         ...diagramRepair.warnings,
         ...saved.warnings,
         ...referenceWarnings(uploadedContent),

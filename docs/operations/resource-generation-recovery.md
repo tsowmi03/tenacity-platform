@@ -277,8 +277,9 @@ saved journal on Retry instead of deliberately deleting valid content. Ordinary 
 bounded; warnings do not trigger whole-resource regeneration.
 
 Cancellation, superseded workers and normal continuation are never swallowed as
-warnings. Broken question/answer links, invalid document structure, required
-unrenderable figures, and failed file writes still stop completion. A readable
+warnings. Broken question/answer links, invalid document structure and failed
+file writes still stop completion. A required figure that cannot be drawn no
+longer does (RES-129, below). A readable
 notation fallback after exhausted maths review can be retained in an explicitly
 labelled draft. The draft builder still runs normal document validation.
 
@@ -323,7 +324,7 @@ Plan validation reasons are specific: `plan_topics_empty`,
 `time_allowed_missing` and `source_evidence_not_found`. A practice paper with
 no requested sitting time takes one from the sum of the questions'
 `estimatedMinutes`, rounded up to five minutes. When planning exhausts its
-retries, the tutor is told to add topics, a question count or a sitting time.
+retries, the tutor is asked what to cover (RES-129, below).
 
 Manual Retry of a `generationVersion` 0 job that failed with
 `RESOURCE_STAGE_TIMEOUT` or `RESOURCE_STAGE_LIMIT` sets `generationVersion: 1`
@@ -401,3 +402,66 @@ To roll back concurrency for everyone, set `twoTurnsForAllTutors` to `false`,
 clear `twoTurnTutorUids`, and leave the budget maps in place while current turns
 finish. New claims immediately use the one-turn cap. The two trigger functions
 read the same configuration.
+
+## RES-129: one bad question, plan or diagram never fails a booklet
+
+A tutor should only see **Ready**, **Ready with warnings** or **Needs your
+input**. **Failed** is left for real outages (both providers down, a file that
+cannot be written). In November 2026 about one request in five ended as
+Failed; every cause found is now handled as follows.
+
+### Diagrams
+
+| Step | What happens to a diagram that cannot be made |
+| --- | --- |
+| Clean-up (`diagramNormalise.js`) | Known near-misses are put right with no AI call: a formula graph written as `"type": "custom"` with `"expression"` (the plotter takes `"expression"` with `"expr"`), a formula in everyday or LaTeX notation (`2x`, `√x`, `-x^2`, `\frac{a}{b}`), a curve's equation hung on a point, and a guide drawn as a column of points. |
+| Validation | An `expression` formula the plotter cannot evaluate is refused with the syntax spelt out. It used to pass and draw empty axes. |
+| Fill (`diagrams.fill`) | A required group whose retries are spent gets one more call that keeps whatever comes back (`diagrams.fill_salvaged`). Anything still missing is left out. |
+| Repair (`diagrams.validate_repair`) | Four attempts a diagram. Each call sees the original, why it failed, and the last three attempts with why each was rejected. With a backup model, attempts three and four go to it; if it cannot be reached the main model takes them back. |
+| Last resort | The diagram is left out, required or not, and `diagramRequired` is cleared. In generation the question is then reworded to stand without it where that is safe (`omittedDiagrams.js`); otherwise the job carries the warning "Question N needs a diagram that couldn't be made. Add one by hand or use Revise." |
+| Build | A question still marked as needing a diagram it does not have is released with the same warning, and a required diagram that will not draw at build time is left out with it. |
+
+A revision or whole-document repair draws the diagrams it left out
+(`fillMissingDiagrams`) before the repair pass. Function plots take
+`"guides": [{ "from": [4, 0], "to": [4, 14] }]` for a dashed line between two
+places, and give each axis its own scale once an equal-units plot would be
+under 220 units on its short side (it says "Axes use different scales").
+
+`diagramRepairs` on the job records `normalised`, `requiredOmitted` and every
+attempt. `DIAGRAM_RENDER_ERROR` should no longer appear as a job's `errorCode`.
+
+### Planning
+
+- A plan's obvious faults are fixed in place instead of costing an attempt
+  (`tidyPlan`, logged as `plan.tidied`): numbering, a missing section name,
+  marks outside 1 to 30, a section split in two, repeated or nameless topics, a
+  missing title, and a paper with no sitting time and no estimates (a mark and
+  a half a minute).
+- A question count that still disagrees on a stage's last attempt is accepted
+  (`plan.count_accepted`). The plan records `countAccepted`, and the job warns:
+  "This resource has N questions, but the request read as M."
+- When the plan stage runs out of attempts, the job stops with
+  `RESOURCE_SCOPE_CLARIFICATION` and shows **Needs your input**: which topics
+  and how many questions, or, after timeouts, that the request is too large to
+  plan in one go. It used to end as Failed with "reduce the request".
+
+The stage runner passes `{ finalAttempt: true }` to a stage's validator on the
+last attempt it allows, so a check can settle for what it has.
+
+### The alert
+
+"Resource generator: a booklet failed or lost a diagram" emails
+admin@tenacitytutoring.com when a job logs `job.failed` (other than
+`RESOURCE_SCOPE_CLARIFICATION` or `RESOURCE_SIZE_LIMIT`) or
+`diagrams.required_omitted`, at most once an hour. Create or update it with:
+
+```bash
+cd backend/firebase/functions
+node scripts/applyFailedJobAlert.js --projectId=tenacity-tutoring-b8eb2            # dry run
+node scripts/applyFailedJobAlert.js --projectId=tenacity-tutoring-b8eb2 --commit --yes
+```
+
+When it fires, fix the cause and add the request to
+`test/unit/resourceFailureCases.test.js` (content under
+`test/fixtures/resourceFailures/`, no student names). Each case there is a
+production request that once failed, run through the same code the job runs.

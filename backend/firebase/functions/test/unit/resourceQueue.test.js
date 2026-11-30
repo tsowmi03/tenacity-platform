@@ -909,33 +909,64 @@ describe("resource generation pipeline", () => {
     assert.equal(parsed.questions[0].diagram.type, "rectangle");
   });
 
-  it("fails required diagrams with an actionable error", async () => {
-    await assert.rejects(
-      () =>
-        buildDocxWithDiagramReliability({
-          resourceType: "worksheet",
-          parsed: worksheetJson,
-          options: {},
-          buildDocx: async (_resourceType, resource) => {
-            const err = new Error("Label collision");
-            err.code = "DIAGRAM_LAYOUT_ERROR";
-            err.diagramSpec = resource.questions[0];
-            err.diagramRequired = true;
-            err.diagramLabel = "Q1";
-            err.diagramType = "rectangle";
-            throw err;
-          },
-        }),
-      /Required diagram for Q1 could not be rendered: Label collision/
-    );
+  // RES-129. A required diagram that would not draw used to fail the build,
+  // and with it the whole resource.
+  it("leaves out a required diagram that will not draw, with a warning", async () => {
+    let buildCount = 0;
+    const parsed = { ...worksheetJson, questions: [{ ...worksheetJson.questions[0], diagram: { type: "rectangle", dimensions: { width: 8, height: 4 }, unit: "cm" }, diagramRequired: true }] };
+    const result = await buildDocxWithDiagramReliability({
+      resourceType: "worksheet",
+      parsed,
+      options: {},
+      buildDocx: async (_resourceType, resource) => {
+        buildCount += 1;
+        if (resource.questions[0].diagram) {
+          const err = new Error("Label collision");
+          err.code = "DIAGRAM_LAYOUT_ERROR";
+          err.diagramSpec = resource.questions[0].diagram;
+          err.diagramRequired = true;
+          err.diagramLabel = "Q1";
+          err.diagramType = "rectangle";
+          throw err;
+        }
+        return Buffer.from("docx");
+      },
+    });
+
+    assert.equal(buildCount, 2);
+    assert.equal(result.buffer.toString(), "docx");
+    assert.equal(result.resource.questions[0].diagram, null);
+    assert.equal(result.resource.questions[0].diagramRequired, false);
+    assert.deepEqual(result.warnings.map(({ code, diagramLabel, detail }) => ({ code, diagramLabel, detail })), [
+      { code: "OPTIONAL_DIAGRAM_OMITTED", diagramLabel: "Q1", detail: "Label collision" },
+    ]);
+  });
+
+  it("builds a resource whose question is marked as needing a diagram it does not have (RES-129)", async () => {
+    // "diagramRequired cannot be true when diagram is null" failed a 30-question
+    // worksheet on 30 November 2026.
+    const parsed = { ...worksheetJson, questions: [{ ...worksheetJson.questions[0], diagram: null, diagramRequired: true }] };
+    const result = await buildDocxWithDiagramReliability({
+      resourceType: "worksheet",
+      parsed,
+      options: { studentName: "Test Student", subject: "maths", year: 8, answerMode: "none" },
+      buildDocx: require("../../src/resources/builder").buildResourceDocx,
+    });
+
+    assert.ok(Buffer.isBuffer(result.buffer) && result.buffer.length > 0);
+    assert.equal(result.resource.questions[0].diagramRequired, false);
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0].message, /Question 1 needs a diagram that couldn't be made/);
+    // The caller's parsed JSON is untouched (the release happens on a clone).
+    assert.equal(parsed.questions[0].diagramRequired, true);
   });
 
   // Live-generation finding (2026-07-03): a model-emitted diagram with
   // algebraic dimensions ("width": "2(x + 3)") failed build-time schema
   // validation and sank the whole topic booklet. Schema-invalid diagrams now
-  // ride the same recovery path as render failures: optional ones are dropped
-  // with a warning, required ones fail with diagram repair context. These
-  // tests use the real builder end to end.
+  // ride the same recovery path as render failures: the diagram is dropped
+  // with a warning, required or not (RES-129). These tests use the real
+  // builder end to end.
   it("drops a schema-invalid optional diagram and still builds the document", async () => {
     const parsed = {
       ...worksheetJson,
@@ -964,7 +995,7 @@ describe("resource generation pipeline", () => {
     assert.equal(parsed.questions[0].diagram.type, "rectangle");
   });
 
-  it("fails the job when a schema-invalid diagram is required", async () => {
+  it("drops a schema-invalid required diagram too, and still builds the document", async () => {
     const parsed = {
       ...worksheetJson,
       questions: [
@@ -976,22 +1007,18 @@ describe("resource generation pipeline", () => {
       ],
     };
 
-    await assert.rejects(
-      () =>
-        buildDocxWithDiagramReliability({
-          resourceType: "worksheet",
-          parsed,
-          options: { studentName: "Test Student", subject: "maths", year: 8, answerMode: "none" },
-          buildDocx: require("../../src/resources/builder").buildResourceDocx,
-        }),
-      (err) => {
-        assert.match(err.message, /Required diagram for Question 1 could not be rendered/);
-        // Tagged as a diagram error so the retry path uses diagram repair,
-        // not full schema repair.
-        assert.equal(err.code, "DIAGRAM_RENDER_ERROR");
-        return true;
-      }
-    );
+    const result = await buildDocxWithDiagramReliability({
+      resourceType: "worksheet",
+      parsed,
+      options: { studentName: "Test Student", subject: "maths", year: 8, answerMode: "none" },
+      buildDocx: require("../../src/resources/builder").buildResourceDocx,
+    });
+
+    assert.ok(Buffer.isBuffer(result.buffer) && result.buffer.length > 0);
+    assert.equal(result.warnings.length, 1);
+    assert.equal(result.warnings[0].diagramLabel, "Question 1");
+    assert.match(result.warnings[0].detail, /width must be a finite number/);
+    assert.equal(result.resource.questions[0].diagram, null);
   });
 
   it("keeps plain validation errors (non-diagram) failing the build as schema errors", async () => {

@@ -47,9 +47,17 @@ const {
 } = require("./builder/validation");
 const { isCancellationError, throwIfCancelled } = require("./cancellation");
 const { classifyResourceFailure } = require("./failure");
+const { normaliseDiagramSpec } = require("./diagramNormalise");
 
-/** Repair attempts allowed for any one diagram before its fallback applies. */
-const MAX_DIAGRAM_REPAIR_ATTEMPTS = 3;
+/**
+ * Repair attempts allowed for any one diagram before its fallback applies.
+ * RES-129: four, so that with a backup model the main model and the backup
+ * each get two.
+ */
+const MAX_DIAGRAM_REPAIR_ATTEMPTS = 4;
+
+/** Earlier attempts shown to a repair call, most recent last. */
+const MAX_REPAIR_HISTORY = 3;
 
 /**
  * Repair calls allowed across one resource, whatever the per-diagram budget
@@ -77,6 +85,20 @@ const OUTCOME = Object.freeze({
 
 function errorMessage(err) {
   return String(err?.message || err || "Unknown error");
+}
+
+/**
+ * Whether a failed repair or check call has to stop the job (RES-129).
+ *
+ * A cancellation does, and so does the stage runner handing the job on or
+ * taking it away. A call that has used up its retries, or run out of time, does
+ * not: that is one diagram's repair failing, which costs the diagram and not
+ * the resource. Before this, a backup provider that could not be reached would
+ * have failed a booklet whose own model was working.
+ */
+function stopsJob(err) {
+  if (isCancellationError(err)) return true;
+  return Boolean(err?.resourceControl) && err.code !== "RESOURCE_RECOVERY_EXHAUSTED" && err.code !== "RESOURCE_STAGE_TIMEOUT";
 }
 
 function reasonCodeFor(err) {
@@ -209,6 +231,34 @@ function createCallBudget(limit) {
   };
 }
 
+/**
+ * What a repair call is told (RES-129).
+ *
+ * It used to get the original specification and only the most recent reason.
+ * After one attempt those no longer belonged together: the reason described the
+ * attempt, not the specification beside it, so the next attempt undid the first
+ * fix and made the original mistake again. On 30 November 2026 a required graph
+ * went round that loop until its attempts ran out. Every attempt is now shown
+ * with the reason it was turned down.
+ */
+function repairUserMessage({ type, failedSpec, initialReason, history, question, marks }) {
+  const earlier = history.slice(-MAX_REPAIR_HISTORY);
+  const first = history.length - earlier.length;
+  return [
+    `Question${marks ? ` (${marks} marks)` : ""}:\n${question || "(no question text)"}`,
+    `The specification that failed:\n${JSON.stringify(failedSpec, null, 2)}`,
+    `Why it failed:\n${initialReason}`,
+    ...earlier.map((entry, i) => [
+      `Repair attempt ${first + i + 1}, which was also rejected:`,
+      entry.spec ? JSON.stringify(entry.spec, null, 2) : "(no usable diagram was returned)",
+      `Why it was rejected:\n${entry.reason}`,
+    ].join("\n")),
+    history.length
+      ? `Return a corrected "${type}" diagram for this question. It must avoid EVERY failure listed above, not only the last one: do not go back to an earlier mistake.`
+      : `Return a corrected "${type}" diagram for this question.`,
+  ].join("\n\n---\n\n");
+}
+
 async function requestRepairedDiagram({
   job,
   type,
@@ -217,6 +267,7 @@ async function requestRepairedDiagram({
   question,
   marks,
   failureReason,
+  history = [],
   callAi,
   model,
   signal,
@@ -232,12 +283,7 @@ async function requestRepairedDiagram({
       definition,
       constrained: Boolean(schema),
     }),
-    userMessage: [
-      `Question${marks ? ` (${marks} marks)` : ""}:\n${question || "(no question text)"}`,
-      `The specification that failed:\n${JSON.stringify(failedSpec, null, 2)}`,
-      `Why it failed:\n${failureReason}`,
-      `Return a corrected "${type}" diagram for this question.`,
-    ].join("\n\n---\n\n"),
+    userMessage: repairUserMessage({ type, failedSpec, initialReason: failureReason, history, question, marks }),
     signal,
     responseSchema: schema,
     mathBearing: true,
@@ -245,6 +291,9 @@ async function requestRepairedDiagram({
 
   const diagram = stripDiagramNulls(parsed?.diagram);
   if (!diagram || typeof diagram !== "object") return null;
+  // The same known near-misses as a first draft: a repair that returns
+  // "expression" for "expr" has not failed, it has misspelt a field.
+  normaliseDiagramSpec(diagram);
   // Enforced here as well as by the prompt: the unconstrained fallback types
   // (tree-diagram, angles, function-plot) have no schema to pin `type`, so
   // nothing stops the model substituting a different diagram kind that also
@@ -299,6 +348,7 @@ async function repairOneDiagram({
   initialError,
   callAi,
   model,
+  backupModel = null,
   signal,
   isCancelled,
   maxAttempts,
@@ -326,7 +376,15 @@ async function repairOneDiagram({
 
   let attempts = 0;
   let outages = 0;
-  let reason = errorMessage(initialError);
+  const initialReason = errorMessage(initialError);
+  let reason = initialReason;
+  // Every attempt so far with why it was turned down, for the next call.
+  const history = [];
+  // RES-129. The second half of the attempts goes to the backup model: a
+  // different model rarely makes the same mistake twice. If it cannot be
+  // reached, the main model takes the attempts back.
+  let backupAvailable = Boolean(backupModel) && backupModel !== model;
+  const backupFrom = Math.floor(maxAttempts / 2) + 1;
 
   while (attempts < maxAttempts && outages < maxAttempts) {
     throwIfCancelled({ signal, isCancelled });
@@ -342,6 +400,9 @@ async function repairOneDiagram({
 
     attempts += 1;
     const attempt = attempts;
+    const onBackup = backupAvailable && attempt >= backupFrom;
+    const attemptModel = onBackup ? backupModel : model;
+    const via = onBackup ? { model: attemptModel } : {};
 
     let candidate;
     try {
@@ -352,21 +413,30 @@ async function repairOneDiagram({
         failedSpec,
         question,
         marks,
-        failureReason: reason,
+        failureReason: initialReason,
+        history,
         callAi,
-        model,
+        model: attemptModel,
         signal,
       });
     } catch (err) {
-      if (isCancellationError(err) || err?.resourceControl) throw err;
+      if (stopsJob(err)) throw err;
       reason = errorMessage(err);
-      record({ attempt, outcome: "call_failed", reason, reasonCode: reasonCodeFor(err) });
+      record({ attempt, outcome: "call_failed", reason, reasonCode: reasonCodeFor(err), ...via });
+      if (onBackup) {
+        // The backup could not be reached, which says nothing about the
+        // diagram: the attempt is given back and the main model carries on.
+        backupAvailable = false;
+        attempts -= 1;
+        outages += 1;
+      }
       continue;
     }
 
     if (!candidate) {
       reason = "The repair returned no diagram";
-      record({ attempt, outcome: "empty", reason, reasonCode: "diagram_repair_empty" });
+      history.push({ spec: null, reason });
+      record({ attempt, outcome: "empty", reason, reasonCode: "diagram_repair_empty", ...via });
       continue;
     }
 
@@ -375,7 +445,8 @@ async function repairOneDiagram({
     } catch (err) {
       if (isCancellationError(err) || err?.resourceControl) throw err;
       reason = errorMessage(err);
-      record({ attempt, outcome: "invalid", reason, reasonCode: reasonCodeFor(err) });
+      history.push({ spec: candidate, reason });
+      record({ attempt, outcome: "invalid", reason, reasonCode: reasonCodeFor(err), ...via });
       continue;
     }
 
@@ -396,7 +467,7 @@ async function repairOneDiagram({
     try {
       verdict = await judge({ job, type, spec: candidate, question, marks, callAi, model, signal });
     } catch (err) {
-      if (isCancellationError(err) || err?.resourceControl) throw err;
+      if (stopsJob(err)) throw err;
       // The check was unavailable, which says nothing about this candidate. An
       // unverified diagram is not acceptable, so the candidate is dropped — but
       // the attempt is given back, because the model did its part. `outages` is
@@ -415,11 +486,12 @@ async function repairOneDiagram({
 
     if (!verdict.faithful) {
       reason = `The diagram did not match the question: ${verdict.reason}`;
-      record({ attempt, outcome: "rejected", reason, reasonCode: "diagram_semantic_mismatch" });
+      history.push({ spec: candidate, reason });
+      record({ attempt, outcome: "rejected", reason, reasonCode: "diagram_semantic_mismatch", ...via });
       continue;
     }
 
-    record({ attempt, outcome: "accepted", reason: verdict.reason, reasonCode: null });
+    record({ attempt, outcome: "accepted", reason: verdict.reason, reasonCode: null, ...via });
     return { spec: candidate, attempts: attempt, reason: verdict.reason };
   }
 
@@ -431,11 +503,12 @@ async function repairOneDiagram({
  * resource, before the document is built.
  *
  * Mutates `parsed` in place: a repaired diagram replaces the one that failed,
- * and an optional diagram that could not be repaired is dropped exactly as the
- * document build would drop it. A required diagram that could not be repaired
- * throws — the error carries `diagramRepairExhausted` so the queue does not
- * then hand the same failure to the whole-document repair path, which cannot do
- * better and would rewrite every question trying.
+ * and a diagram that could not be repaired is left out, with an entry in
+ * `omissions` so the caller can reword the question or warn the tutor.
+ *
+ * RES-129: that now holds for a required diagram too. It used to throw and take
+ * the whole resource down, so one graph that could not be drawn cost a tutor
+ * every other question in the booklet. Nothing here fails a resource.
  */
 async function repairDiagrams({
   job,
@@ -447,6 +520,8 @@ async function repairDiagrams({
   maxAttempts = MAX_DIAGRAM_REPAIR_ATTEMPTS,
   maxRepairCalls = MAX_RESOURCE_REPAIR_CALLS,
   provider = null,
+  // RES-129. A second model for the later attempts at each diagram.
+  backupModel = null,
   // Injectable for tests; production always uses the real render and check.
   verify = verifyDiagram,
   judge = judgeDiagram,
@@ -467,6 +542,29 @@ async function repairDiagrams({
   const omissions = [];
   let changed = false;
 
+  // RES-129. A question marked as needing a diagram that carries none (a
+  // revision that dropped it, a fill that returned nothing) failed the document
+  // build outright. It is an omission like any other.
+  for (const missing of releaseMissingRequiredDiagrams(parsed)) {
+    warnings.push(optionalDiagramOmittedWarning(missing));
+    omissions.push(missing);
+    summary.omitted += 1;
+    summary.requiredOmitted = (summary.requiredOmitted || 0) + 1;
+    summary.attempts.push({
+      diagramLabel: missing.label,
+      diagramType: missing.diagramType,
+      diagramRequired: true,
+      attempts: 0,
+      outcome: OUTCOME.OMITTED,
+      reason: missing.detail,
+      model: model || null,
+      provider,
+      trail: [],
+    });
+    changed = true;
+    logger.warn("[resource] required diagram missing", { jobId: job?.jobId, diagramLabel: missing.label, diagramType: missing.diagramType });
+  }
+
   if (!owners.length) return { changed, warnings, omissions, summary };
 
   const budget = createCallBudget(maxRepairCalls);
@@ -479,6 +577,15 @@ async function repairDiagrams({
     // A bank diagram (RES-60) is the original printed figure: there is no spec
     // to check or repair, and its question was checked against it.
     if (diagramType === "source-image") continue;
+
+    // RES-129. Known near-misses (a formula graph's field names, a formula in
+    // everyday notation) are put right without a repair call.
+    const fixes = normaliseDiagramSpec(spec);
+    if (fixes.length) {
+      changed = true;
+      summary.normalised = (summary.normalised || 0) + 1;
+      logger.info("[resource] diagram normalised", { jobId: job?.jobId, diagramLabel: entry.label, diagramType, fixes: fixes.slice(0, 8) });
+    }
 
     try {
       await verify(spec, { label: entry.label, required: entry.required });
@@ -513,6 +620,7 @@ async function repairDiagrams({
         initialError: err,
         callAi,
         model,
+        backupModel,
         signal,
         isCancelled,
         maxAttempts,
@@ -541,18 +649,15 @@ async function repairDiagrams({
         })),
       });
 
-      let outcome;
-      try {
-        outcome = applyRepairOutcome({ entry, diagramType, result, warnings, omissions, summary });
-      } catch (fatal) {
-        if (fatal?.resourceControl) throw fatal;
-        // A required diagram is about to take the resource down. Carry the
-        // record out on the error so the failed job can still say how many
-        // attempts it took and what each one hit.
-        summary.calls = budget.spent;
-        summary.attempts.push(describe(OUTCOME.FAILED));
-        fatal.diagramRepairs = summary;
-        throw fatal;
+      const outcome = applyRepairOutcome({ entry, diagramType, result, warnings, omissions, summary });
+      if (outcome.outcome === OUTCOME.OMITTED && entry.required) {
+        logger.warn("[resource] required diagram left out", {
+          jobId: job?.jobId,
+          diagramLabel: entry.label,
+          diagramType,
+          attempts: result.attempts,
+          reason: String(result.reason || "").slice(0, 300),
+        });
       }
 
       changed = changed || outcome.changed;
@@ -583,10 +688,10 @@ async function repairDiagrams({
 }
 
 /**
- * Final fallback handling for one diagram, unchanged in substance from what the
- * document build has always done — an optional diagram is omitted with a
- * warning, a required one takes the resource down — and reached only once the
- * repair attempts are spent.
+ * Final fallback handling for one diagram, reached only once the repair
+ * attempts are spent: the diagram is left out and the tutor is told which
+ * question lost it. RES-129: a required diagram takes the same path instead of
+ * taking the resource down, and is marked so the caller can say so.
  */
 function applyRepairOutcome({ entry, diagramType, result, warnings, omissions, summary }) {
   const { owner, label, required } = entry;
@@ -597,30 +702,48 @@ function applyRepairOutcome({ entry, diagramType, result, warnings, omissions, s
     return { outcome: OUTCOME.REPAIRED, changed: true };
   }
 
-  if (!required) {
-    owner.diagram = null;
-    owner.diagramRequired = false;
-    warnings.push(
-      optionalDiagramOmittedWarning({ label, diagramType, detail: result.reason })
-    );
-    omissions.push({ label, diagramType, detail: result.reason, owner });
-    summary.omitted += 1;
-    return { outcome: OUTCOME.OMITTED, changed: true };
-  }
-
-  summary.failed += 1;
-  const err = new Error(
-    `Required diagram for ${label} could not be produced after ${result.attempts} repair ` +
-      `attempt${result.attempts === 1 ? "" : "s"}: ${result.reason}`
+  owner.diagram = null;
+  owner.diagramRequired = false;
+  warnings.push(
+    optionalDiagramOmittedWarning({ label, diagramType, detail: result.reason })
   );
-  err.code = "DIAGRAM_RENDER_ERROR";
-  err.diagramSpec = owner.diagram;
-  err.diagramRequired = true;
-  err.diagramLabel = label;
-  err.diagramType = diagramType;
-  err.diagramRepairExhausted = true;
-  err.diagramRepairAttempts = result.attempts;
-  throw err;
+  omissions.push({ label, diagramType, detail: result.reason, owner, ...(required ? { required: true } : {}) });
+  summary.omitted += 1;
+  if (required) summary.requiredOmitted = (summary.requiredOmitted || 0) + 1;
+  return { outcome: OUTCOME.OMITTED, changed: true };
+}
+
+/**
+ * Questions and parts marked `diagramRequired` that carry no diagram, released
+ * from the requirement in place (RES-129). The document build refuses that
+ * combination, so before this a single such question failed the whole resource
+ * with "diagramRequired cannot be true when diagram is null". Returns one
+ * omission per question, shaped like every other omitted diagram.
+ */
+function releaseMissingRequiredDiagrams(parsed) {
+  const released = [];
+  const walk = (node, context) => {
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child, context);
+      return;
+    }
+    if (!node || typeof node !== "object") return;
+    const nested = Number.isFinite(node.number) ? { questionNumber: node.number } : context;
+    const isQuestion = typeof node.stem === "string" || typeof node.instruction === "string";
+    if (isQuestion && node.diagramRequired === true && !node.diagram) {
+      node.diagramRequired = false;
+      released.push({
+        label: diagramOwnerLabel(node, nested),
+        diagramType: typeof node.diagramType === "string" && node.diagramType !== "none" ? node.diagramType : "unknown",
+        detail: "the question was marked as needing a diagram, but none was produced",
+        owner: node,
+        required: true,
+      });
+    }
+    for (const value of Object.values(node)) walk(value, nested);
+  };
+  walk(parsed, {});
+  return released;
 }
 
 module.exports = {
@@ -635,6 +758,7 @@ module.exports = {
   questionTextFor,
   withDiagramBrief,
   judgeDiagram,
+  releaseMissingRequiredDiagrams,
   repairDiagrams,
   verifyDiagram,
 };

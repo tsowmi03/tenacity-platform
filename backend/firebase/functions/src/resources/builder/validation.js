@@ -8,6 +8,7 @@ const {
   DIAGRAM_STATUS,
   getDiagramDefinition,
 } = require("../diagramRegistry");
+const { plottable } = require("../diagramNormalise");
 
 class ResourceValidationError extends TypeError {
   constructor(message) {
@@ -262,7 +263,7 @@ function validateCoordinatePlaneDiagram(value, path) {
 }
 
 function validateFunctionPlotDiagram(value, path) {
-  assertAllowedFields(value, path, ["type", "minX", "maxX", "minY", "maxY", "functions", "points", "asymptotes", "showGrid"], { forbidLayoutFields: true });
+  assertAllowedFields(value, path, ["type", "minX", "maxX", "minY", "maxY", "functions", "points", "asymptotes", "guides", "showGrid"], { forbidLayoutFields: true });
   ["minX", "maxX", "minY", "maxY"].forEach((field) => optionalNumberField(value[field], `${path}.${field}`));
   if (value.minX !== undefined && value.maxX !== undefined && value.maxX <= value.minX) fail(`${path}.maxX must be greater than ${path}.minX`);
   if (value.minY !== undefined && value.maxY !== undefined && value.maxY <= value.minY) fail(`${path}.maxY must be greater than ${path}.minY`);
@@ -275,6 +276,12 @@ function validateFunctionPlotDiagram(value, path) {
     assertEnum(fn.type, `${fnPath}.type`, ["linear", "quadratic", "cubic", "polynomial", "hyperbola", "exponential", "logarithmic", "sqrt", "abs", "expression", "circle"]);
     ["m", "b", "a", "c", "d", "h", "k", "r"].forEach((field) => optionalNumberField(fn[field], `${fnPath}.${field}`));
     optionalTextField(fn.expr, `${fnPath}.expr`);
+    // RES-129. A formula the plotter cannot evaluate used to pass and draw
+    // nothing: "2x" and "-x^2" both left the axes empty. It is refused here,
+    // with the syntax spelt out, so the repair pass can put it right.
+    if (fn.type === "expression" && !plottable(fn.expr)) {
+      fail(`${fnPath}.expr cannot be plotted: write the formula in x with * for every multiplication, ^ for powers, and sqrt(), abs(), sin(), ln() and the like for functions, for example "x*sqrt(x) + 12/sqrt(x)" or "-1*x^2 + 4*x"`);
+    }
     optionalTextField(fn.label, `${fnPath}.label`);
     optionalTextField(fn.color, `${fnPath}.color`);
     optionalEnum(fn.style, `${fnPath}.style`, ["dashed"]);
@@ -296,6 +303,19 @@ function validateFunctionPlotDiagram(value, path) {
     if (point.x < minX || point.x > maxX || point.y < minY || point.y > maxY) {
       fail(`${pointPath} must be inside the function-plot ranges`);
     }
+  });
+  // RES-129. A dashed guide between two places on the plot: from a point down
+  // to the axis, say. Without one the models drew the guide as a column of dots.
+  optionalArray(value.guides, `${path}.guides`).forEach((guide, index) => {
+    const guidePath = `${path}.guides[${index}]`;
+    assertObject(guide, guidePath);
+    assertAllowedFields(guide, guidePath, ["from", "to"]);
+    for (const end of ["from", "to"]) {
+      assertNumberPair(guide[end], `${guidePath}.${end}`);
+      const [x, y] = guide[end];
+      if (x < minX || x > maxX || y < minY || y > maxY) fail(`${guidePath}.${end} must be inside the function-plot ranges`);
+    }
+    if (guide.from[0] === guide.to[0] && guide.from[1] === guide.to[1]) fail(`${guidePath} must join two different places`);
   });
   optionalArray(value.asymptotes, `${path}.asymptotes`).forEach((asymptote, index) => {
     const asymptotePath = `${path}.asymptotes[${index}]`;

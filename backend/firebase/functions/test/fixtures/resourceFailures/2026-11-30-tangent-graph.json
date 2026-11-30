@@ -1,0 +1,150 @@
+{
+ "_about": "RES-129. Question 4 of a Year 10 differentiation worksheet that failed on 30 November 2026 (DIAGRAM_RENDER_ERROR), exactly as the model wrote it, renumbered as Question 1. The graph uses \"custom\"/\"expression\" for \"expression\"/\"expr\" and draws a guide as a column of points.",
+ "resource": {
+  "title": "Differentiation: tangents and normals",
+  "subject": "maths",
+  "year": 10,
+  "topic": "Differentiation",
+  "totalMarks": 9,
+  "questions": [
+   {
+    "number": 1,
+    "stem": "Use the diagram to answer the following. Give exact answers.",
+    "type": "short-answer",
+    "options": null,
+    "marks": 9,
+    "diagram": {
+     "type": "function-plot",
+     "minX": 0,
+     "maxX": 8,
+     "minY": 0,
+     "maxY": 32,
+     "functions": [
+      {
+       "type": "custom",
+       "expression": "x*sqrt(x)+12/sqrt(x)",
+       "label": "y = x√x + 12/√x, x > 0"
+      },
+      {
+       "type": "linear",
+       "m": 2.25,
+       "b": 5,
+       "label": "tangent"
+      }
+     ],
+     "points": [
+      {
+       "x": 4,
+       "y": 14,
+       "label": "P"
+      },
+      {
+       "x": 4,
+       "y": 0,
+       "label": "4"
+      },
+      {
+       "x": 4,
+       "y": 1
+      },
+      {
+       "x": 4,
+       "y": 2
+      },
+      {
+       "x": 4,
+       "y": 3
+      },
+      {
+       "x": 4,
+       "y": 4
+      },
+      {
+       "x": 4,
+       "y": 5
+      },
+      {
+       "x": 4,
+       "y": 6
+      },
+      {
+       "x": 4,
+       "y": 7
+      },
+      {
+       "x": 4,
+       "y": 8
+      },
+      {
+       "x": 4,
+       "y": 9
+      },
+      {
+       "x": 4,
+       "y": 10
+      },
+      {
+       "x": 4,
+       "y": 11
+      },
+      {
+       "x": 4,
+       "y": 12
+      },
+      {
+       "x": 4,
+       "y": 13
+      }
+     ]
+    },
+    "diagramRequired": true,
+    "diagramBrief": "Draw coordinate axes labelled x and y, with x from 0 to 8 and y from 0 to 32. Plot the curve y = x\\sqrt{x} + \\frac{12}{\\sqrt{x}} for x > 0, showing the visible portion within these axes. Label the curve with its equation and the domain x > 0. Mark the point on the curve at x = 4 with the label P. Draw a dotted vertical guide from P to the x-axis and label its foot 4. Do not label the y-coordinate of P. Draw the tangent through P with slope \\frac{9}{4} and y-intercept 5. Label this line 'tangent', without displaying its equation, slope or intercept. Do not draw the normal.",
+    "difficulty": "hard",
+    "skill": "tangents and normals to curves",
+    "answerSpace": "lines",
+    "parts": [
+     {
+      "label": "a",
+      "stem": "Calculate the coordinates of P and the gradient of the curve at P.",
+      "type": "calculation",
+      "options": null,
+      "marks": 4,
+      "diagram": null,
+      "diagramRequired": false,
+      "diagramBrief": "",
+      "difficulty": "medium",
+      "skill": "",
+      "answerSpace": "lines"
+     },
+     {
+      "label": "b",
+      "stem": "Find the equation of the tangent at P.",
+      "type": "calculation",
+      "options": null,
+      "marks": 2,
+      "diagram": null,
+      "diagramRequired": false,
+      "diagramBrief": "",
+      "difficulty": "hard",
+      "skill": "",
+      "answerSpace": "lines"
+     },
+     {
+      "label": "c",
+      "stem": "The normal is perpendicular to the tangent at P. Find its equation.",
+      "type": "calculation",
+      "options": null,
+      "marks": 3,
+      "diagram": null,
+      "diagramRequired": false,
+      "diagramBrief": "",
+      "difficulty": "hard",
+      "skill": "",
+      "answerSpace": "lines"
+     }
+    ]
+   }
+  ],
+  "answers": []
+ }
+}

@@ -6,6 +6,7 @@ const assert = require("node:assert/strict");
 const {
   MAX_DIAGRAM_REPAIR_ATTEMPTS,
   collectDiagramOwners,
+  releaseMissingRequiredDiagrams,
   repairDiagrams,
   verifyDiagram,
 } = require("../../src/resources/diagramRepair");
@@ -59,9 +60,9 @@ function documentFixture({ required = true, diagram = UNPLACEABLE_RECTANGLE } = 
 function stubCallAi({ repairs = [], verdicts = [], calls = [] } = {}) {
   const repairQueue = [...repairs];
   const verdictQueue = [...verdicts];
-  return async ({ systemPrompt, userMessage, responseSchema, signal }) => {
+  return async ({ systemPrompt, userMessage, responseSchema, signal, model }) => {
     const kind = systemPrompt.startsWith("You are repairing") ? "repair" : "judge";
-    calls.push({ kind, userMessage, constrained: Boolean(responseSchema), signal });
+    calls.push({ kind, userMessage, constrained: Boolean(responseSchema), signal, model });
     const next = kind === "repair" ? repairQueue.shift() : verdictQueue.shift();
     if (next instanceof Error) throw next;
     if (next === undefined) {
@@ -197,12 +198,12 @@ describe("diagram repair: a failure that repairs", () => {
 });
 
 describe("diagram repair: exhausted attempts", () => {
-  it("omits an optional diagram with the existing warning after three attempts", async () => {
+  it("omits an optional diagram with the existing warning once its attempts are spent", async () => {
     const parsed = documentFixture({ required: false });
     const result = await run(
       parsed,
       stubCallAi({
-        repairs: [UNPLACEABLE_RECTANGLE, UNPLACEABLE_RECTANGLE, UNPLACEABLE_RECTANGLE],
+        repairs: Array(MAX_DIAGRAM_REPAIR_ATTEMPTS).fill(UNPLACEABLE_RECTANGLE),
       })
     );
 
@@ -216,31 +217,32 @@ describe("diagram repair: exhausted attempts", () => {
     assert.match(result.warnings[0].message, /Question 1/);
   });
 
-  it("hard-fails a required diagram with an actionable error and its record", async () => {
+  // RES-129. This used to throw DIAGRAM_RENDER_ERROR and fail the whole
+  // resource: on 30 November 2026 one graph cost a tutor a five-question
+  // worksheet. A required diagram is now left out and reported.
+  it("leaves out a required diagram it cannot repair, and never fails the resource", async () => {
     const parsed = documentFixture({ required: true });
-    const thrown = await run(
+    const result = await run(
       parsed,
       stubCallAi({
-        repairs: [UNPLACEABLE_RECTANGLE, UNPLACEABLE_RECTANGLE, UNPLACEABLE_RECTANGLE],
+        repairs: Array(MAX_DIAGRAM_REPAIR_ATTEMPTS).fill(UNPLACEABLE_RECTANGLE),
       })
-    ).then(
-      () => null,
-      (error) => error
     );
 
-    assert.ok(thrown, "a required diagram must not be delivered unrepaired");
-    assert.match(
-      thrown.message,
-      /Required diagram for Question 1 could not be produced after 3 repair attempts/
-    );
-    assert.equal(thrown.code, "DIAGRAM_RENDER_ERROR");
-    assert.equal(thrown.diagramRequired, true);
-    assert.equal(thrown.diagramRepairExhausted, true);
-    assert.equal(thrown.diagramRepairAttempts, MAX_DIAGRAM_REPAIR_ATTEMPTS);
-    assert.equal(thrown.diagramRepairs.failed, 1);
-    assert.equal(thrown.diagramRepairs.attempts[0].outcome, "failed");
-    // The question keeps its diagram: nothing was quietly dropped on the way out.
-    assert.ok(parsed.questions[0].diagram);
+    assert.equal(parsed.questions[0].diagram, null);
+    assert.equal(parsed.questions[0].diagramRequired, false, "the build refuses 'required' beside no diagram");
+    assert.equal(result.changed, true);
+    assert.equal(result.summary.failed, 0);
+    assert.equal(result.summary.omitted, 1);
+    assert.equal(result.summary.requiredOmitted, 1);
+    assert.equal(result.summary.attempts[0].outcome, "omitted");
+    assert.equal(result.summary.attempts[0].diagramRequired, true);
+    assert.equal(result.summary.attempts[0].attempts, MAX_DIAGRAM_REPAIR_ATTEMPTS);
+    // The tutor is told which question lost its diagram, and the caller can
+    // reword that question or keep the warning.
+    assert.match(result.warnings[0].message, /Question 1 needs a diagram that couldn't be made/);
+    assert.deepEqual(result.omissions.map(({ label, required, owner }) => ({ label, required, same: owner === parsed.questions[0] })),
+      [{ label: "Question 1", required: true, same: true }]);
   });
 
   it("does not repair towards a diagram type the renderer does not have", async () => {
@@ -251,6 +253,191 @@ describe("diagram repair: exhausted attempts", () => {
     assert.deepEqual(calls, [], "there is no corrected spec of an unsupported type to ask for");
     assert.equal(parsed.questions[0].diagram, null);
     assert.equal(result.summary.omitted, 1);
+  });
+});
+
+// RES-129. The repair that failed a booklet on 30 November 2026 swapped one
+// mistake for another: each call was shown the ORIGINAL specification with only
+// the latest reason, so the third call was identical to the first.
+describe("diagram repair: what each attempt is told", () => {
+  const OTHER_BAD_RECTANGLE = { type: "rectangle", dimensions: { width: 8, height: 4 }, unit: "cm", dimensionLabels: { height: "another label far too long to place beside the short side of it" } };
+
+  it("shows every earlier attempt with the reason it was rejected", async () => {
+    const parsed = documentFixture();
+    const calls = [];
+    const result = await run(parsed, stubCallAi({
+      repairs: [OTHER_BAD_RECTANGLE, UNPLACEABLE_RECTANGLE, GOOD_RECTANGLE],
+      verdicts: [faithful],
+      calls,
+    }));
+
+    const repairs = calls.filter((call) => call.kind === "repair");
+    assert.equal(repairs.length, 3);
+    assert.equal(result.summary.repaired, 1);
+    // The first call has nothing to look back on.
+    assert.equal(repairs[0].userMessage.includes("Repair attempt"), false);
+    // The third sees both rejected attempts, each beside its own reason.
+    assert.match(repairs[2].userMessage, /Repair attempt 1, which was also rejected:[\s\S]*another label far too long[\s\S]*Why it was rejected:/);
+    assert.match(repairs[2].userMessage, /Repair attempt 2, which was also rejected:[\s\S]*a very long label indeed[\s\S]*Why it was rejected:/);
+    assert.match(repairs[2].userMessage, /avoid EVERY failure listed above/);
+    // The original and why it failed stay in every call.
+    for (const call of repairs) assert.match(call.userMessage, /The specification that failed:[\s\S]*Why it failed:/);
+  });
+
+  it("never sends the same request twice, so a saved answer cannot be replayed as a new attempt", async () => {
+    const parsed = documentFixture({ required: false });
+    const calls = [];
+    await run(parsed, stubCallAi({
+      // The ping-pong: A, B, A, B.
+      repairs: [OTHER_BAD_RECTANGLE, UNPLACEABLE_RECTANGLE, OTHER_BAD_RECTANGLE, UNPLACEABLE_RECTANGLE],
+      calls,
+    }));
+
+    const messages = calls.filter((call) => call.kind === "repair").map((call) => call.userMessage);
+    assert.equal(messages.length, MAX_DIAGRAM_REPAIR_ATTEMPTS);
+    assert.equal(new Set(messages).size, messages.length);
+  });
+});
+
+describe("diagram repair: the backup model", () => {
+  it("gives the second half of the attempts to the backup model, and keeps the check on the main one", async () => {
+    const parsed = documentFixture({ required: false });
+    const calls = [];
+    const result = await run(parsed, stubCallAi({
+      repairs: [UNPLACEABLE_RECTANGLE, UNPLACEABLE_RECTANGLE, GOOD_RECTANGLE],
+      verdicts: [faithful],
+      calls,
+    }), { backupModel: "gpt-6.1-sol" });
+
+    assert.deepEqual(calls.map((call) => [call.kind, call.model]), [
+      ["repair", "claude-opus-5-5"],
+      ["repair", "claude-opus-5-5"],
+      ["repair", "gpt-6.1-sol"],
+      ["judge", "claude-opus-5-5"],
+    ]);
+    assert.equal(result.summary.repaired, 1);
+    assert.deepEqual(parsed.questions[0].diagram, GOOD_RECTANGLE);
+  });
+
+  it("hands the attempts back to the main model when the backup cannot be reached", async () => {
+    const parsed = documentFixture({ required: false });
+    const calls = [];
+    const result = await run(parsed, stubCallAi({
+      repairs: [UNPLACEABLE_RECTANGLE, UNPLACEABLE_RECTANGLE, Object.assign(new Error("401 invalid x-api-key"), { status: 401 }), UNPLACEABLE_RECTANGLE, GOOD_RECTANGLE],
+      verdicts: [faithful],
+      calls,
+    }), { backupModel: "gpt-6.1-sol" });
+
+    assert.deepEqual(calls.filter((call) => call.kind === "repair").map((call) => call.model),
+      ["claude-opus-5-5", "claude-opus-5-5", "gpt-6.1-sol", "claude-opus-5-5", "claude-opus-5-5"]);
+    assert.equal(result.summary.repaired, 1);
+  });
+
+  it("loses the diagram, not the booklet, when a repair call has used up its retries", async () => {
+    const exhausted = () => Object.assign(new Error("This stage could not finish after bounded retries."), { code: "RESOURCE_RECOVERY_EXHAUSTED", resourceControl: true });
+    const parsed = documentFixture({ required: true });
+    const calls = [];
+    const result = await run(parsed, stubCallAi({
+      repairs: [UNPLACEABLE_RECTANGLE, UNPLACEABLE_RECTANGLE, exhausted(), exhausted(), exhausted()],
+      calls,
+    }), { backupModel: "gpt-6.1-sol" });
+
+    assert.equal(result.summary.requiredOmitted, 1);
+    assert.equal(parsed.questions[0].diagram, null);
+    // The backup failed once and was dropped; the main model took the attempts back.
+    assert.deepEqual(calls.map((call) => call.model), ["claude-opus-5-5", "claude-opus-5-5", "gpt-6.1-sol", "claude-opus-5-5", "claude-opus-5-5"]);
+  });
+
+  it("treats a check that has used up its retries as unavailable, not as the end of the job", async () => {
+    const exhausted = Object.assign(new Error("exhausted"), { code: "RESOURCE_RECOVERY_EXHAUSTED", resourceControl: true });
+    const parsed = documentFixture({ required: false });
+    const result = await run(parsed, stubCallAi({ repairs: Array(8).fill(GOOD_RECTANGLE), verdicts: Array(8).fill(exhausted) }));
+    assert.equal(result.summary.omitted, 1);
+    assert.equal(parsed.questions[0].diagram, null, "an unchecked diagram is still not delivered");
+  });
+
+  it("still hands the job on, or stops it, when the stage runner says so", async () => {
+    for (const code of ["RESOURCE_STAGE_YIELD", "RESOURCE_SUPERSEDED"]) {
+      const control = Object.assign(new Error("control"), { code, resourceControl: true });
+      await assert.rejects(() => run(documentFixture(), stubCallAi({ repairs: [control] })), { code });
+      await assert.rejects(() => run(documentFixture(), stubCallAi({ repairs: [GOOD_RECTANGLE], verdicts: [control] })), { code });
+    }
+  });
+
+  it("uses one model throughout when there is no backup", async () => {
+    const parsed = documentFixture({ required: false });
+    const calls = [];
+    await run(parsed, stubCallAi({ repairs: Array(MAX_DIAGRAM_REPAIR_ATTEMPTS).fill(UNPLACEABLE_RECTANGLE), calls }));
+    assert.deepEqual([...new Set(calls.map((call) => call.model))], ["claude-opus-5-5"]);
+  });
+});
+
+describe("diagram repair: near-misses and missing diagrams (RES-129)", () => {
+  // The specification from the booklet that failed on 30 November 2026.
+  const TANGENT_GRAPH = {
+    type: "function-plot", minX: 0, maxX: 8, minY: 0, maxY: 32,
+    functions: [
+      { type: "custom", expression: "x*sqrt(x)+12/sqrt(x)", label: "y = x√x + 12/√x, x > 0" },
+      { type: "linear", m: 2.25, b: 5, label: "tangent" },
+    ],
+    points: [{ x: 4, y: 14, label: "P" }, { x: 4, y: 0, label: "4" }],
+  };
+
+  it("draws the graph that failed a booklet without a single repair call", async () => {
+    const parsed = { questions: [{ number: 4, stem: "Use the diagram to answer the following.", marks: 9, diagram: structuredClone(TANGENT_GRAPH), diagramRequired: true }] };
+    const calls = [];
+    const result = await run(parsed, stubCallAi({ calls }));
+
+    assert.deepEqual(calls, []);
+    assert.equal(result.summary.attempted, 0);
+    assert.equal(result.summary.normalised, 1);
+    assert.equal(result.changed, true, "the stored document must be the one that was built");
+    assert.deepEqual(parsed.questions[0].diagram.functions[0], { type: "expression", expr: "x*sqrt(x)+12/sqrt(x)", label: "y = x√x + 12/√x, x > 0" });
+    await verifyDiagram(parsed.questions[0].diagram, { label: "Question 4", required: true });
+  });
+
+  it("puts a repaired diagram's near-misses right too", async () => {
+    const parsed = { questions: [{ number: 4, stem: "Use the diagram.", marks: 9, diagramRequired: true,
+      diagram: { type: "function-plot", minX: 0, maxX: 8, minY: 0, maxY: 32, functions: [{ type: "expression", expr: "this is not a formula" }] } }] };
+    const result = await run(parsed, stubCallAi({ repairs: [structuredClone(TANGENT_GRAPH)], verdicts: [faithful] }));
+
+    assert.equal(result.summary.repaired, 1);
+    assert.equal(parsed.questions[0].diagram.functions[0].type, "expression");
+    assert.equal(parsed.questions[0].diagram.functions[0].expr, "x*sqrt(x)+12/sqrt(x)");
+  });
+
+  it("releases a question marked as needing a diagram it does not have", async () => {
+    // The revision that failed on 30 November 2026: "diagramRequired cannot be
+    // true when diagram is null" stopped the whole 30-question worksheet.
+    const parsed = { questions: [
+      { number: 20, stem: "No diagram needed.", marks: 2, diagram: null, diagramRequired: false },
+      { number: 21, stem: "Find the equation of the tangent shown.", marks: 3, diagram: null, diagramRequired: true, diagramType: "function-plot",
+        parts: [{ label: "a", stem: "State the gradient.", marks: 1, diagram: null, diagramRequired: true }] },
+    ] };
+    const calls = [];
+    const result = await run(parsed, stubCallAi({ calls }));
+
+    assert.deepEqual(calls, []);
+    assert.equal(parsed.questions[1].diagramRequired, false);
+    assert.equal(parsed.questions[1].parts[0].diagramRequired, false);
+    assert.equal(result.changed, true);
+    assert.equal(result.summary.requiredOmitted, 2);
+    assert.deepEqual(result.omissions.map(({ label, diagramType, required }) => ({ label, diagramType, required })), [
+      { label: "Question 21", diagramType: "function-plot", required: true },
+      { label: "Question 21 part a", diagramType: "unknown", required: true },
+    ]);
+    assert.deepEqual(result.warnings.map((warning) => warning.diagramLabel), ["Question 21", "Question 21 part a"]);
+    assert.deepEqual(releaseMissingRequiredDiagrams(parsed), [], "nothing is left to release");
+  });
+
+  it("leaves alone a question that has its diagram or never needed one", () => {
+    const parsed = { title: "T", diagramRequired: true, questions: [
+      { number: 1, stem: "Has one.", diagram: { ...GOOD_RECTANGLE }, diagramRequired: true },
+      { number: 2, stem: "Needs none.", diagram: null, diagramRequired: false },
+      { number: 3, stem: "Unset.", diagram: null },
+    ] };
+    assert.deepEqual(releaseMissingRequiredDiagrams(parsed), []);
+    assert.equal(parsed.questions[0].diagramRequired, true);
   });
 });
 
@@ -323,11 +510,7 @@ describe("diagram repair: type substitution", () => {
       parsed,
       stubCallAi({
         // The model returns a plausible, renderable diagram — just the wrong kind.
-        repairs: [
-          { type: "clock", hour: 3, minute: 0 },
-          { type: "clock", hour: 3, minute: 0 },
-          { type: "clock", hour: 3, minute: 0 },
-        ],
+        repairs: Array(MAX_DIAGRAM_REPAIR_ATTEMPTS).fill({ type: "clock", hour: 3, minute: 0 }),
         calls,
       })
     );
@@ -349,8 +532,8 @@ describe("diagram repair: the faithfulness gate", () => {
     const result = await run(
       parsed,
       stubCallAi({
-        repairs: [GOOD_RECTANGLE, GOOD_RECTANGLE, GOOD_RECTANGLE],
-        verdicts: [unfaithful, unfaithful, unfaithful],
+        repairs: Array(MAX_DIAGRAM_REPAIR_ATTEMPTS).fill(GOOD_RECTANGLE),
+        verdicts: Array(MAX_DIAGRAM_REPAIR_ATTEMPTS).fill(unfaithful),
         calls,
       })
     );
@@ -358,7 +541,7 @@ describe("diagram repair: the faithfulness gate", () => {
     assert.equal(parsed.questions[0].diagram, null, "a mismatched diagram is not delivered");
     assert.equal(result.summary.repaired, 0);
     assert.equal(result.summary.omitted, 1);
-    assert.equal(calls.filter((call) => call.kind === "judge").length, 3);
+    assert.equal(calls.filter((call) => call.kind === "judge").length, MAX_DIAGRAM_REPAIR_ATTEMPTS);
     assert.match(result.warnings[0].detail, /did not match the question/);
   });
 
@@ -414,20 +597,20 @@ describe("diagram repair: budgets and cancellation", () => {
     const result = await run(
       parsed,
       stubCallAi({ repairs: Array(12).fill(UNPLACEABLE_RECTANGLE), calls }),
-      { maxRepairCalls: 4 }
+      { maxRepairCalls: MAX_DIAGRAM_REPAIR_ATTEMPTS + 1 }
     );
 
-    assert.equal(calls.filter((call) => call.kind === "repair").length, 4);
-    assert.equal(result.summary.calls, 4);
+    assert.equal(calls.filter((call) => call.kind === "repair").length, MAX_DIAGRAM_REPAIR_ATTEMPTS + 1);
+    assert.equal(result.summary.calls, MAX_DIAGRAM_REPAIR_ATTEMPTS + 1);
     assert.equal(result.summary.omitted, 3, "every diagram still reaches a final outcome");
-    // Q1 spends three attempts, Q2 gets one before the ceiling, Q3 gets none —
+    // Q1 spends all its attempts, Q2 gets one before the ceiling, Q3 gets none —
     // and the two that ran into it say so rather than looking like three
     // genuine failures.
     const budgeted = result.summary.attempts.filter((row) => row.budgetExhausted);
     assert.equal(budgeted.length, 2);
     assert.deepEqual(
       result.summary.attempts.map((row) => row.attempts),
-      [3, 1, 0]
+      [MAX_DIAGRAM_REPAIR_ATTEMPTS, 1, 0]
     );
   });
 
@@ -564,9 +747,11 @@ describe("diagram repair: wired into the generation pipeline", () => {
     assert.equal(result.diagramRepairs.provider, "anthropic");
   });
 
-  it("fails the job, with the record attached, when a required diagram cannot be saved", async () => {
-    const thrown = await runGenerationPipeline(pipelineJob, {
-      storage: fakeStorage(),
+  // RES-129. The job used to fail here with DIAGRAM_RENDER_ERROR.
+  it("delivers the resource with a warning when a required diagram cannot be saved", async () => {
+    const storage = fakeStorage();
+    const result = await runGenerationPipeline(pipelineJob, {
+      storage,
       anthropicApiKey: "test-key",
       clock: () => new Date("2026-05-23T00:00:00.000Z"),
       callAi: async ({ systemPrompt }) => {
@@ -578,15 +763,15 @@ describe("diagram repair: wired into the generation pipeline", () => {
           raw: JSON.stringify(worksheetJson),
         };
       },
-    }).then(
-      () => null,
-      (error) => error
-    );
+    });
 
-    assert.ok(thrown);
-    assert.equal(thrown.diagramRepairExhausted, true);
-    assert.equal(thrown.diagramRepairs.failed, 1);
-    // The generation is kept so the failed job can still be inspected.
-    assert.ok(thrown.rawAiText);
+    assert.equal(storage.saved[0].buffer.subarray(0, 2).toString("utf8"), "PK", "a real document was built");
+    const stored = JSON.parse(result.generatedJson);
+    assert.equal(stored.questions[0].diagram, null);
+    assert.equal(stored.questions[0].diagramRequired, false);
+    assert.equal(result.diagramRepairs.requiredOmitted, 1);
+    assert.equal(result.diagramRepairs.failed, 0);
+    assert.ok(result.warnings.some((warning) => /Question 1 needs a diagram that couldn't be made/.test(warning.message)),
+      "the tutor is told which question lost its diagram");
   });
 });

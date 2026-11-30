@@ -61,6 +61,12 @@ const DIAGRAM_REGISTRY = Object.freeze({
     promptVisible: true,
     rendererBackend: customSvgWithLayout,
     promptExample: `{ "type": "function-plot", "minX": -5, "maxX": 5, "minY": -5, "maxY": 5, "functions": [{ "type": "linear", "m": 1, "b": 2, "label": "y = x + 2" }, { "type": "quadratic", "a": 1, "b": 0, "c": -4, "label": "y = x^2 - 4" }], "points": [{ "x": 2, "y": 0, "label": "(2, 0)" }] }`,
+    // RES-129. The example showed only a line and a parabola, so any other
+    // curve was a guess: "custom" with "expression" failed validation, and a
+    // formula such as "2x" passed and drew nothing.
+    promptNote: `Any other curve is an "expression": { "type": "expression", "expr": "x*sqrt(x) + 12/sqrt(x)", "label": "y = x√x + 12/√x" }. Write "expr" as a formula in x with * for EVERY multiplication ("2*x", never "2x"; "(x - 1)*(x + 2)"), ^ for powers ("x^3", "x^(3/2)"), and sqrt(), cbrt(), abs(), sin(), cos(), tan(), exp(), ln(), log10() for functions. Write a leading minus before a power as "-1*x^2". No "y =", no LaTeX, no √ or ² symbols in "expr"; those belong in "label". "domain": [0.1, 8] limits where a curve is drawn. The field is "expr" and the type is "expression": "custom", "formula" and "expression" as a field name are not accepted.
+A dashed guide between two places, such as from a point down to the x-axis, is "guides": [{ "from": [4, 0], "to": [4, 14] }]. Never draw a guide as a row of points.
+A curve's equation goes in that function's "label", never on a point. A point's "label" is its name or coordinates only ("P", "(2, 0)"), a few characters at most.`,
     fixture: {
       type: "function-plot",
       minX: -5,

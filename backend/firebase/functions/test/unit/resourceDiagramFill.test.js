@@ -80,31 +80,103 @@ describe("maths diagram fill pass", () => {
     assert.equal(scaffolding, false, "diagramType is scaffolding and must not reach the document");
   });
 
-  it("fails when a required diagram never arrives", async () => {
+  // RES-129. A required diagram that cannot be produced used to fail the whole
+  // resource. It is now left out and reported, like an optional one.
+  it("leaves out a required diagram that never arrives, and reports it as required", async () => {
     const parsed = documentFixture();
-    await assert.rejects(
-      () => run(parsed, { rectangle: [], clock: [] }),
-      /required diagram/i
-    );
+    const result = await run(parsed, { rectangle: [], clock: [] });
+
+    assert.equal(result.filled, 0);
+    assert.deepEqual(result.omitted.map(({ label, diagramType, required }) => ({ label, diagramType, required })), [
+      { label: "Question 1", diagramType: "rectangle", required: true },
+      { label: "Question 3 part a", diagramType: "clock", required: true },
+    ]);
+    assert.equal(result.omitted[0].owner, parsed.questions[0]);
+    // The build refuses "required" beside no diagram, so the flag goes too.
+    assert.equal(parsed.questions[0].diagramRequired, false);
+    assert.equal(parsed.questions[2].parts[0].diagramRequired, false);
   });
 
-  it("fails when a required diagram call fails outright", async () => {
+  it("asks once more for a required diagram whose call failed, then leaves it out and keeps the rest", async () => {
     const parsed = documentFixture();
-    await assert.rejects(
-      () => run(parsed, {
-        rectangle: new Error("grammar exploded"),
-        clock: [{ index: 1, diagram: { type: "clock", hour: 9, minute: 0 } }],
-      }),
-      /grammar exploded/
-    );
+    const calls = [];
+    const result = await run(parsed, {
+      rectangle: new Error("grammar exploded"),
+      clock: [{ index: 1, diagram: { type: "clock", hour: 9, minute: 0 } }],
+    }, calls);
+
+    assert.equal(parsed.questions[2].parts[0].diagram.type, "clock");
+    assert.deepEqual(result.omitted.map(({ label, required }) => ({ label, required })), [{ label: "Question 1", required: true }]);
+    const rectangleCalls = calls.filter((c) => c.type === "rectangle");
+    assert.equal(rectangleCalls.length, 2, "one call, then one that keeps whatever comes back");
+    assert.deepEqual(rectangleCalls.map((c) => c.bestEffort), [false, true]);
+    assert.match(rectangleCalls[1].userMessage, /Return a diagram for every item you can/);
   });
 
-  it("treats an unmatched index as a missing required diagram", async () => {
+  it("keeps the diagrams a last call does return when the required call's retries are spent", async () => {
+    const parsed = {
+      questions: [
+        { number: 1, stem: "Area.", marks: 2, diagram: null, diagramType: "rectangle", diagramRequired: true, parts: null },
+        { number: 2, stem: "Perimeter.", marks: 2, diagram: null, diagramType: "rectangle", diagramRequired: true, parts: null },
+      ],
+    };
+    let call = 0;
+    const callAi = async ({ bestEffort }) => {
+      call += 1;
+      if (!bestEffort) throw Object.assign(new Error("This stage could not finish after bounded retries."), { code: "RESOURCE_RECOVERY_EXHAUSTED", resourceControl: true });
+      return { parsed: { diagrams: [{ index: 2, diagram: { type: "rectangle", dimensions: { width: 4, height: 3 }, unit: "cm" } }] } };
+    };
+    const result = await fillDiagrams({ job, parsed, callAi, apiKey: "k", model: "m" });
+
+    assert.equal(call, 2);
+    assert.equal(parsed.questions[1].diagram.type, "rectangle");
+    assert.deepEqual(result.omitted.map(({ label, required }) => ({ label, required })), [{ label: "Question 1", required: true }]);
+    assert.equal(result.filled, 1);
+  });
+
+  it("still hands over or stops the job when the stage runner says so", async () => {
+    for (const code of ["RESOURCE_STAGE_YIELD", "RESOURCE_SUPERSEDED"]) {
+      const callAi = async () => { throw Object.assign(new Error("control"), { code, resourceControl: true }); };
+      await assert.rejects(() => fillDiagrams({ job, parsed: documentFixture(), callAi, apiKey: "k", model: "m" }), { code });
+    }
+  });
+
+  it("treats an unmatched index as a required diagram that was not returned", async () => {
     const parsed = documentFixture();
-    await assert.rejects(() => run(parsed, {
+    const result = await run(parsed, {
       rectangle: [{ index: 99, diagram: { type: "rectangle", dimensions: { width: 1, height: 1 }, unit: "cm" } }],
       clock: [{ index: 1, diagram: { type: "clock", hour: 2, minute: 30 } }],
-    }), /required diagram/i);
+    });
+    assert.deepEqual(result.omitted.map(({ label, required }) => ({ label, required })), [{ label: "Question 1", required: true }]);
+    assert.equal(parsed.questions[0].diagram, null);
+  });
+
+  it("draws only the diagrams a revision left out when asked to (RES-129)", async () => {
+    const kept = { type: "rectangle", dimensions: { width: 9, height: 9 }, unit: "m" };
+    const parsed = {
+      questions: [
+        { number: 1, stem: "Kept.", marks: 2, diagram: kept, diagramType: "rectangle", diagramRequired: true, parts: null },
+        { number: 2, stem: "New.", marks: 2, diagram: null, diagramType: "rectangle", diagramRequired: true, parts: null },
+      ],
+    };
+    const calls = [];
+    const result = await fillDiagrams({ job, parsed, apiKey: "k", model: "m", onlyMissing: true,
+      callAi: stubCallAi({ rectangle: [{ index: 1, diagram: { type: "rectangle", dimensions: { width: 4, height: 3 }, unit: "cm" } }] }, calls) });
+
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].userMessage, /1 item\(s\)/);
+    assert.equal(parsed.questions[0].diagram, kept);
+    assert.equal(parsed.questions[1].diagram.dimensions.width, 4);
+    assert.deepEqual(result, { requested: 1, filled: 1, omitted: [] });
+    assert.equal(JSON.stringify(parsed).includes("diagramType"), false);
+  });
+
+  it("puts a formula graph's near-miss fields right as it is filled (RES-129)", async () => {
+    const parsed = { questions: [{ number: 4, stem: "Use the diagram.", marks: 9, diagram: null, diagramType: "function-plot", diagramRequired: true, parts: null }] };
+    await run(parsed, { "function-plot": [{ index: 1, diagram: { type: "function-plot", minX: 0, maxX: 8, minY: 0, maxY: 32,
+      functions: [{ type: "custom", expression: "x*sqrt(x)+12/sqrt(x)", label: "y = x√x + 12/√x, x > 0" }] } }] });
+    assert.deepEqual(parsed.questions[0].diagram.functions[0], { type: "expression", expr: "x*sqrt(x)+12/sqrt(x)", label: "y = x√x + 12/√x, x > 0" });
+    validateDiagram(parsed.questions[0].diagram, "diagram");
   });
 
   it("marks only all-optional fills as best effort, and names each omitted diagram (RES-70)", async () => {

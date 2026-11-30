@@ -178,7 +178,7 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
     const recovery = job.stageRecovery?.[key] || job.stageRecovery?.[legacyKey] || {};
     if ((job.stageRecoveryCount || 0) > MAX_STAGE_RECOVERIES) throw controlError("RESOURCE_RECOVERY_EXHAUSTED", "Generation reached its recovery limit. Reduce the request before retrying.");
     if (recovery.split) throw controlError("RESOURCE_STAGE_SPLIT", "Continuing in smaller batches.");
-    if (recovery.exhausted) throw controlError("RESOURCE_RECOVERY_EXHAUSTED", "This stage could not finish after bounded retries. Completed stages are retained; reduce the request before retrying.");
+    if (recovery.exhausted) throw planDeadEnd(stageId, recovery.lastCode) || controlError("RESOURCE_RECOVERY_EXHAUSTED", "This stage could not finish after bounded retries. Completed stages are retained; reduce the request before retrying.");
     if (INVOCATION_BUDGET_MS - (Date.now() - invocationStarted) < MIN_CALL_BUDGET_MS) throw controlError("RESOURCE_STAGE_YIELD", "Continuing in a fresh worker.");
     const running = resourceStage(job, stageId || key, () => runFreshStage({ request, signal, stageLabel, checkpoint, key, legacyKey, recovery }), { model: recovery.fallback ? fallbackModel : request.model, batchIndex: /^(questions|solutions)\./.test(stageId || "") ? Number(stageId.split(".")[1]) : undefined });
     if (!(concurrent && bestEffort)) inFlight = running;
@@ -231,7 +231,10 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
       providerFinished = true;
       providerResult = result;
       resourceEvent(job, "provider.completed", { model: result?.model || providerRequest.model, provider: result?.provider, responseId: result?.responseId, durationMs: Date.now() - providerStarted, ...result?.usage });
-      if (validate) await resourceStage(job, "validation", () => validate(result));
+      // RES-129. The last attempt a stage is allowed: a check may settle for
+      // what it has (a plan whose count is off) rather than fail the resource.
+      const finalAttempt = (recovery.failures || 0) + 1 >= (fallbackModel ? 3 : 2);
+      if (validate) await resourceStage(job, "validation", () => validate(result, { finalAttempt }));
       await progress(`Saving stage ${completed + 1}`);
       const saveMs = await checkpoint.save(result);
       completed += 1;
@@ -282,7 +285,7 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
       }
       if (job.generationVersion === 1 && recoverable && !request.optionalReview) {
         const failures = (recovery.failures || 0) + 1;
-        const next = { failures, ...(err.resourceControl && err.reason ? { lastReason: err.reason } : {}), split: Boolean(request.splitAllowed && err?.code === "RESOURCE_STAGE_TIMEOUT"),
+        const next = { failures, lastCode: String(err?.code || "PROVIDER_FAILURE").slice(0, 60), ...(err.resourceControl && err.reason ? { lastReason: err.reason } : {}), split: Boolean(request.splitAllowed && err?.code === "RESOURCE_STAGE_TIMEOUT"),
           fallback: failures >= 2 && Boolean(fallbackModel), exhausted: failures >= (fallbackModel ? 3 : 2) };
         const stats = await timingStats();
         const count = await db.runTransaction(async (tx) => {
@@ -297,9 +300,11 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
         resourceEvent(job, "recovery.decided", { errorCode: err?.code || "PROVIDER_FAILURE", reason: err?.resourceControl ? err?.reason : undefined, retryCount: failures,
           recoveryDecision: count > MAX_STAGE_RECOVERIES || next.exhausted ? "exhausted" : next.split ? "split" : next.fallback ? "fallback" : "retry" }, "warn");
         if (count > MAX_STAGE_RECOVERIES || next.exhausted) {
-          // A plan that never validates is usually an under-specified request,
-          // not an oversized one (RES-70), so say what to add.
-          if (err?.code === "RESOURCE_PLAN_INVALID") throw Object.assign(controlError("RESOURCE_RECOVERY_EXHAUSTED", "The generator couldn't plan this resource. Add the topics, number of questions and, for a paper, the sitting time, then submit again."), { reason: err.reason });
+          // RES-129. A plan that cannot be settled is a question for the tutor,
+          // not a failure: the job shows "Needs your input", and their answer
+          // goes into a new attempt.
+          const ask = planDeadEnd(request.stageId, err?.code);
+          if (ask) throw Object.assign(ask, { reason: err.reason });
           throw controlError("RESOURCE_RECOVERY_EXHAUSTED", "Generation reached its recovery limit. Completed stages are retained; reduce the request before retrying.");
         }
         throw controlError("RESOURCE_STAGE_YIELD", next.split ? "Continuing in smaller batches" : next.fallback ? "Retrying this stage with the backup model" : "Retrying this stage from saved progress");
@@ -311,6 +316,20 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
       await release?.(failure);
     }
   }
+}
+
+/**
+ * RES-129. The planning step ran out of attempts. In November 2026 that ended
+ * four resources as "Failed", three with advice to "reduce the request". The
+ * tutor is asked instead: an under-specified request needs its topics and size,
+ * and one the planner timed out on needs to be narrowed.
+ */
+function planDeadEnd(stageId, code) {
+  if (stageId !== "plan.v2") return null;
+  const message = code === "RESOURCE_STAGE_TIMEOUT"
+    ? "This request is too large to plan in one go. Which chapters or topics should this resource cover, and how many questions do you want? The rest can go in a second resource."
+    : "The generator couldn't settle a plan for this request. Which topics should it cover, and how many questions do you want? For a paper, add the sitting time too.";
+  return Object.assign(controlError("RESOURCE_SCOPE_CLARIFICATION", message), { clarificationOptions: [], planDeadEnd: true });
 }
 
 function isTransient(err) {

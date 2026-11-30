@@ -2787,6 +2787,9 @@ function buildEvaluator(fn) {
 
 // ─── 21. FUNCTION PLOT (lines, curves, multiple on one axis) ────────────────
 
+/** The narrowest an equal-units function plot may be before each axis gets its own scale. */
+const FUNCTION_PLOT_MIN_SHORT_SIDE = 220;
+
 GENERATORS["function-plot"] = (spec) => {
   const w = spec._cw || 700, h = spec._ch || 560;
   const minX = spec.minX ?? -5, maxX = spec.maxX ?? 5;
@@ -2799,7 +2802,11 @@ GENERATORS["function-plot"] = (spec) => {
     "function-plot",
     { minX, maxX, minY, maxY },
     { left: 60, right: w - 40, top: 40, bottom: h - 50 },
-    { allowIndependentScale: !functions.some((fn) => fn.type === "circle") }
+    // RES-129. Equal units used to be kept until the plot was under 96 units
+    // wide, so a graph four times as tall as it was wide was drawn as a thin
+    // strip with no room for its labels. A graph is now given its own scale on
+    // each axis sooner (and says so); a circle still needs equal units.
+    { allowIndependentScale: !functions.some((fn) => fn.type === "circle"), minShortSide: FUNCTION_PLOT_MIN_SHORT_SIDE }
   );
   const {
     left: lx,
@@ -2880,6 +2887,12 @@ GENERATORS["function-plot"] = (spec) => {
         }
       }
     }
+  }
+
+  // RES-129. Dashed guides (a point dropped to an axis), behind the curves.
+  for (const guide of Array.isArray(spec.guides) ? spec.guides : []) {
+    if (!Array.isArray(guide?.from) || !Array.isArray(guide?.to)) continue;
+    svg += line(toSvgX(guide.from[0]), toSvgY(guide.from[1]), toSvgX(guide.to[0]), toSvgY(guide.to[1]), { color: "#888888", width: 1.2, dash: "5,4" });
   }
 
   // (The axes declarations above are used below for axis drawing and tick labels.)
