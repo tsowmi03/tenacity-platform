@@ -2,7 +2,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { createDurableCaller, requestedQuestionCount } = require("../../src/resources/durableStages");
-const { statedTotal, clarificationMessage, clarificationOptions, generatePlannedResource, perTopicCount, plannedTimeAllowed, validatePlan, validateQuestions, validateAnswers, reconcilePlanTopics, unmatchedEvidenceTopics, evidenceWarnings } = require("../../src/resources/plannedGeneration");
+const { tidyPlan, planCountWarning, statedTotal, clarificationMessage, clarificationOptions, generatePlannedResource, perTopicCount, plannedTimeAllowed, validatePlan, validateQuestions, validateAnswers, reconcilePlanTopics, unmatchedEvidenceTopics, evidenceWarnings } = require("../../src/resources/plannedGeneration");
 const { resourceEvent, resourceStage } = require("../../src/resources/resourceLog");
 
 function harness(extra = {}) {
@@ -248,32 +248,118 @@ it("accepts a practice paper plan with no sitting time and derives one", () => {
   assert.doesNotThrow(() => validatePlan({ parsed: untimed }, paper, "Algebra Geometry"));
   assert.equal(plannedTimeAllowed(untimed), "30 minutes");
   assert.equal(plannedTimeAllowed({ ...untimed, timeAllowed: "45 minutes" }), "45 minutes");
+  // RES-129. No estimates either: a mark a minute and a half, not a failure.
   const noEstimates = { ...untimed, questions: untimed.questions.map((q) => ({ ...q, estimatedMinutes: 0 })) };
-  assert.throws(() => validatePlan({ parsed: noEstimates }, paper, "Algebra Geometry"), { reason: "time_allowed_missing" });
+  assert.doesNotThrow(() => validatePlan({ parsed: noEstimates }, paper, "Algebra Geometry"));
+  assert.equal(noEstimates.timeAllowed, "15 minutes");
 });
 
 it("names the plan check that failed, so the retry knows what to correct", () => {
   const job = { resourceType: "worksheet", customPrompt: "" };
   const reasonFor = (parsed) => { try { validatePlan({ parsed }, job, "Algebra Geometry"); } catch (err) { return err.reason; } return null; };
   const base = plan(4);
-  assert.equal(reasonFor({ ...base, questions: base.questions.map((q, i) => ({ ...q, number: i + 2 })) }), "questions_not_numbered_1_to_n");
   assert.equal(reasonFor({ ...base, questions: base.questions.map((q) => ({ ...q, topic: "Trigonometry" })) }), null);
-  assert.equal(reasonFor({ ...base, topics: [...base.topics, { name: "Algebra", evidence: "Algebra" }] }), "topic_names_duplicated");
-  assert.equal(reasonFor({ ...base, questions: base.questions.map((q) => ({ ...q, marks: 40 })) }), "question_marks_outside_1_to_30");
-  assert.equal(reasonFor({ ...base, questions: base.questions.map((q, i) => ({ ...q, section: i % 2 ? "A" : "B" })) }), "section_questions_not_consecutive");
   assert.equal(reasonFor({ ...base, questions: [] }), "plan_questions_empty");
+  assert.equal(reasonFor({ ...base, topics: [] }), "plan_topics_empty");
+  assert.match(reasonFor({ ...base, requestedTotal: 9 }), /^question_count_not_stated_total: the plan has 4 questions but requestedTotal is 9/);
 });
 
-it("tells the tutor what to add when a plan never validates (RES-70)", async () => {
+// RES-129. Each of these used to cost a planning attempt, and three failed
+// attempts failed the resource.
+it("fixes a plan's obvious faults instead of sending it back", () => {
+  const job = { resourceType: "worksheet", customPrompt: "", year: 9, subject: "maths" };
+  const base = plan(4);
+  const fixed = (parsed) => { validatePlan({ parsed }, job, "Algebra Geometry"); return parsed; };
+
+  assert.deepEqual(fixed({ ...base, questions: base.questions.map((q, i) => ({ ...q, number: i + 2 })) }).questions.map((q) => q.number), [1, 2, 3, 4]);
+  assert.deepEqual(fixed({ ...base, topics: [...base.topics, { name: "Algebra", evidence: "Algebra" }, { name: " ", evidence: "" }] }).topics.map((t) => t.name), ["Algebra", "Geometry"]);
+  assert.deepEqual(fixed({ ...base, questions: base.questions.map((q, i) => ({ ...q, marks: [40, 0, 2.6, "three"][i] })) }).questions.map((q) => q.marks), [30, 1, 3, 1]);
+  assert.deepEqual(fixed({ ...base, questions: base.questions.map((q, i) => ({ ...q, section: i === 0 ? "" : i === 2 ? null : q.section })) }).questions.map((q) => q.section), ["Questions", "A", "A", "B"]);
+  assert.equal(fixed({ ...base, title: "" }).title, "Year 9 Maths worksheet");
+
+  // A section split in two is brought together, in the order sections first appear.
+  const split = fixed({ ...base, questions: base.questions.map((q, i) => ({ ...q, section: i % 2 ? "A" : "B", topic: `T${i}` })) });
+  assert.deepEqual(split.questions.map((q) => [q.number, q.section, q.topic]), [[1, "B", "T0"], [2, "B", "T2"], [3, "A", "T1"], [4, "A", "T3"]]);
+});
+
+it("says what it tidied, and leaves a sound plan exactly as it was", () => {
+  const sound = plan(4);
+  const before = structuredClone(sound);
+  assert.deepEqual(tidyPlan(sound, { resourceType: "worksheet" }), []);
+  assert.deepEqual(sound, before);
+  assert.deepEqual(tidyPlan({ ...plan(2), title: "", questions: plan(2).questions.map((q) => ({ ...q, number: 9, marks: 99 })) }, {}).sort(), ["marks_clamped", "questions_renumbered", "title_added"]);
+  for (const odd of [null, {}, { topics: [], questions: "x" }]) assert.deepEqual(tidyPlan(odd, {}), []);
+});
+
+it("keeps a plan whose count is still off on the last attempt, and warns the tutor (RES-129)", () => {
+  const job = { resourceType: "worksheet", customPrompt: "" };
+  const off = { ...plan(4), requestedTotal: 9 };
+  assert.throws(() => validatePlan({ parsed: off }, job, "Algebra Geometry"), { code: "RESOURCE_PLAN_INVALID" });
+  assert.doesNotThrow(() => validatePlan({ parsed: off }, job, "Algebra Geometry", undefined, { finalAttempt: true }));
+  assert.deepEqual(off.countAccepted, { planned: 4, stated: 9 });
+  // A saved plan is read the same way next time, without the last-attempt flag.
+  assert.doesNotThrow(() => validatePlan({ parsed: off }, job, "Algebra Geometry"));
+  assert.equal(statedTotal(off), 4);
+  assert.match(planCountWarning(off.countAccepted).message, /has 4 questions, but the request read as 9 questions/);
+
+  const perTopic = plan(13);
+  assert.throws(() => validatePlan({ parsed: perTopic }, { customPrompt: prompt }, prompt), { reason: "per_topic_count_mismatch" });
+  assert.doesNotThrow(() => validatePlan({ parsed: perTopic }, { customPrompt: prompt }, prompt, undefined, { finalAttempt: true }));
+  assert.match(planCountWarning(perTopic.countAccepted).message, /request read as 7 questions for each topic/);
+  assert.doesNotThrow(() => validatePlan({ parsed: perTopic }, { customPrompt: prompt }, prompt));
+});
+
+it("accepts the count on a stage's last attempt, through the stage runner (RES-129)", async () => {
+  const h = harness();
+  const job = { resourceType: "worksheet", customPrompt: "" };
+  const provider = async () => ({ parsed: { ...plan(4), requestedTotal: 9 } });
+  const request = { model: "gpt-test", stageId: "plan.v2", userMessage: "nine questions",
+    validateStageResult: (result, options) => validatePlan(result, job, "Algebra Geometry", undefined, options) };
+  const outcomes = [];
+  for (let i = 0; i < 3; i++) outcomes.push(await h.caller(provider, { fallbackModel: "claude-test" })(request).then((r) => r.parsed.countAccepted, (err) => err.code));
+  assert.deepEqual(outcomes, ["RESOURCE_STAGE_YIELD", "RESOURCE_STAGE_YIELD", { planned: 4, stated: 9 }]);
+  // The saved plan is reused, not rejected, by the next worker.
+  const again = await h.caller(async () => { throw new Error("must not be called"); }, { fallbackModel: "claude-test" })(request);
+  assert.deepEqual(again.parsed.countAccepted, { planned: 4, stated: 9 });
+});
+
+// RES-129. This ended as "Failed" with advice to submit again (RES-70). It is
+// now a question on the "Needs your input" card.
+it("asks the tutor when a plan never validates, instead of failing", async () => {
   const h = harness();
   const provider = async () => ({ parsed: { title: "Paper", clarification: "", timeAllowed: "", topics: [], questions: [] } });
   const request = { model: "gpt-test", stageId: "plan.v2", userMessage: "poem questions",
-    validateStageResult: (result) => validatePlan(result, { resourceType: "practice-paper", customPrompt: "poem questions" }, "poem questions") };
+    validateStageResult: (result, options) => validatePlan(result, { resourceType: "practice-paper", customPrompt: "poem questions" }, "poem questions", undefined, options) };
   let last;
   for (let i = 0; i < 3; i++) last = await h.caller(provider, { fallbackModel: "claude-test" })(request).catch((err) => err);
-  assert.equal(last.code, "RESOURCE_RECOVERY_EXHAUSTED");
-  assert.match(last.message, /Add the topics, number of questions/);
+  assert.equal(last.code, "RESOURCE_SCOPE_CLARIFICATION");
+  assert.equal(last.resourceControl, true);
+  assert.match(last.message, /couldn't settle a plan.*Which topics should it cover, and how many questions/);
+  assert.deepEqual(last.clarificationOptions, []);
   assert.equal(last.reason, "plan_topics_empty");
+  // A later worker meets the same question, not "reduce the request".
+  const later = await h.caller(provider, { fallbackModel: "claude-test" })(request).catch((err) => err);
+  assert.equal(later.code, "RESOURCE_SCOPE_CLARIFICATION");
+});
+
+it("asks the tutor to narrow a request the planner timed out on (RES-129)", async () => {
+  // 26 November 2026: "questions from every chapter review in the textbook"
+  // timed out three times and ended as "Failed: reduce the request".
+  const h = harness();
+  const provider = async () => { throw Object.assign(new Error("timed out"), { code: "RESOURCE_STAGE_TIMEOUT", resourceControl: true }); };
+  const request = { model: "gpt-test", stageId: "plan.v2", userMessage: "every chapter review" };
+  let last;
+  for (let i = 0; i < 3; i++) last = await h.caller(provider, { fallbackModel: "claude-test" })(request).catch((err) => err);
+  assert.equal(last.code, "RESOURCE_SCOPE_CLARIFICATION");
+  assert.match(last.message, /too large to plan in one go\. Which chapters or topics/);
+});
+
+it("still ends another stage that runs out of attempts as before", async () => {
+  const h = harness();
+  const provider = async () => { throw Object.assign(new Error("timed out"), { code: "RESOURCE_STAGE_TIMEOUT", resourceControl: true }); };
+  let last;
+  for (let i = 0; i < 3; i++) last = await h.caller(provider, { fallbackModel: "claude-test" })({ model: "gpt-test", stageId: "questions.1", userMessage: "batch" }).catch((err) => err);
+  assert.equal(last.code, "RESOURCE_RECOVERY_EXHAUSTED");
 });
 
 // Joshua's Year 10 paper (Nov 2026) failed three plans in a row: the quotes were

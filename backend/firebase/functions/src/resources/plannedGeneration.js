@@ -76,7 +76,75 @@ function statedTotal(plan) {
   return Number.isInteger(plan?.requestedTotal) && plan.requestedTotal > 0 ? plan.requestedTotal : null;
 }
 
-function validatePlan(result, job, _userMessage, scope = { eligible: [], excluded: [], minutes: null }) {
+/**
+ * RES-129. Faults in a plan that have one obvious fix are fixed, in place,
+ * instead of sending the whole plan back to the model: questions numbered out
+ * of order, a missing section name, marks outside 1 to 30, a section split in
+ * two, a repeated topic. Each of these used to cost an attempt, and three
+ * failed attempts failed the resource. Returns what was changed, for the log.
+ */
+function tidyPlan(plan, job = {}) {
+  const fixes = [];
+  if (!plan || typeof plan !== "object" || !Array.isArray(plan.topics) || !Array.isArray(plan.questions)) return fixes;
+
+  if (typeof plan.title !== "string" || !plan.title.trim()) {
+    const type = String(job.resourceType || "resource").replace(/-/g, " ");
+    plan.title = [job.year != null ? `Year ${job.year}` : "", job.subject ? String(job.subject).replace(/^./, (c) => c.toUpperCase()) : "", type].filter(Boolean).join(" ");
+    fixes.push("title_added");
+  }
+
+  const seen = new Set();
+  const topics = plan.topics.filter((topic) => {
+    const name = typeof topic?.name === "string" ? topic.name.trim() : "";
+    if (!name || seen.has(name)) return false;
+    seen.add(name);
+    return true;
+  });
+  // An empty list is left for validation to refuse: there is nothing to keep.
+  if (topics.length && topics.length !== plan.topics.length) {
+    plan.topics = topics;
+    fixes.push("topics_deduplicated");
+  }
+
+  const questions = plan.questions.filter((q) => q && typeof q === "object");
+  if (!questions.length) return fixes;
+  if (questions.length !== plan.questions.length) fixes.push("empty_questions_removed");
+
+  let lastSection = null;
+  for (const q of questions) {
+    if (!q.section) {
+      q.section = lastSection || "Questions";
+      fixes.push("section_added");
+    }
+    lastSection = q.section;
+    const marks = Math.round(Number(q.marks));
+    const clamped = Number.isFinite(marks) ? Math.min(30, Math.max(1, marks)) : 1;
+    if (q.marks !== clamped) {
+      q.marks = clamped;
+      fixes.push("marks_clamped");
+    }
+  }
+
+  // A section's questions sit together, in the order the sections first appear.
+  const order = [];
+  for (const q of questions) if (!order.includes(sectionTitle(q.section))) order.push(sectionTitle(q.section));
+  const grouped = order.flatMap((name) => questions.filter((q) => sectionTitle(q.section) === name));
+  if (grouped.some((q, i) => q !== questions[i])) fixes.push("sections_regrouped");
+  if (grouped.some((q, i) => q.number !== i + 1)) fixes.push("questions_renumbered");
+  grouped.forEach((q, i) => { q.number = i + 1; });
+  plan.questions = grouped;
+
+  // A paper with no sitting time and no per-question estimates still needs one:
+  // a mark a minute and a half is the usual allowance.
+  if (job.resourceType === "practice-paper" && !plannedTimeAllowed(plan)) {
+    const marks = grouped.reduce((sum, q) => sum + q.marks, 0);
+    plan.timeAllowed = `${Math.max(10, Math.ceil((marks * 1.5) / 5) * 5)} minutes`;
+    fixes.push("time_allowed_derived");
+  }
+  return [...new Set(fixes)];
+}
+
+function validatePlan(result, job, _userMessage, scope = { eligible: [], excluded: [], minutes: null }, { finalAttempt = false } = {}) {
   const plan = result?.parsed;
   if (plan?.clarification === "SIZE_LIMIT") throw controlError("RESOURCE_SIZE_LIMIT", `The resolved request exceeds ${MAX_QUESTIONS} questions. Split it into smaller resources.`);
   if (plan?.clarification) throw Object.assign(controlError("RESOURCE_SCOPE_CLARIFICATION", clarificationMessage(plan.clarification)), { clarificationOptions: clarificationOptions(plan.clarificationOptions) });
@@ -84,6 +152,8 @@ function validatePlan(result, job, _userMessage, scope = { eligible: [], exclude
   // back to the model as correction guidance, so a catch-all code left every
   // retry guessing at what to fix.
   const invalid = (reason) => { throw Object.assign(controlError("RESOURCE_PLAN_INVALID", "The generation plan did not match the requested scope. Check the topics and requested size, then retry."), { reason }); };
+  const tidied = tidyPlan(plan, job);
+  if (tidied.length) resourceEvent(job, "plan.tidied", { stageId: "plan.v2", fixes: tidied.join(",") });
   if (!plan || typeof plan.title !== "string") invalid("plan_title_missing");
   if (!Array.isArray(plan.topics) || !plan.topics.length) invalid("plan_topics_empty");
   if (!Array.isArray(plan.questions) || !plan.questions.length) invalid("plan_questions_empty");
@@ -99,9 +169,19 @@ function validatePlan(result, job, _userMessage, scope = { eligible: [], exclude
   if (plan.questions.some((q) => !q.section)) invalid("question_section_missing");
   if (plan.questions.some((q) => !Number.isInteger(q.marks) || q.marks < 1 || q.marks > 30)) invalid("question_marks_outside_1_to_30");
   const each = perTopicCount(job.customPrompt);
+  // RES-129. A count that still disagrees on the last attempt no longer fails
+  // the resource. The plan is kept, the difference is recorded on the plan (so
+  // a saved plan is read the same way next time) and the tutor is warned.
+  const countMismatch = (reason, stated) => {
+    if (plan.countAccepted) return;
+    if (!finalAttempt) invalid(reason);
+    plan.countAccepted = { planned: plan.questions.length, stated: stated ?? null, ...(each ? { perTopic: each } : {}) };
+    if (statedTotal(plan)) plan.requestedTotal = plan.questions.length;
+    resourceEvent(job, "plan.count_accepted", { stageId: "plan.v2", questionCount: plan.questions.length, requestedTotal: stated ?? null, recoveryDecision: "accept_plan" }, "warn");
+  };
   if (each && scope.eligible.length) {
-    if (plan.questions.some((q) => q.sourceIds?.length !== 1) || scope.eligible.some((topic) => plan.questions.filter((q) => q.sourceIds?.includes(topic.id)).length !== each)) invalid("per_topic_count_mismatch");
-  } else if (each && names.some((topic) => reconciled.questions.filter((q) => q.topic === topic).length !== each)) invalid("per_topic_count_mismatch");
+    if (plan.questions.some((q) => q.sourceIds?.length !== 1) || scope.eligible.some((topic) => plan.questions.filter((q) => q.sourceIds?.includes(topic.id)).length !== each)) countMismatch("per_topic_count_mismatch");
+  } else if (each && names.some((topic) => reconciled.questions.filter((q) => q.topic === topic).length !== each)) countMismatch("per_topic_count_mismatch");
   // The planner reads the request and states the total it found, with the
   // words it came from. Holding the plan to the model's own reading catches a
   // plan that drifts from it. A regex used to supply the total and picked the
@@ -110,7 +190,7 @@ function validatePlan(result, job, _userMessage, scope = { eligible: [], exclude
   // exactly 6, and every 48-question plan was rejected.
   const stated = statedTotal(plan);
   if (!each && stated && plan.questions.length !== stated) {
-    invalid(`question_count_not_stated_total: the plan has ${plan.questions.length} questions but requestedTotal is ${stated}; plan exactly requestedTotal questions, or correct requestedTotal if it misreads the request`);
+    countMismatch(`question_count_not_stated_total: the plan has ${plan.questions.length} questions but requestedTotal is ${stated}; plan exactly requestedTotal questions, or correct requestedTotal if it misreads the request`, stated);
   }
   // Coded scope is checked through sourceIds; a multipart question may test several topics.
   // Coverage shortfalls are reported as review notes, never a late fatal error.
@@ -384,6 +464,13 @@ function validateAnswers(result, questions, answerKey) {
   }
 }
 
+// RES-129. Shown when a plan was kept although its question count did not
+// match the request.
+function planCountWarning({ planned, stated, perTopic }) {
+  const asked = perTopic ? `${perTopic} questions for each topic` : stated ? `${stated} questions` : "a different number of questions";
+  return { code: "RESOURCE_PLAN_COUNT_WARNING", message: `This resource has ${planned} questions, but the request read as ${asked}. Check the count before you print, or use Revise to add or remove questions.` };
+}
+
 function usesPlannedGeneration(job) {
   const count = requestedQuestionCount(job.customPrompt);
   return job.generationVersion === 1 && ["worksheet", "practice-paper"].includes(job.resourceType) &&
@@ -396,7 +483,7 @@ async function generatePlannedResource({ job, request, callAi, hasStimulus = fal
   const scope = sourceScope(job, referenceText);
   if (each && scope.eligible.length * each > MAX_QUESTIONS) throw controlError("RESOURCE_SIZE_LIMIT", `The resolved request needs ${scope.eligible.length * each} questions, above the ${MAX_QUESTIONS}-question limit. Split it by topic or chapter.`);
   const planMessage = `${request.userMessage}\n\nSELECTED SETTINGS: subject ${job.subject || "unspecified"}, Year ${job.year ?? "unspecified"}, ${job.resourceType}.\n\nREFERENCE-DERIVED SCOPE (use representative chapter coverage for papers unless every subsection is explicitly requested; honour exclusions): ${JSON.stringify(scope)}`;
-  const validateStageResult = (result) => validatePlan(result, job, planMessage, scope);
+  const validateStageResult = (result, options) => validatePlan(result, job, planMessage, scope, options);
   const { parsed: modelPlan } = await callAi({ ...request,
     // The contract covers the saved stage's meaning. Update its version when
     // changing instructions in a way that makes old results unsuitable.
@@ -608,8 +695,9 @@ For "N per topic", allocate exactly N questions to EACH eligible topic. Otherwis
   // nothing to add.
   const planChecks = validatePlannedCoverage(plan, scope)
     .filter((w) => !(w.code === "RESOURCE_PLAN_TIMING_WARNING" && review.summary?.estimatedMinutes));
+  if (plan.countAccepted) planChecks.push(planCountWarning(plan.countAccepted));
   return { ...assembled, raw: JSON.stringify(assembled.parsed), reviewStatus: review.status, contentReview: review.summary,
     warnings: [...planChecks, ...review.warnings] };
 }
 
-module.exports = { MAX_CONTENT_REPAIRS, questionIdentity, statedTotal, validateRepair, PLAN_SCHEMA, stemHoldsPassage, clarificationMessage, clarificationOptions, questionRows, sectionTitle, answerClaimsMissingContext, usesPlannedGeneration, generatePlannedResource, perTopicCount, plannedTimeAllowed, validatePlan, reconcilePlanTopics, unmatchedEvidenceTopics, validateQuestions, validateAnswers };
+module.exports = { tidyPlan, planCountWarning, MAX_CONTENT_REPAIRS, questionIdentity, statedTotal, validateRepair, PLAN_SCHEMA, stemHoldsPassage, clarificationMessage, clarificationOptions, questionRows, sectionTitle, answerClaimsMissingContext, usesPlannedGeneration, generatePlannedResource, perTopicCount, plannedTimeAllowed, validatePlan, reconcilePlanTopics, unmatchedEvidenceTopics, validateQuestions, validateAnswers };

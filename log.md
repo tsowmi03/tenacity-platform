@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-01 | [One bad question, plan or diagram no longer fails a booklet (RES-129)](#2026-12-01--one-bad-question-plan-or-diagram-no-longer-fails-a-booklet-res-129) |
 | 2026-11-30 | [Booklets print from a checked PDF and repair themselves (RES-128)](#2026-11-30--booklets-print-from-a-checked-pdf-and-repair-themselves-res-128) |
 | 2026-11-28 | [Website asks who to thank, shows the Google rating and links its social icons (WEB-17)](#2026-11-28--website-asks-who-to-thank-shows-the-google-rating-and-links-its-social-icons-web-17) |
 | 2026-11-28 | [Admin portal and enrolment edits accept two new "how did you hear" choices (TP-48)](#2026-11-28--admin-portal-and-enrolment-edits-accept-two-new-how-did-you-hear-choices-tp-48) |
@@ -276,6 +277,73 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-01 — One bad question, plan or diagram no longer fails a booklet (RES-129)
+
+**What changed**
+- A diagram that cannot be made no longer fails the resource, even when the
+  question needs it. The diagram is left out, the question is reworded to stand
+  without it where that is safe, and otherwise the job carries a warning naming
+  the question ("Question 4 needs a diagram that couldn't be made. Add one by
+  hand or use Revise."). This holds when the diagram is first drawn, when it is
+  repaired and when the document is built.
+- The diagram repair is shown every earlier attempt with the reason it was
+  rejected. It used to see the original diagram with only the latest reason, so
+  it fixed one mistake by making the previous one again, and its third attempt
+  was an exact repeat of its first. It now gets four attempts, and the backup
+  model takes two of them.
+- Formula graphs written in a form the plotter does not take are put right
+  without an AI call: the wrong field names ("custom" with "expression"), a
+  formula in everyday or LaTeX notation ("2x", "√x", "-x^2"), a curve's
+  equation hung on a point, and a guide drawn as a column of dots. The prompt
+  now shows the format.
+- A formula the plotter cannot evaluate is refused and repaired. "2x" and
+  "-x^2" used to pass every check and print empty axes.
+- Function plots can draw a dashed guide between two places (a point dropped to
+  the axis). A graph much taller than it is wide, or the reverse, now gets its
+  own scale on each axis and says so, instead of being drawn as a thin strip
+  with its labels on top of each other.
+- A revision draws the diagrams it left out. A revised question that named a
+  diagram and carried none used to fail the whole revision.
+- A plan's obvious faults are fixed instead of sent back: numbering, a missing
+  section name, marks outside 1 to 30, a section split in two, repeated topics,
+  a missing title or sitting time. A question count that still disagrees on the
+  last attempt is accepted, with a warning giving both numbers.
+- When planning runs out of attempts the job shows **Needs your input** and
+  asks which topics and how many questions (or, after timeouts, to narrow the
+  request). It used to end as Failed with "reduce the request".
+- New alert, "Resource generator: a booklet failed or lost a diagram": an email
+  to admin@tenacitytutoring.com when a job fails or a booklet is delivered
+  without a diagram it needed. `scripts/applyFailedJobAlert.js` creates it.
+- `test/unit/resourceFailureCases.test.js` keeps each production request that
+  once failed as a test, with the content that broke it where it was saved.
+
+**Why:** On 30 November two booklets for the same student failed, both on one
+diagram: a tangent graph the repair could not fix, and a revision that returned
+a question marked as needing a diagram it did not have. In November about one
+request in five ended as Failed (five at the document build, four at planning,
+three on a diagram). None of the requests was unreasonable. A tutor should only
+ever see Ready, Ready with warnings, or Needs your input.
+
+**Status:** Live. Functions deployed after the merge and the alert applied.
+Both failed booklets were rebuilt from their saved content through the new code
+without an AI call: the tangent graph draws, and the revision builds with a
+warning on each of its two questions. The repair, the keep-what-you-can fill
+and the backup model were tested with stand-in AI answers and the real plotter
+and builder, not with a live model (no usable model key outside production), so
+the first live booklets with a difficult diagram exercise them.
+
+**Next steps**
+- RES-130: graph labels never overlap each other.
+- RES-131: replace a question whose required diagram can't be made, instead
+  of a warning.
+- RES-132: drawn diagrams look consistent with each other and with bank
+  diagrams (greyscale, one label style).
+- RES-133: make "Needs your input" questions easy for tutors to find and
+  answer. Neither question asked in November was answered through the form.
+- RES-134: name every failure instead of UNCLASSIFIED.
 
 ---
 

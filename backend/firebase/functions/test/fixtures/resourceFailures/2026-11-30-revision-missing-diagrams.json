@@ -1,0 +1,88 @@
+{
+ "_about": "RES-129. Questions 21 and 30 of a revised Year 10 worksheet that failed on 30 November 2026 (\"diagramRequired cannot be true when diagram is null\"), exactly as the revision returned them, renumbered 1 and 2. Each names a diagram type and is marked as needing a diagram, but carries none.",
+ "resource": {
+  "title": "Differentiation",
+  "subject": "maths",
+  "year": 10,
+  "topic": "Differentiation",
+  "totalMarks": 13,
+  "questions": [
+   {
+    "number": 1,
+    "stem": "Use differentiation to find the exact equation of the tangent shown. Write your answer in the form y = mx + c. Do not estimate the gradient from the graph.",
+    "type": "calculation",
+    "options": null,
+    "marks": 5,
+    "diagram": null,
+    "diagramType": "function-plot",
+    "diagramRequired": true,
+    "diagramBrief": "Draw Cartesian axes labelled x and y. Show x from -1 to 3 with ticks at every integer, and y from -10 to 25 with ticks every 5 units. Plot the curve y = (x - 1)(x^{2} + 2), and place its equation in the upper left of the plotting area. Mark a filled point P on the curve where x = 2. Draw a dashed vertical guide from P to the tick labelled 2 on the x-axis. Do not label P's y-coordinate. Draw the straight tangent to the curve at P, extending across the visible plotting area. Label this line 'tangent', without showing its equation or gradient.",
+    "difficulty": "hard",
+    "skill": "equations of tangents to polynomial curves",
+    "answerSpace": "lines",
+    "parts": null,
+    "section": "Section E: Tangents and Normals"
+   },
+   {
+    "number": 2,
+    "stem": "A closed cylindrical container has a fixed total surface area of 150\\pi cm^{2}, including both circular ends. Its dimensions may change, but both must remain positive. All lengths are measured in centimetres.",
+    "type": "short-answer",
+    "options": null,
+    "marks": 8,
+    "diagram": null,
+    "diagramType": "cylinder",
+    "diagramRequired": true,
+    "diagramBrief": "Draw a closed right circular cylinder in perspective. Show both circular ends, using a dashed curve for the hidden rear half of the lower circumference. Mark the centre of the upper circular base and draw a radius from this centre to the right-hand circumference, labelled r. Place a vertical dimension line beside the cylinder, extending between the planes of the two bases, labelled h. Do not include numerical dimensions, formulae or a volume label.",
+    "difficulty": "hard",
+    "skill": "rates of change of cylinder volumes",
+    "answerSpace": "lines",
+    "parts": [
+     {
+      "label": "a",
+      "stem": "Form a model for the volume V in terms of r alone. State the physically possible interval for r.",
+      "type": "calculation",
+      "options": null,
+      "marks": 3,
+      "diagram": null,
+      "diagramType": "none",
+      "diagramRequired": false,
+      "diagramBrief": "",
+      "difficulty": "hard",
+      "skill": "",
+      "answerSpace": "lines"
+     },
+     {
+      "label": "b",
+      "stem": "Find \\frac{dV}{dr}, then evaluate it when r = 6. Give the exact value and its units.",
+      "type": "calculation",
+      "options": null,
+      "marks": 3,
+      "diagram": null,
+      "diagramType": "none",
+      "diagramRequired": false,
+      "diagramBrief": "",
+      "difficulty": "hard",
+      "skill": "",
+      "answerSpace": "lines"
+     },
+     {
+      "label": "c",
+      "stem": "Use your result from part b to estimate the change in volume when the radius increases from 6 cm to 6.02 cm. Explain why the volume changes in this direction even though the radius increases.",
+      "type": "calculation",
+      "options": null,
+      "marks": 2,
+      "diagram": null,
+      "diagramType": "none",
+      "diagramRequired": false,
+      "diagramBrief": "",
+      "difficulty": "hard",
+      "skill": "",
+      "answerSpace": "lines"
+     }
+    ],
+    "section": "Section F: Unfamiliar Challenges"
+   }
+  ],
+  "answers": []
+ }
+}
