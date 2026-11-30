@@ -1062,6 +1062,34 @@ describe("question bank fill: the worked solution (RES-137)", () => {
     assert.match(env.calls.find((c) => c.kind === "final").request.userMessage.at(-1).text, /Solution: Start at D4/);
   });
 
+  // Review on #420: working can end at a different value from the answer the
+  // checks confirmed, so the written-out answer is checked again.
+  it("does not print an answer written out from working that disagrees with the independent solve", async () => {
+    const env = bank({
+      choose: () => ({ choice: 1, reason: "", tutorSpecified: false, approach: "adapted", stem: "Find the angle.", options: [], answer: "90°, see working", workingOut: "So the angle is 100°." }),
+      check: () => ({ answer: "The angle in a semicircle is 90°.", agrees: true, note: "" }),
+      final: (request) => ({ answered: true, answer: /100°/.test(request.userMessage.at(-1).text) ? "100°" : "90°" }),
+      same: () => ({ same: false }),
+    });
+    const { result, parsed } = await run(env);
+    assert.equal(result.used.length, 0, "100° from unchecked working never prints");
+    assert.equal(result.skipped[0].reason, "working_unclear");
+    assert.match(result.skipped[0].detail || "", /does not agree with the confirmed answer/);
+    assert.equal(parsed.answers[0].answer, "5 cm", "the generated question is kept to be drawn");
+  });
+
+  it("prints the written-out answer when it agrees with the independent solve", async () => {
+    const env = bank({
+      choose: () => ({ choice: 1, reason: "", tutorSpecified: false, approach: "adapted", stem: "Find the angle.", options: [], answer: "90°, see working", workingOut: "Angle in a semicircle, so the angle is 90°." }),
+      check: () => ({ answer: "The angle in a semicircle is 90°.", agrees: true, note: "" }),
+      final: () => ({ answered: true, answer: "90°" }),
+    });
+    const { result, parsed } = await run(env);
+    assert.equal(result.used.length, 1);
+    assert.equal(parsed.answers[0].answer, "90°");
+    assert.equal(env.count("final"), 2, "written out from the writer's working and from the check's solution");
+  });
+
   it("does not use a question whose answer points at working it cannot write out", async () => {
     const env = bank({
       choose: () => ({ choice: 1, reason: "", tutorSpecified: false, approach: "adapted", stem: "Where do you finish?", options: [], answer: "See working", workingOut: "" }),

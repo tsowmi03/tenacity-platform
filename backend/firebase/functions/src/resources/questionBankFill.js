@@ -895,10 +895,22 @@ async function applyQuestionBank({
       const spare = (out.altWorking || []).filter(Boolean);
       let answer = out.answer;
       if (answerRefersElsewhere(answer)) {
-        const solution = out.workingOut || spare[0];
-        const final = solution ? await call([{ type: "text", text: finalAnswerPrompt({ stem, options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Writing out the answer for ${label}`) : null;
-        const restated = tidy(final?.answer);
-        if (final?.answered !== true || !restated || answerRefersElsewhere(restated)) return unclear("The answer refers to working instead of giving the answer.");
+        // The answer is written out from the working, then held to the same
+        // rule as any bank answer: it must agree with an independent solve's
+        // (the check's own solution), or, with none to hand, with the answer
+        // that was confirmed. Working can end at a different value from the
+        // answer the checks confirmed (review on #420).
+        const restate = async (solution) => {
+          if (!solution) return null;
+          const final = await call([{ type: "text", text: finalAnswerPrompt({ stem, options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Writing out the answer for ${label}`);
+          const restated = tidy(final?.answer);
+          return final?.answered === true && restated && !answerRefersElsewhere(restated) ? restated : null;
+        };
+        const restated = await restate(out.workingOut || spare[0]);
+        if (!restated) return unclear("The answer refers to working instead of giving the answer.");
+        const independent = out.workingOut && spare[0] ? await restate(spare[0]) : null;
+        const confirmed = independent ? await agree(restated, independent, stem) : await agree(restated, answer, stem);
+        if (!confirmed) return unclear("The answer written out from the working does not agree with the confirmed answer.");
         answer = restated;
       }
       // A resource made without working prints none; nothing more to check.
