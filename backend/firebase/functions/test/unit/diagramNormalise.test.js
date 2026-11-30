@@ -84,7 +84,9 @@ describe("formula graphs: the formula itself", () => {
     ["2e^(-x)", "2*e^(-x)"],
     ["1/x²", "1/x^2"],
     ["f(x) = |x - 2|", "abs(x - 2)"],
-    ["-x^2 + 4x - 3", "-1*x^2 + 4*x - 3"],
+    ["-x^2 + 4x - 3", "(-1*(x^2)) + 4*x - 3"],
+    ["1/-x^2", "1/(-1*(x^2))"],
+    ["2*-x^(1/2)", "2*(-1*(x^(1/2)))"],
     ["log10(x)", "log10(x)"],
     ["4 − x²", "4 - x^2"],
   ];
@@ -102,6 +104,9 @@ describe("formula graphs: the formula itself", () => {
     assert.equal(evaluate(normaliseExpr("(x - 1)(x^2 + 2)"), 2), 6);
     assert.equal(evaluate(normaliseExpr("-x^2 + 4x - 3"), 2), 1);
     assert.equal(evaluate(normaliseExpr("x^{3/2} + 12x^{-1/2}"), 4), 14);
+    // Codex review on #416: a negated power after a division keeps its meaning.
+    assert.equal(evaluate(normaliseExpr("1/-x^2"), 2), -0.25);
+    assert.equal(evaluate(normaliseExpr("-2^x"), 3), -8);
   });
 
   it("returns a formula it cannot make sense of unchanged", () => {
@@ -159,6 +164,31 @@ describe("formula graphs: an equation hung on a point", () => {
     normaliseDiagramSpec(spec);
     assert.equal(spec.functions.some((fn) => fn.label), false);
     assert.equal("points" in spec, false);
+  });
+
+  it("draws a column of evenly spaced dots running to a named point as one dashed guide", () => {
+    const spec = plot([{ type: "linear", m: 1, b: 10 }], { points: [{ x: 4, y: 14, label: "P" }, ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((y) => ({ x: 4, y }))] });
+    normaliseDiagramSpec(spec);
+    assert.deepEqual(spec.guides, [{ from: [4, 1], to: [4, 14] }]);
+    assert.deepEqual(spec.points, [{ x: 4, y: 14, label: "P" }]);
+  });
+
+  // Codex review on #416: collinear points can be what the graph is showing.
+  it("keeps unlabelled points the graph is meant to show", () => {
+    const roots = plot([{ type: "cubic", a: 1, b: 0, c: -1, d: 0 }], { minX: -3, maxX: 3, minY: -5, maxY: 5, points: [{ x: -1, y: 0 }, { x: 0, y: 0 }, { x: 1, y: 0 }] });
+    assert.deepEqual(normaliseDiagramSpec(structuredClone(roots)).filter((fix) => /guide/.test(fix)), []);
+
+    const spread = plot([{ type: "linear", m: 0, b: 2 }], { minX: -5, maxX: 5, minY: -5, maxY: 5, points: [-4, -2, 0, 2, 4].map((x) => ({ x, y: 2 })) });
+    normaliseDiagramSpec(spread);
+    assert.equal(spread.points.length, 5, "gaps wider than an eighth of the axis are data, not dots");
+
+    const uneven = plot([{ type: "linear", m: 1, b: 0 }], { points: [0, 0.5, 1.5, 1.75, 3].map((y) => ({ x: 1, y })) });
+    normaliseDiagramSpec(uneven);
+    assert.equal(uneven.points.length, 5);
+
+    const floating = plot([{ type: "linear", m: 1, b: 0 }], { minY: -10, maxY: 10, points: [4, 4.5, 5, 5.5, 6].map((y) => ({ x: 2, y })) });
+    normaliseDiagramSpec(floating);
+    assert.equal(floating.points.length, 5, "a run that reaches neither an axis nor a named point is kept");
   });
 
   it("keeps a point's name and its coordinates", () => {

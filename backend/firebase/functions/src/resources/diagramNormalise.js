@@ -128,8 +128,10 @@ function normaliseExpr(expr) {
     .replace(/\bx\s*(?=\()/g, "x*")
     .replace(/\bx\s+(?=[a-zA-Z\d])/g, "x*")
     .replace(/\bx(?=(?:sqrt|sin|cos|tan|ln|log|exp|abs)\b)/g, "x*")
-    // "-x^2" means -(x^2), which JavaScript refuses to guess: say so.
-    .replace(/(^|[(+\-*/,^])\s*-\s*(?=(?:[a-zA-Z_][a-zA-Z_0-9]*|\d+(?:\.\d+)?)\s*\^)/g, "$1-1*")
+    // "-x^2" means -(x^2), which JavaScript refuses to guess: say so. The
+    // whole power is bracketed, so "1/-x^2" stays 1/(-(x^2)) rather than
+    // becoming (1/-1)*x^2 (Codex review on #416).
+    .replace(/(^|[(+\-*/,^])\s*-\s*((?:[a-zA-Z_][a-zA-Z_0-9]*|\d+(?:\.\d+)?)\s*\^\s*(?:\([^()]*\)|-?\s*(?:[a-zA-Z_][a-zA-Z_0-9]*(?:\([^()]*\))?|\d+(?:\.\d+)?)))/g, "$1(-1*($2))")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -225,12 +227,37 @@ const pair = (end) => {
   return null;
 };
 
+/** Fewest unlabelled points that can be read as a dotted guide. */
+const MIN_GUIDE_DOTS = 5;
+
+/**
+ * True when unlabelled points on one line are a dotted guide, not points the
+ * graph is meant to show: at least five, evenly spaced, close together (gaps
+ * of at most an eighth of the axis), and running to a named point or an axis.
+ * Three roots of y = x^3 - x on the x-axis are none of those, and are kept
+ * (Codex review on #416).
+ */
+function looksLikeGuide(dots, along, across, value, spec) {
+  if (dots.length < MIN_GUIDE_DOTS) return false;
+  const at = dots.map((point) => point[across]).sort((a, b) => a - b);
+  const gaps = at.slice(1).map((v, i) => v - at[i]);
+  const gap = gaps[0];
+  if (!(gap > 0) || gaps.some((g) => Math.abs(g - gap) > gap * 0.05)) return false;
+  const min = Number.isFinite(spec[`min${across.toUpperCase()}`]) ? spec[`min${across.toUpperCase()}`] : -5;
+  const max = Number.isFinite(spec[`max${across.toUpperCase()}`]) ? spec[`max${across.toUpperCase()}`] : 5;
+  if (gap > (max - min) / 8) return false;
+  const named = spec.points.filter((point) => point && isText(point.label) && point[along] === value).map((point) => point[across]);
+  const reaches = (end) => Math.abs(end) <= gap * 1.05 || named.some((v) => Math.abs(v - end) <= gap * 1.05);
+  return reaches(at[0]) || reaches(at[at.length - 1]);
+}
+
 /**
  * Dashed guides. The plotter had no way to draw one, so a guide from a point
  * down to the axis arrived as a column of unlabelled points and printed as a
- * column of dots. Three or more unlabelled points in a line become one guide,
- * running the length of every point on that line; and a guide written as
- * "segments", or with its ends as { x, y }, is read as one.
+ * column of dots. Unlabelled points that look like a dotted line (see
+ * looksLikeGuide) become one guide, running the length of every point on that
+ * line; and a guide written as "segments", or with its ends as { x, y }, is
+ * read as one.
  */
 function normaliseGuides(spec, fixes, path) {
   for (const alias of ["segments", "dashedLines", "guideLines"]) {
@@ -260,7 +287,7 @@ function normaliseGuides(spec, fixes, path) {
       lines.get(point[along]).push(point);
     }
     for (const [value, dots] of lines) {
-      if (dots.length < 3) continue;
+      if (!looksLikeGuide(dots, along, across, value, spec)) continue;
       // Every point on the line, named or not, marks how far the guide runs.
       const onLine = spec.points.filter((point) => point && Number.isFinite(point[across]) && point[along] === value).map((point) => point[across]);
       const [low, high] = [Math.min(...onLine), Math.max(...onLine)];
