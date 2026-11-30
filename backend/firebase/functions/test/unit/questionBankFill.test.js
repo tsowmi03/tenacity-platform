@@ -3,7 +3,7 @@
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { applyQuestionBank, bankSlots, difficultyAt, levelGap, questionBankModeFor, rankByLevel, slotDifficulty } = require("../../src/resources/questionBankFill");
+const { applyQuestionBank, bankSlots, bankTypesFor, tutorNamesExactDiagram, difficultyAt, levelGap, questionBankModeFor, rankByLevel, slotDifficulty } = require("../../src/resources/questionBankFill");
 const { cloneWithSourceImages, loadSourceImages, pngSize, withoutSourceImageBytes } = require("../../src/resources/sourceImages");
 
 // A 3x2 PNG header is all pngSize reads.
@@ -238,7 +238,7 @@ describe("question bank fill: swapping questions", () => {
     assert.match(env.calls[1].userMessage.at(-1).text, /Options: 12 cm \| 13 cm/);
   });
 
-  it("keeps the generated question to be drawn when no candidate suits or the check disagrees", async () => {
+  it("keeps the generated question to be drawn when no candidate suits or the check disagrees on every crop", async () => {
     for (const { choose, check, reason } of [
       { choose: () => ({ choice: 0, reason: "none fit", stem: "", options: [], answer: "", workingOut: "" }), check: () => assert.fail("no check"), reason: "none_suitable" },
       { choose: () => ({ choice: 1, reason: "", stem: "Find x.", options: [], answer: "12", workingOut: "" }), check: () => ({ answer: "13", agrees: false, note: "x is 13" }), reason: "check_disagreed" },
@@ -279,18 +279,19 @@ describe("question bank fill: swapping questions", () => {
 
   it("draws the diagram when the check finds the question itself broken", async () => {
     const env = setup({
-      choose: (request) => (request.responseSchema.required.join() === "answered,answer" ? { answered: false, answer: "No valid value exists: the conditions are inconsistent" } : fits()),
+      choose: (request) => (request.responseSchema.required.join() === "answered,answer" ? { answered: false, answer: "No valid value exists: the conditions are inconsistent" } : { ...fits(), choice: 1 }),
       check: () => ({ answer: "The totals come to 46, never 40, so no value works.", agrees: false, note: "inconsistent" }),
     });
     const result = await applyQuestionBank({ job, parsed: worksheet(1), ...env, embed, logger: {} });
     assert.equal(result.used.length, 0);
     assert.equal(result.skipped[0].reason, "check_disagreed");
-    assert.equal(env.calls.filter((c) => c.responseSchema.required.includes("agrees")).length, 1, "a broken question never reaches a second check");
+    const looks = env.calls.filter((c) => c.responseSchema.required.includes("choice")).length;
+    assert.equal(env.calls.filter((c) => c.responseSchema.required.includes("agrees")).length, looks, "a broken question never reaches a second check: one check per crop tried");
   });
 
   it("draws the diagram when the second check disagrees too", async () => {
     let n = 0;
-    const env = setup({ choose: (request) => (request.responseSchema.required.join() === "answered,answer" ? { answered: true, answer: "12 cm" } : fits()), check: () => ({ answer: n++ === 0 ? "12 cm" : "11 cm", agrees: false, note: "no" }) });
+    const env = setup({ choose: (request) => (request.responseSchema.required.join() === "answered,answer" ? { answered: true, answer: "12 cm" } : { ...fits(), choice: 1 }), check: () => ({ answer: n++ === 0 ? "12 cm" : "11 cm", agrees: false, note: "no" }) });
     const result = await applyQuestionBank({ job, parsed: worksheet(1), ...env, embed, logger: {} });
     assert.equal(result.used.length, 0);
     assert.equal(result.skipped[0].reason, "check_disagreed");
@@ -316,7 +317,7 @@ describe("question bank fill: swapping questions", () => {
     };
     const env = setup({ choose: fits, check: agrees });
     const result = await applyQuestionBank({ job, parsed, ...env, embed, logger: {} });
-    assert.equal(env.searches.length, 2, "each slot runs its own search; neither reuses the other's");
+    assert.equal(env.searches.length, 4, "each slot runs its own two searches (nearest, and its diagram type); neither reuses the other's");
     const ids = result.used.map((u) => u.questionId);
     assert.equal(new Set(ids).size, 2, "never the same textbook question twice");
   });
@@ -571,7 +572,7 @@ describe("question bank fill: diagram first", () => {
   it("holds nothing back in the search, so the last slots are not left with the weakest crops", async () => {
     const env = sharedBank({ choose: pickFirst });
     await applyQuestionBank({ job, parsed: worksheet(3), ...env, embed, logger: {} });
-    assert.equal(env.searches.length, 3);
+    assert.equal(env.searches.length, 6, "two searches a slot: nearest, and its diagram type");
     assert.ok(env.searches.every((s) => !s.where.some(([field]) => field === "__name__")), "no search excludes another slot's crops");
   });
 
@@ -591,14 +592,14 @@ describe("question bank fill: diagram first", () => {
   it("frees a crop a slot looked at but did not keep", async () => {
     const parsed = worksheet(5);
     // The hardest slot looks at crops 1-4 first and keeps none; the others
-    // can still use all of them.
+    // can still use all of them, and it takes the one crop it has not seen.
     let first = true;
     const env = sharedBank({ choose: () => {
       if (first) { first = false; return { choice: 0, reason: "none fit", stem: "", options: [], answer: "", workingOut: "" }; }
       return pickFirst();
     }, crops: 5 });
     const result = await applyQuestionBank({ job, parsed, ...env, embed, logger: {} });
-    assert.equal(result.used.length, 4, "one slot found none suitable; the four others filled");
+    assert.equal(result.used.length, 5, "the slot that found none suitable looked again and took the fifth crop");
     assert.ok(result.used.some((u) => u.questionId === "crop1"), "a crop the first slot passed over was used");
     assert.ok(env.calls.filter((c) => c.responseSchema.required.includes("choice")).every((c) => shownIds(c) >= 1));
   });
@@ -649,6 +650,171 @@ describe("question bank fill: diagram first", () => {
     assert.equal(result.skipped[0].reason, "none_suitable");
     // The swap still clears the question's own request for a drawn diagram.
     assert.ok(parsed.questions.some((question) => question.diagram?.type === "source-image" && !("diagramType" in question)));
+  });
+
+  // RES-136. A resource needs a kind of diagram, not a particular one.
+  describe("any diagram of the right kind (RES-136)", () => {
+    const none = () => ({ choice: 0, reason: "none fit", tutorSpecified: false, stem: "", options: [], answer: "", workingOut: "" });
+    const chooseCalls = (env) => env.calls.filter((c) => c.responseSchema.required.includes("choice"));
+    const shown = (request) => [...request.userMessage.at(-1).text.matchAll(/^Candidate \d+ \(image \d+\): Maths\/Year 9\/(\w+)\.pdf/gm)].map((m) => m[1]);
+
+    // A bank whose nearest-in-wording search and diagram-type search return
+    // different crops, as they do when the wording is far from the diagram.
+    function typedBank({ choose, check = agrees, nearest = 2, ofType = 6, typeError = false }) {
+      const searches = [];
+      const docs = (prefix, count, type) => Array.from({ length: count }, (_, i) => {
+        const q = bankQuestion(`${prefix}${i + 1}`);
+        return { id: q.id, data: () => ({ ...q, years: [9], distance: 0.1 + i / 100, diagramType: type, skill: "sketch_from_equation" }) };
+      });
+      const db = { collection: () => {
+        const search = { where: [] };
+        searches.push(search);
+        const query = {
+          where: (...args) => { search.where.push(args); return query; },
+          findNearest: () => ({ get: async () => {
+            const typed = search.where.some(([field]) => field === "diagramType");
+            if (typed && typeError) throw new Error("index missing");
+            return { docs: typed ? docs("type", ofType, "parabola") : docs("near", nearest, "other_curve") };
+          } }),
+        };
+        return query;
+      } };
+      const calls = [];
+      const callAi = async (request) => {
+        calls.push(request);
+        if (request.responseSchema.required.includes("fits")) return { parsed: { fits: true, problems: [], note: "" } };
+        return { parsed: request.responseSchema.required.includes("agrees") ? check(request) : choose(request) };
+      };
+      return { db, bucket: memoryBucket(), callAi, calls, searches };
+    }
+    // The tutor's example: a graph of y = x² + 2x + 3 the bank does not have.
+    function parabolaSheet() {
+      const parsed = worksheet(1);
+      Object.assign(parsed.questions[0], { stem: "The graph shows y = x² + 2x + 3. Find its vertex.", diagramType: "function-plot", skill: "features of a parabola from its graph" });
+      parsed.topic = "Quadratics";
+      return parsed;
+    }
+
+    it("searches the bank for the slot's diagram type as well as its wording", async () => {
+      const env = typedBank({ choose: pickFirst });
+      await applyQuestionBank({ job, parsed: parabolaSheet(), ...env, embed, logger: {} });
+      assert.equal(env.searches.length, 2);
+      assert.deepEqual(env.searches.map((s) => s.where.filter(([field]) => field === "diagramType").map(([, , value]) => value)), [[], ["parabola"]]);
+    });
+
+    it("embeds a slot's brief once for both searches", async () => {
+      const briefs = [];
+      const env = typedBank({ choose: pickFirst });
+      await applyQuestionBank({ job, parsed: parabolaSheet(), ...env, embed: async (texts) => { briefs.push(...texts); return texts.map(() => [1]); }, logger: {} });
+      assert.equal(briefs.length, 1);
+    });
+
+    it("swaps a specific graph the bank lacks for another parabola, with the question rewritten to fit it", async () => {
+      // The nearest crops are other curves and do not suit; a bank parabola does.
+      let look = 0;
+      const env = typedBank({ choose: () => (look++ === 0 ? none() : { ...fits(), choice: 1, approach: "adapted", stem: "Find the vertex of the parabola shown.", answer: "(1, -4)" }) });
+      const parsed = parabolaSheet();
+      const result = await applyQuestionBank({ job, parsed, ...env, embed, logger: {} });
+      const [first, second] = chooseCalls(env);
+      assert.deepEqual(shown(first), ["near1", "near2", "type1", "type2"], "the nearest crops lead, then the slot's diagram type");
+      assert.deepEqual(shown(second), ["type3", "type4", "type5", "type6"], "the second look shows only crops the slot has not seen");
+      assert.equal(result.skipped.length, 0);
+      assert.deepEqual({ ...result.used[0] }, { questionNumber: 1, skill: "features of a parabola from its graph", diagramType: "function-plot", bankDiagramType: "parabola", bankSkill: "sketch_from_equation", questionId: "type3", kind: "new", questionYear: 9, match: "type", looks: 2, skillRelaxed: true });
+      assert.doesNotMatch(first.userMessage.at(-1).text, /closest skill/);
+      assert.match(second.userMessage.at(-1).text, /could not carry a question on exactly "features of a parabola from its graph"\. If none of these can either, write the question on the closest skill within the resource's topic/);
+      assert.match(second.userMessage.at(-1).text, /must stay on the resource's topic:/);
+      assert.equal(parsed.questions[0].stem, "Find the vertex of the parabola shown.");
+      assert.equal(parsed.questions[0].diagram.type, "source-image");
+      assert.equal(parsed.answers[0].answer, "(1, -4)");
+    });
+
+    it("tells the model any diagram of the right kind will do", async () => {
+      const env = typedBank({ choose: pickFirst });
+      await applyQuestionBank({ job: { ...job, customPrompt: "Quadratics revision" }, parsed: parabolaSheet(), ...env, embed, logger: {} });
+      const prompt = chooseCalls(env)[0].userMessage.at(-1).text;
+      assert.match(prompt, /needs this kind of diagram, not a particular one/);
+      assert.match(prompt, /the question is written to fit it/);
+      assert.ok(chooseCalls(env)[0].responseSchema.required.includes("tutorSpecified"));
+      assert.doesNotMatch(prompt, /one exception/, "a request that names nothing exact is not asked about one");
+    });
+
+    it("ignores a claim that the tutor named the diagram when the request names nothing exact", async () => {
+      // Live test, 2026-12-01: "questions featuring circles" was read as naming a diagram.
+      let look = 0;
+      const env = typedBank({ choose: () => (look++ === 0 ? { ...none(), tutorSpecified: true } : pickFirst()) });
+      const result = await applyQuestionBank({ job: { ...job, customPrompt: "Give me questions with relationships and angles, featuring circles" }, parsed: parabolaSheet(), ...env, embed, logger: {} });
+      assert.equal(result.used.length, 1, "the slot looked again and was filled");
+      assert.equal(result.skipped.length, 0);
+    });
+
+    it("knows a request that names an exact function or measurement", () => {
+      for (const text of ["Graph y = x² + 2x + 3 and ask for its vertex", "f(x) = 2x - 1", "a rectangle 3 cm by 4 cm", "a 40° angle at the centre"]) assert.equal(tutorNamesExactDiagram(text), true, text);
+      for (const text of ["Give me questions with relationships and angles, featuring circles", "Quadratics revision, 20 questions", "Year 9 trigonometry", "", null]) assert.equal(tutorNamesExactDiagram(text), false, String(text));
+    });
+
+    it("draws a diagram the tutor's request names exactly, without trying other crops", async () => {
+      const env = typedBank({ choose: () => ({ ...none(), tutorSpecified: true, reason: "The tutor asked for y = x² + 2x + 3; no candidate shows it." }) });
+      const parsed = parabolaSheet();
+      const before = JSON.stringify(parsed);
+      const result = await applyQuestionBank({ job: { ...job, customPrompt: "Graph y = x² + 2x + 3 and ask for its vertex" }, parsed, ...env, embed, logger: {} });
+      assert.equal(chooseCalls(env).length, 1);
+      assert.equal(result.skipped[0].reason, "tutor_specified");
+      assert.equal(JSON.stringify(parsed), before);
+    });
+
+    it("tries the next crop when the answer check disagrees", async () => {
+      let checks = 0;
+      const env = typedBank({ choose: (request) => (request.responseSchema.required.join() === "answered,answer" ? { answered: false, answer: "" } : pickFirst()), check: () => (checks++ === 0 ? { answer: "", agrees: false, note: "x is 13" } : agrees()) });
+      const result = await applyQuestionBank({ job, parsed: parabolaSheet(), ...env, embed, logger: {} });
+      assert.equal(result.used.length, 1);
+      assert.equal(result.used[0].questionId, "near2", "the crop whose answer was not confirmed is ruled out");
+      assert.equal(result.used[0].looks, 2);
+    });
+
+    it("stops after four looks and leaves the diagram to be drawn", async () => {
+      const env = typedBank({ choose: none, nearest: 8, ofType: 8 });
+      const result = await applyQuestionBank({ job, parsed: parabolaSheet(), ...env, embed, logger: {} });
+      assert.equal(chooseCalls(env).length, 4);
+      assert.deepEqual(chooseCalls(env).map((c) => shown(c).length), [4, 4, 4, 4]);
+      assert.equal(new Set(chooseCalls(env).flatMap(shown)).size, 16, "no crop is shown twice");
+      assert.equal(result.skipped[0].reason, "none_suitable");
+      assert.equal(result.skipped[0].looks, 4);
+    });
+
+    it("searches each of a slot's bank categories on its own and merges them nearest first", async () => {
+      const parsed = parabolaSheet();
+      parsed.questions[0].skill = "equations of tangents to polynomial curves";
+      const env = typedBank({ choose: pickFirst });
+      await applyQuestionBank({ job, parsed, ...env, embed, logger: {} });
+      assert.deepEqual(env.searches.map((s) => s.where.filter(([field]) => field === "diagramType").map(([, , value]) => value)), [[], ["calculus_graph"], ["parabola"], ["other_curve"]]);
+      assert.deepEqual(shown(chooseCalls(env)[0]), ["near1", "near2", "type1", "type2"], "a crop two categories return is offered once");
+    });
+
+    it("carries on with the nearest crops when the diagram-type search fails", async () => {
+      const env = typedBank({ choose: pickFirst, typeError: true });
+      const result = await applyQuestionBank({ job, parsed: parabolaSheet(), ...env, embed, logger: {} });
+      assert.equal(result.used[0].questionId, "near1");
+      assert.equal(result.used[0].match, undefined);
+    });
+
+    it("maps each drawn diagram to the bank categories that hold its kind", () => {
+      assert.deepEqual(bankTypesFor("function-plot", "sketching parabolas"), ["parabola"]);
+      assert.deepEqual(bankTypesFor("coordinate-plane", "sketching square functions"), ["parabola"], "a graph asked for as a number plane");
+      assert.deepEqual(bankTypesFor("function-plot", "equations of tangents to polynomial curves"), ["calculus_graph", "parabola", "other_curve"]);
+      assert.deepEqual(bankTypesFor("function-plot", "gradient and y-intercept of a line"), ["straight_line"]);
+      assert.deepEqual(bankTypesFor("function-plot", "graphs of sin x"), ["trig_graph"]);
+      assert.deepEqual(bankTypesFor("coordinate-plane", "graphing linear inequalities"), ["region_inequality"]);
+      assert.deepEqual(bankTypesFor("function-plot", "exponential growth"), ["other_curve", "parabola", "straight_line"]);
+      assert.deepEqual(bankTypesFor("coordinate-plane", "coordinates and directions on grid maps"), ["number_plane", "straight_line"]);
+      assert.deepEqual(bankTypesFor("function-plot", "recognising systems with no solution", "Simultaneous equations"), ["straight_line"], "the topic decides when the skill does not say");
+      assert.deepEqual(bankTypesFor("function-plot", "sketching parabolas", "Simultaneous equations"), ["parabola"], "the skill comes first");
+      assert.deepEqual(bankTypesFor("circle", "angles in semicircles and triangles"), ["circle_geometry"]);
+      assert.deepEqual(bankTypesFor("circle", "area of a circle"), ["shape_2d"]);
+      assert.deepEqual(bankTypesFor("cylinder", "volume"), ["solid_3d"]);
+      assert.deepEqual(bankTypesFor("right-triangle", ""), ["right_triangle"]);
+      assert.deepEqual(bankTypesFor("number-line", "ordering fractions"), [], "no bank category: only the wording search runs");
+      assert.deepEqual(bankTypesFor("", "anything"), []);
+    });
   });
 
   it("retries a refused call once, then leaves the slot to be drawn", async () => {

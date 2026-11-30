@@ -23,6 +23,15 @@
 // generated question, in the same way; multi-step questions almost never
 // matched, so the hardest ones were nearly always drawn.
 //
+// RES-136. A resource needs a kind of diagram, not a particular one, so a slot
+// does not give up after one look. Its search is widened with bank questions
+// of the same diagram type (any parabola for a parabola), and when the crops it
+// was shown don't suit, or the answer can't be confirmed, it looks at the next
+// ones, up to MAX_LOOKS looks. Once a look has found no crop for the exact
+// skill, the next may write on the closest skill in the resource's topic that
+// a crop can carry. The one exception is an exact function or measurement the
+// tutor's own request names: that is drawn as asked.
+//
 // A slot that finds no passing match keeps its generated question and its
 // diagram is drawn as before. The job records every slot's outcome. Anything
 // that goes wrong on a slot leaves it to be drawn, so the bank can never fail
@@ -35,6 +44,7 @@ const { pngSize, SOURCE_IMAGE } = require("./sourceImages");
 const { sameAnswer } = require("../questionBank/answerKeys");
 const { systemFlag } = require("../questionBank/review");
 const { noteProgress } = require("./progressModel");
+const { bankTypeOfDrawn } = require("../questionBank/gaps");
 
 // Older clients still send a mode. RES-71 made every maths job bank-first, so
 // the value is accepted and ignored.
@@ -48,6 +58,14 @@ const SEARCH_POOL = 16;
 // Ranked crops kept per slot, so a slot whose best crops another slot took
 // still has others to look at.
 const POOL_KEEP = 8;
+// RES-136. Crops of the slot's diagram type kept after those, for the later
+// looks: nearest in wording among that type, whatever else they are about.
+const TYPE_POOL_KEEP = 8;
+// How many times a slot may be shown crops before its diagram is drawn. Four
+// looks of four crops cover the whole pool.
+const MAX_LOOKS = 4;
+// Bank categories searched for one slot, at most: each is its own search.
+const MAX_BANK_TYPES = 3;
 const HARDEST_FIRST = Object.freeze({ hard: 0, medium: 1, easy: 2 });
 // RES-76. Year and difficulty on one scale: a hard Year 8 question sits level
 // with an easy Year 9 one. Candidates more than one step away are dropped.
@@ -72,10 +90,13 @@ const SYSTEM_PROMPT = "You choose, adapt and solve questions from NSW school mat
 const CHOOSE_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["choice", "reason", "approach", "stem", "options", "answer", "workingOut"],
+  required: ["choice", "reason", "tutorSpecified", "approach", "stem", "options", "answer", "workingOut"],
   properties: {
     choice: { type: "integer" },
     reason: { type: "string" },
+    // RES-136: true only when the tutor's own request names the exact figure,
+    // function or values for this question and no candidate shows them.
+    tutorSpecified: { type: "boolean" },
     // RES-76: the model decides, per question, whether the original fits as
     // printed or needs adapting to the skill and difficulty wanted.
     approach: { type: "string", enum: ["original", "adapted"] },
@@ -239,6 +260,39 @@ function slotNeed(owner) {
   return need;
 }
 
+/**
+ * RES-136. The bank categories that hold the kind of diagram a slot asked for,
+ * most likely first. The generator's diagram names are about how a diagram is
+ * drawn ("function-plot", "coordinate-plane", "circle"); the bank's are about
+ * what it shows. Where one drawn name covers several bank categories the
+ * skill decides: a tangent or derivative is a calculus graph, a quadratic a
+ * parabola, an angle in a circle is circle geometry. Empty when the drawn
+ * type has no bank category, and then only the wording search runs.
+ */
+function bankTypesFor(diagramType, skill, topic = "") {
+  if (!diagramType) return [];
+  const text = String(skill || "");
+  if (diagramType === "function-plot" || diagramType === "coordinate-plane") {
+    // The skill says what the graph is of; when it doesn't ("recognising
+    // systems with no solution"), the resource's topic usually does.
+    const named = graphTypesIn(text) || graphTypesIn(String(topic || ""));
+    if (named) return named;
+    return diagramType === "coordinate-plane" ? ["number_plane", "straight_line"] : ["other_curve", "parabola", "straight_line"];
+  }
+  if (diagramType === "circle" && /angle|chord|tangent|semicircle|cyclic|diamet|radii|subtend/i.test(text)) return ["circle_geometry"];
+  const type = bankTypeOfDrawn(diagramType, skill);
+  return type ? [type] : [];
+}
+
+function graphTypesIn(text) {
+  if (/tangent|derivative|differentiat|stationary|turning point|area under|integra|rates? of change/i.test(text)) return ["calculus_graph", "parabola", "other_curve"];
+  if (/parabola|quadratic|square function/i.test(text)) return ["parabola"];
+  if (/\b(sin|cos|tan|sine|cosine|trig\w*)\b/i.test(text)) return ["trig_graph"];
+  if (/inequalit|region/i.test(text)) return ["region_inequality"];
+  if (/\blines?\b|linear|gradient|intercept|simultaneous/i.test(text)) return ["straight_line"];
+  return null;
+}
+
 // The bank category of a candidate, when the search saved it: where this slot
 // sits in the bank's own terms.
 function bankCell(candidate) {
@@ -361,7 +415,19 @@ function slotSkill(slot) {
   return clean(slot.owner?.skill) || clean(slot.parent?.skill);
 }
 
-function choosePrompt({ job, topic, slot, candidates, difficulty }) {
+/**
+ * RES-136. Whether the tutor's request names something exact enough to be a
+ * particular diagram: an equation ("y = x² + 2x + 3") or a measurement
+ * ("a 3 cm by 4 cm rectangle"). Only then is the model asked whether a slot
+ * must show exactly that. Asked of every request, it answered yes to "questions
+ * featuring circles" (live test, 2026-12-01) and the diagram was drawn.
+ */
+function tutorNamesExactDiagram(customPrompt) {
+  const text = typeof customPrompt === "string" ? customPrompt : "";
+  return /[A-Za-z)]\s*=\s*[-−(]?\s*[\dA-Za-z]/.test(text) || /\d\s*(mm|cm|km|m|°|degrees?)(?![A-Za-z])/.test(text);
+}
+
+function choosePrompt({ job, topic, slot, candidates, difficulty, relaxSkill = false }) {
   const marks = slotMarks(slot);
   const multipleChoice = slot.owner.type === "multiple-choice";
   const skill = slotSkill(slot);
@@ -382,6 +448,14 @@ function choosePrompt({ job, topic, slot, candidates, difficulty }) {
   // the only statement of what the slot tests.
   const wanted = skill ? `testing ${skill}` : "testing the same skill as the question below";
   const replaced = skill ? "" : `\n\nThe question it replaces:\n${slotQuestionText(slot)}`;
+  const exact = tutorNamesExactDiagram(job.customPrompt)
+    ? `The one exception is an exact function or measurement that the tutor's request above names for a diagram (for example "graph y = x² + 2x + 3"): if this question is the one that must show it, a candidate suits only if it shows exactly that, and if none does, return choice 0 with tutorSpecified true. A topic or a kind of diagram is not this. Otherwise tutorSpecified is false.`
+    : "Set tutorSpecified to false.";
+  // After a look that found nothing for the exact skill, the nearest skill
+  // the crops can carry is better than a diagram drawn from scratch.
+  const relaxed = relaxSkill && skill
+    ? ` The diagrams shown before these could not carry a question on exactly "${skill}". If none of these can either, write the question on the closest skill within the resource's topic that one of them can carry, instead of returning choice 0.`
+    : "";
   const task = `Then write the question. Set approach to "original" and restate the textbook question as a single standalone question, keeping its wording and any rounding instruction ("Find the area of each shape." becomes "Find the area of this shape."), when it already fits the skill, the difficulty and the marks. Otherwise set approach to "adapted" and write one question about the diagram that does: for example a different unknown, working backwards from the answer, a real-world context, or extra steps such as a cost or a unit conversion to make it harder, using only the measurements and labels printed on the diagram. It may ask for more than one thing.`;
   const format = multipleChoice
     ? " It is multiple choice: give exactly four options as plain text without letters, one of them correct and the others plausible mistakes, and give the correct option's text as the answer."
@@ -392,7 +466,9 @@ Write it on one of these original textbook diagrams. The images follow in candid
 
 ${listing}
 
-Choose the candidate whose diagram best carries that question. The question must stay on that skill and the resource's topic: extra steps may add a context, a cost, a unit conversion or working backwards, but must not bring in a different topic (no algebra, circles or trigonometry unless the skill or the topic calls for them). It must refer only to the diagram, never to a table, row or other question on the textbook page. Its content must be taught by Year ${job.year}: a diagram printed for the year above is fine only if a Year ${job.year} student has learned what the question needs. The diagram must be complete: every label, measurement and marking the question needs is visible, and nothing from a neighbouring question is in the crop. Return choice 0 only if no candidate can carry such a question; with choice 0, leave the other fields empty.
+The resource needs this kind of diagram, not a particular one: any candidate of the right kind will do, with whatever figure, function or values it shows, and the question is written to fit it. ${exact}${relaxed}
+
+Choose the candidate whose diagram best carries that question. The question must stay on ${relaxSkill ? "the resource's topic" : "that skill and the resource's topic"}: extra steps may add a context, a cost, a unit conversion or working backwards, but must not bring in a different topic (no algebra, circles or trigonometry unless the skill or the topic calls for them). It must refer only to the diagram, never to a table, row or other question on the textbook page. Its content must be taught by Year ${job.year}: a diagram printed for the year above is fine only if a Year ${job.year} student has learned what the question needs. The diagram must be complete: every label, measurement and marking the question needs is visible, and nothing from a neighbouring question is in the crop. Return choice 0 only if no candidate can carry such a question; with choice 0, leave the other fields empty.
 
 ${task}${format} The stem must not describe the diagram or repeat any value, label or position printed on it, because the student sees it (RES-117). Pitch it at ${marks} mark(s). Solve it from the diagram with clear working.`;
 }
@@ -552,6 +628,13 @@ async function applyQuestionBank({
   }
   const topic = parsed.topic || (Array.isArray(parsed.topics) ? parsed.topics.join(", ") : "") || parsed.title || "maths";
   const deadline = now() + budgetMs;
+  // A slot's two searches share one brief, so it is embedded once.
+  const embedded = new Map();
+  const embedBrief = (texts) => {
+    const key = JSON.stringify(texts);
+    if (!embedded.has(key)) embedded.set(key, Promise.resolve(embedText(texts)).catch((err) => { embedded.delete(key); throw err; }));
+    return embedded.get(key);
+  };
 
   // Every slot is searched before any is filled, and nothing is held back: a
   // crop is shared out only when a slot chooses it (below). Before RES-80 each
@@ -577,15 +660,37 @@ async function applyQuestionBank({
       // RES-76: the years either side too, ranked below by year and difficulty.
       const filters = { years: [job.year - 1, job.year, job.year + 1] };
       const difficulty = slotDifficulty(slot, index, slots.length);
+      // RES-136: the same brief again, among bank questions of the slot's
+      // diagram type only. Best effort: without it the slot has the first
+      // search's crops, as before.
+      // Each category is searched on its own, so Firestore finds the nearest
+      // questions inside it, not the few that happen to be near overall.
+      const bankTypes = bankTypesFor(diagramType, slotSkill(slot), topic).slice(0, MAX_BANK_TYPES);
       // A Firestore call once hung for 328 s on production (2026-11-05); every
       // search is bounded by the step's budget and its own cap.
       try {
-        const found = await withDeadline(searchQuestions({ db, embed: embedText, brief, filters, limit: SEARCH_POOL }), Math.min(deadline, now() + SEARCH_TIMEOUT_MS));
+        const searchUntil = Math.min(deadline, now() + SEARCH_TIMEOUT_MS);
+        const [found, ...ofTypes] = await Promise.all([
+          withDeadline(searchQuestions({ db, embed: embedBrief, brief, filters, limit: SEARCH_POOL }), searchUntil),
+          ...bankTypes.map((type) => withDeadline(searchQuestions({ db, embed: embedBrief, brief, filters: { ...filters, diagramType: type }, limit: SEARCH_POOL }), searchUntil).catch((err) => {
+            if (err?.resourceControl) throw err;
+            return [];
+          })),
+        ]);
         if (found?.timedOut) throw new Error("search timed out");
-        const withOneDiagram = found.filter((q) => (q.figures || []).length === 1 && q.figures[0].storagePath);
-        const candidates = rankByLevel(withOneDiagram, job.year, difficulty)
-          .slice(0, POOL_KEEP)
-          .map((q) => savedCandidate(q, job.year));
+        const usable = (questions) => questions.filter((q) => (q.figures || []).length === 1 && q.figures[0].storagePath);
+        const nearest = rankByLevel(usable(found), job.year, difficulty).slice(0, POOL_KEEP);
+        const seen = new Set(nearest.map((q) => q.id));
+        // Nearest in wording across the slot's categories, each question once.
+        const ofType = ofTypes
+          .flatMap((list) => (Array.isArray(list) ? list : []))
+          .filter((q) => !seen.has(q.id) && seen.add(q.id))
+          .sort((a, b) => (a.distance ?? 1) - (b.distance ?? 1));
+        const sameType = rankByLevel(usable(ofType), job.year, difficulty).slice(0, TYPE_POOL_KEEP);
+        const candidates = [
+          ...nearest.map((q) => savedCandidate(q, job.year)),
+          ...sameType.map((q) => ({ ...savedCandidate(q, job.year), found: "type" })),
+        ];
         entry = { candidates, difficulty };
         searched[slotKey] = entry;
         searchedNew = true;
@@ -638,8 +743,9 @@ async function applyQuestionBank({
   // Slots are filled in waves of four, each shown its best crops that no slot
   // in an earlier wave kept; a crop a slot looked at but did not keep stays
   // free. Slots in one wave may choose the same crop: the harder (earlier)
-  // keeps it and the others try again in the next wave without it, up to one
-  // try per slot in a wave, since each wave settles at least one of them. The
+  // keeps it and the others try again in the next wave without it. A slot whose
+  // crops did not suit, or whose answer could not be confirmed, also tries
+  // again with crops it has not seen (RES-136), up to MAX_LOOKS looks. The
   // waves are worked out the same way on every worker, so a worker that
   // carries a job on replays the saved calls instead of making new ones.
   // RES-84. The progress bar counts settled diagram questions: slots with no
@@ -670,18 +776,22 @@ async function applyQuestionBank({
       // RES-114: an answer nobody could confirm rules that crop out for this
       // slot, and so does (RES-115) a crop that doesn't fit its question; the
       // slot tries again without it while it has crops left.
-      if (out?.skip === "answer_unconfirmed" || out?.skip === "crop_unfit") {
+      // RES-136: the same goes for crops none of which suited, and for one
+      // whose answer the checks could not agree on. Only this slot rules them
+      // out; another slot may still use them.
+      if (out?.rejectedFamilies?.length) {
         if (out.flag) unconfirmedFlags.push(out.flag);
-        entry.excluded = new Set([...(entry.excluded || []), out.rejectedFamily]);
+        entry.excluded = new Set([...(entry.excluded || []), ...out.rejectedFamilies]);
+        if (out.skip === "none_suitable") entry.plan.relaxSkill = true;
         const left = entry.plan.pool.some((c) => !chosen.has(questionFamily(c)) && !entry.excluded.has(questionFamily(c)));
-        if (left && entry.tries < CONCURRENCY) { again.push(entry); return; }
+        if (left && entry.tries < MAX_LOOKS) { again.push(entry); return; }
       }
       if (out?.candidate && chosen.has(questionFamily(out.candidate))) {
-        if (entry.tries < CONCURRENCY) { again.push(entry); return; }
+        if (entry.tries < MAX_LOOKS) { again.push(entry); return; }
         outcomes[entry.index] = { skip: "crop_taken" };
         return;
       }
-      outcomes[entry.index] = out;
+      outcomes[entry.index] = out && entry.tries > 1 ? { ...out, looks: entry.tries } : out;
       if (out?.candidate) chosen.add(questionFamily(out.candidate));
     });
     queue.unshift(...again);
@@ -699,14 +809,17 @@ async function applyQuestionBank({
       const where = slotWhere(plan.slot);
       const label = `Question ${where.questionNumber}${where.partLabel ? where.partLabel : ""}`;
       const chosenOut = await call(
-        [...crops.map(imageBlock), { type: "text", text: choosePrompt({ job, topic, slot: plan.slot, candidates: plan.candidates, difficulty: plan.difficulty }) }],
+        [...crops.map(imageBlock), { type: "text", text: choosePrompt({ job, topic, slot: plan.slot, candidates: plan.candidates, difficulty: plan.difficulty, relaxSkill: plan.relaxSkill === true }) }],
         CHOOSE_SCHEMA,
         CHOOSE_EFFORT,
         `Finding a textbook diagram for ${label}`
       );
       const pick = Number(chosenOut?.choice);
       if (!Number.isInteger(pick) || pick < 1 || pick > plan.candidates.length || !chosenOut.stem || !chosenOut.answer) {
-        return { skip: "none_suitable", reason: chosenOut?.reason };
+        // The tutor named the exact diagram: it is drawn as asked, and no
+        // other crop is tried.
+        if (chosenOut?.tutorSpecified === true && pick === 0 && tutorNamesExactDiagram(job.customPrompt)) return { skip: "tutor_specified", reason: chosenOut?.reason };
+        return { skip: "none_suitable", reason: chosenOut?.reason, rejectedFamilies: plan.candidates.map(questionFamily) };
       }
       const stem = tidy(chosenOut.stem);
       const answer = tidy(chosenOut.answer);
@@ -726,13 +839,14 @@ async function applyQuestionBank({
       // of slip. So the check's own answer is offered to a second,
       // independent check, and used only if that agrees: two independent
       // solves in agreement, as before. The check's solution is the working.
+      const disagreed = (reason) => ({ skip: "check_disagreed", reason, rejectedFamilies: [questionFamily(candidate)] });
       const solution = tidy(check?.answer);
-      if (!solution) return { skip: "check_disagreed", reason: check?.note };
+      if (!solution) return disagreed(check?.note);
       const final = await call([{ type: "text", text: finalAnswerPrompt({ stem, options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Reading the check's answer for ${label}`);
       const checkAnswer = tidy(final?.answer);
-      if (final?.answered !== true || !checkAnswer) return { skip: "check_disagreed", reason: check?.note };
+      if (final?.answered !== true || !checkAnswer) return disagreed(check?.note);
       const recheck = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem, options, answer: checkAnswer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Re-checking the textbook question for ${label}`);
-      if (!recheck?.agrees) return { skip: "check_disagreed", reason: recheck?.note || check?.note };
+      if (!recheck?.agrees) return disagreed(recheck?.note || check?.note);
       return { candidate: plan.candidates[pick - 1], png, stem, options, answer: checkAnswer, approach, workingOut: solution };
     };
     // RES-63. The book's printed answer against independent solves:
@@ -759,7 +873,7 @@ async function applyQuestionBank({
         return { ...base, answer: first.answer, workingOut: first.workingOut, answerSource: "solves", flag: `Two independent solves gave ${first.answer}; the book's answer is ${book}. Likely a misprint or a wrong answer link.` };
       }
       const note = `The book's answer (${book}) and two independent solves (${first.answer}; ${secondAnswer || "none"}) all disagree.`;
-      return { skip: "answer_unconfirmed", reason: note, rejectedFamily: questionFamily(candidate), flag: { questionId: candidate.id, note } };
+      return { skip: "answer_unconfirmed", reason: note, rejectedFamilies: [questionFamily(candidate)], flag: { questionId: candidate.id, note } };
     };
     // RES-115: a crop that doesn't fit its final question text (labels that
     // differ, a value missing, a different figure, the answer shown, other
@@ -778,7 +892,7 @@ async function applyQuestionBank({
         fit = readFit(null);
       }
       if (fit.fits) return out;
-      return { skip: "crop_unfit", reason: `${fit.problems.join(", ")}${fit.note ? `: ${fit.note}` : ""}`, rejectedFamily: questionFamily(out.candidate) };
+      return { skip: "crop_unfit", reason: `${fit.problems.join(", ")}${fit.note ? `: ${fit.note}` : ""}`, rejectedFamilies: [questionFamily(out.candidate)] };
     };
     try {
       if (now() >= deadline) return { skip: "out_of_time" };
@@ -798,6 +912,7 @@ async function applyQuestionBank({
       // The best-ranked candidate says which part of the bank fell short.
       const skipped = { ...slotWhere(plan.slot), ...plan.slot.need, ...bankCell(plan.pool[0]), reason: out?.skip || "failed" };
       if (out?.reason) skipped.detail = String(out.reason).slice(0, 200);
+      if (out?.looks > 1) skipped.looks = out.looks;
       result.skipped.push(skipped);
       return;
     }
@@ -809,13 +924,27 @@ async function applyQuestionBank({
     if (plan.difficulty) usedEntry.difficulty = plan.difficulty;
     if (out.candidate.year) usedEntry.questionYear = out.candidate.year;
     if (out.answerSource) usedEntry.answerSource = out.answerSource;
+    // RES-136: how the bank question was found. "type" is a crop the first
+    // search did not return, found among the slot's diagram type.
+    if (out.candidate.found === "type") usedEntry.match = "type";
+    if (out.looks > 1) usedEntry.looks = out.looks;
+    // The slot's exact skill found no crop, so the question may be on the
+    // closest skill in the topic.
+    if (plan.relaxSkill) usedEntry.skillRelaxed = true;
     result.used.push(usedEntry);
     if (out.flag) flags.push({ questionId: out.candidate.id, note: out.flag });
   });
   // A flag is best effort: losing one never fails the resource.
   await Promise.all(flags.map((f) => systemFlag({ db, questionId: f.questionId, jobId: job.jobId, note: f.note })));
 
-  logger.info?.("[resource] question bank applied", { jobId: job.jobId, mode, slots: result.slots, used: result.used.length, skipped: result.skipped.map((s) => s.reason) });
+  logger.info?.("[resource] question bank applied", {
+    jobId: job.jobId, mode, slots: result.slots, used: result.used.length,
+    original: result.used.filter((u) => u.kind === "original").length,
+    adapted: result.used.filter((u) => u.kind !== "original").length,
+    fromTypeSearch: result.used.filter((u) => u.match === "type").length,
+    afterAnotherLook: result.used.filter((u) => u.looks > 1).length,
+    skipped: result.skipped.map((s) => s.reason),
+  });
   return result;
 }
 
@@ -825,6 +954,8 @@ module.exports = {
   QUESTION_BANK_MODES,
   applyQuestionBank,
   bankSlots,
+  bankTypesFor,
+  tutorNamesExactDiagram,
   difficultyAt,
   levelGap,
   questionBankModeFor,

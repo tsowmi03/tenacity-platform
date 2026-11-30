@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-01 | [Maths diagrams: any bank diagram of the right kind is used before one is drawn (RES-136)](#2026-12-01--maths-diagrams-any-bank-diagram-of-the-right-kind-is-used-before-one-is-drawn-res-136) |
 | 2026-12-01 | [One bad question, plan or diagram no longer fails a booklet (RES-129)](#2026-12-01--one-bad-question-plan-or-diagram-no-longer-fails-a-booklet-res-129) |
 | 2026-11-30 | [Booklets print from a checked PDF and repair themselves (RES-128)](#2026-11-30--booklets-print-from-a-checked-pdf-and-repair-themselves-res-128) |
 | 2026-11-28 | [Website asks who to thank, shows the Google rating and links its social icons (WEB-17)](#2026-11-28--website-asks-who-to-thank-shows-the-google-rating-and-links-its-social-icons-web-17) |
@@ -277,6 +278,54 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-01 — Maths diagrams: any bank diagram of the right kind is used before one is drawn (RES-136)
+
+**What changed**
+- A maths question that needs a diagram no longer gives up on the question
+  bank after one look. It used to be shown four textbook diagrams once; if
+  none suited, or the answer check disagreed, the diagram was drawn from
+  scratch. It now looks at diagrams it has not seen, up to four looks.
+- Each question also searches the bank for its own kind of diagram (any
+  parabola for a parabola, any circle-geometry figure for an angle in a
+  circle), not only for the nearest wording. The kind is worked out from the
+  diagram the question asked for, its skill and the resource's topic.
+- When no diagram can carry the exact skill ("corresponding angles on parallel
+  chords"), the next look may write the question on the closest skill in the
+  resource's topic. The question, answer and working are rewritten to fit the
+  textbook diagram and go through the same answer and fit checks as before.
+- A diagram is still drawn exactly as asked when the tutor's own request names
+  an exact function or measurement ("graph y = x² + 2x + 3").
+- Each question's record now says whether its diagram was found by the
+  kind-of-diagram search, how many looks it took and whether the nearest skill
+  was allowed. The Gaps tab counts "the tutor named the diagram" as its own
+  reason.
+
+**Why:** A resource needs a kind of diagram, not a particular one. Drawn
+diagrams cause most diagram failures and look different from textbook ones.
+Since 13 November, 16 of 83 diagram questions were drawn: mostly because the
+four diagrams shown did not suit (7) or the answer check disagreed (5), with
+nothing else tried.
+
+**Status:** Live. Functions deployed after the merge. Tested on 1 December
+with the real models and the real bank, writing nothing to production. The 20
+diagram questions production had drawn were re-run through both versions: the
+old code took 13 and 15 from the bank (two runs), the new code 16. One real
+request generated end to end took 8 of 12 from the bank with the old code and
+10 of 12 with the new. Results move by about two questions between runs. The
+five newly filled questions were checked by hand: three good, one correct but
+on a harder skill than asked, one with a poor answer line (RES-137). The bank
+step makes about a quarter more model calls.
+
+**Next steps**
+- RES-135: find the kinds of diagram the bank lacks and collect them. Number
+  lines, for one, are not in the bank at all.
+- RES-137: a bank question's worked solution is not checked against its
+  answer; one came out muddled in testing.
+- RES-138: the diagram-fit check is now the main reason a diagram is drawn;
+  review where it is too strict.
 
 ---
 

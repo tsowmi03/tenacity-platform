@@ -38,6 +38,8 @@ const REASON_GROUPS = Object.freeze({
   check_disagreed: "answer_check",
   answer_unconfirmed: "answer_check",
   crop_unfit: "crop_unfit",
+  // RES-136: the tutor's request named the exact diagram, so it was drawn.
+  tutor_specified: "tutor_specified",
   ambiguous_number: "not_swappable",
   answer_row_unclear: "not_swappable",
   failed: "failed",
@@ -208,7 +210,7 @@ function likelyFix(row, available) {
   const reason = mostCommon(row.reasons);
   if (reason === "answer_check") return "answer_check";
   if (reason === "failed") return "bank_step_failed";
-  if (reason === "not_swappable") return "generator";
+  if (reason === "not_swappable" || reason === "tutor_specified") return "generator";
   if (reason === "crop_unfit") return "review_crops";
   if (!row.bankDiagramType || available < THIN_SUPPLY) return "add_material";
   return "extract_more";
