@@ -32,7 +32,7 @@ const { isDiagramRenderError, optionalDiagramOmittedWarning } = require("./build
 const { classifyResourceFailure, describeResourceFailure } = require("./failure");
 const { readReferenceFile } = require("./referenceReader");
 const { mathFallbackWarning } = require("./mathNotation");
-const { MATH_REPAIR_ROUNDS, affectedFields, repairMathFallbacks, unresolvedMathError } = require("./mathRepair");
+const { MATH_REPAIR_ROUNDS, printCheckError, repairMathFallbacks, repairPrintFaults, unresolvedMathError } = require("./mathRepair");
 const {
   buildResponseSchema,
   buildSplitResponseSchemas,
@@ -65,8 +65,11 @@ const {
   sourceVisualStimulus,
 } = require("./sourcedText");
 const { createPdfPreviewConverter } = require("./pdfPreview");
-const { findLayoutFaults, layoutWarnings, planLayoutFixes, visualCheckModel } = require("./visualCheck");
-const { joinShortSections } = require("./layoutPass");
+const { blockingFaults, faultKey, findLayoutFaults, layoutWarnings, mergeFaults, parseQuestionRef, planLayoutFixes, resolveQuestion, visualCheckModel } = require("./visualCheck");
+const { ENGINES: PRINT_ENGINES, printResourcePdf } = require("./print/printPdf");
+const { scanRawMarkup } = require("./print/rawScan");
+const { runPrintHealthCheck } = require("./print/printHealth");
+const { joinShortSections, pdfPageTexts } = require("./layoutPass");
 const { responseLineCount } = require("./builder/shared");
 const { writeAuditLog } = require("../shared/auditLog");
 const { toHttpsError } = require("../shared/errors");
@@ -130,6 +133,10 @@ const openaiApiKey = defineSecret("OPENAI_API_KEY");
 // deploy; set RESOURCE_PDF_PREVIEW_URL in the function env to point at the
 // converter service (private Cloud Run in prod, local Docker in dev).
 const pdfPreviewUrl = defineString("RESOURCE_PDF_PREVIEW_URL", { default: "" });
+// RES-128. How the printed PDF is typeset: "chromium" (the booklet laid out as
+// a web page, maths by MathJax) or "libreoffice" (the old path, kept as a
+// switch to fall back on without a code change).
+const printEngineParam = defineString("RESOURCE_PRINT_ENGINE", { default: "chromium" });
 // Forces every generation job onto one model when set (empty = use each job's
 // choice). Changing it means a redeploy; to switch models without one, edit
 // the config/resourceModels Firestore doc instead (see modelRegistry.js).
@@ -1762,8 +1769,23 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
   }
   if (!mathRepairUsed) resourceEvent(job, "stage.skipped", { stageId: "math.repair", reason: callAi ? "no_notation_fallbacks" : "repair_disabled" });
   if (reviewStatus === "draft") outputFileName = `Draft_${outputFileName}`;
-  // RES-49. Look at the pages before the tutor does; the PDF that was looked
-  // at becomes the preview.
+  // RES-49, RES-128. Print the pages and check them before the tutor does.
+  // The PDF that passed is the booklet the tutor downloads and prints.
+  // RES-128. Text that printed as code goes back for a rewrite, found from
+  // the printed characters or the question the fault names.
+  const repairPrint = callAi
+    ? ({ resource, faults, round }) => resourceStage(job, "print.repair", () => repairPrintFaults({
+      resource,
+      faults,
+      round,
+      callAi,
+      model,
+      signal,
+      attempt: Number(job.attemptCount) || 1,
+      resolveQuestion,
+      parseQuestionRef,
+    }))
+    : null;
   const visual = await runVisualCheck({
     job,
     built,
@@ -1772,7 +1794,11 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
     callAi,
     signal,
     rebuild,
-    repairMath: reviewStatus === "draft" ? null : repairMath,
+    repairPrint,
+    printEngine: pdfConverter?.printEngine || PRINT_ENGINES.CHROMIUM,
+    // A retained draft makes no further model call and is delivered marked
+    // as a draft, with its faults listed.
+    draft: reviewStatus === "draft",
   });
   const { buffer: docxBuffer, warnings, resource: builtResource } = visual.built;
   warnings.push(...visual.warnings);
@@ -1832,14 +1858,18 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
 }
 
 /**
- * RES-49. Convert the built DOCX to PDF, have Claude look at the pages, apply
- * the fixes it can place, rebuild once and convert the final document again.
+ * RES-49, RES-128. Print the built document to PDF, check the pages (a plain
+ * scan for code, and Claude's look at the layout), apply the fixes that can
+ * be placed, rebuild, print and check again, for up to three rounds.
  *
- * Returns { built, pdf, warnings, summary }: `built` is the build to deliver
- * (the original, or the rebuild when fixes were applied), `pdf` the preview
- * of exactly that build (or null), `warnings` the faults left for the tutor.
- * Never fails the resource: every failure delivers the original build, and
- * only a cancellation or a worker hand-off (resourceControl) propagates.
+ * Returns { built, pdf, warnings, summary }: `built` is the build to deliver,
+ * `pdf` the print of exactly that build (null only when no converter is
+ * configured), `warnings` the faults left for the tutor.
+ *
+ * Two things stop the resource instead of delivering it: no PDF could be
+ * made (RESOURCE_PRINT_UNAVAILABLE), or the final pages still print code the
+ * plain scan can see (RESOURCE_PRINT_CHECK_FAILED). Both keep the content, so
+ * Retry starts from the build. A model that is unavailable never stops it.
  */
 /** Earlier warnings followed by later ones, without repeating one already given. */
 function mergeWarnings(earlier = [], later = []) {
@@ -1856,31 +1886,54 @@ async function runVisualCheck(args) {
   return resourceStage(args.job, "visual.check", () => runVisualCheckLogged(args), {}, (result) => result.summary?.outcome || "skipped");
 }
 
-async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConverter, callAi, signal, rebuild, repairMath, readPages }) {
+// How many times the pages are repaired, rebuilt and checked again.
+const PRINT_REPAIR_ROUNDS = 3;
+
+async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConverter, callAi, signal, rebuild, repairPrint = null, readPages = pdfPageTexts, printEngine = PRINT_ENGINES.CHROMIUM, draft = false }) {
   // Replaced by the layout pass's rebuild when that saves a page (RES-40).
   let built = firstBuilt;
   const unchanged = (pdf = null, summary = null) => ({ built, pdf, warnings: [], summary });
-  const skip = (reason) => {
-    resourceEvent(job, "stage.skipped", { stageId: "visual.check", reason });
-    return unchanged();
-  };
   const mustPropagate = (err) => isCancellationError(err) || err?.resourceControl;
-  if (!pdfConverter) return skip("converter_unconfigured");
-  if (typeof callAi !== "function") return skip("check_disabled");
-  if (!visualCheckModel()) return skip("no_vision_model");
+  if (!pdfConverter) {
+    resourceEvent(job, "stage.skipped", { stageId: "visual.check", reason: "converter_unconfigured" });
+    return unchanged();
+  }
 
   const started = Date.now();
+  const print = { engine: null, fallbackReason: null };
+  // RES-128. The page is typeset by Chromium with MathJax maths, or, when
+  // that path cannot handle the document, by LibreOffice.
   const convert = async (buffer) => {
     try {
-      return await pdfConverter.convert({ docxBuffer: buffer, fileName });
+      const printed = await printResourcePdf({
+        docxBuffer: buffer,
+        fileName,
+        converter: pdfConverter,
+        engine: printEngine,
+        readPages,
+        // The reason is a code. The detail may quote the document, so it is
+        // not logged.
+        onFallback: ({ reason }) => resourceEvent(job, "print.fallback", { reason }, "warn"),
+      });
+      print.engine = printed.engine;
+      print.fallbackReason = printed.fallbackReason;
+      return printed.pdf;
     } catch (err) {
+      if (mustPropagate(err)) throw err;
       resourceEvent(job, "visual.convert_failed", { errorCode: err?.code || "PREVIEW_CONVERSION" }, "warn");
       return null;
     }
   };
 
-  let firstPdf = await convert(built.buffer);
-  if (!firstPdf) return unchanged(null, { outcome: "unavailable", reason: "conversion_failed" });
+  let pdf = await convert(built.buffer);
+  // The PDF is the booklet. Without one there is nothing to check or print,
+  // so the job stops here with its content kept, and Retry makes the PDF again.
+  if (!pdf) {
+    throw controlError(
+      "RESOURCE_PRINT_UNAVAILABLE",
+      "The booklet was written, but its PDF could not be made just now. Press Retry: the content is kept and only the PDF is made again."
+    );
+  }
 
   // RES-40. A page left with a few lines before a new section: let the section
   // follow on. Measured on the converted pages, no model call. Any failure
@@ -1888,11 +1941,11 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
   try {
     const joined = await joinShortSections({
       built,
-      pdf: firstPdf,
+      pdf,
       clone: cloneGeneratedResource,
       convert,
       rebuild: (resource) => resourceStage(job, "layout.rebuild", () => rebuild(resource)),
-      ...(readPages ? { readPages } : {}),
+      readPages,
     });
     if (joined.joined.length) {
       // Same content, laid out again: everything the first build warned about
@@ -1900,7 +1953,7 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
       // build left out is already gone from the resource the rebuild starts
       // from, so its warning would otherwise be lost.
       built = { ...joined.built, warnings: mergeWarnings(built.warnings, joined.built.warnings) };
-      firstPdf = joined.pdf;
+      pdf = joined.pdf;
       resourceEvent(job, "layout.sections_joined", { fixedCount: joined.joined.length, pagesSaved: joined.pagesSaved });
     }
   } catch (err) {
@@ -1908,77 +1961,105 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
     resourceEvent(job, "layout.join_failed", { errorCode: err?.code || "LAYOUT_PASS_FAILED" }, "warn");
   }
 
-  let faults;
-  try {
-    faults = await findLayoutFaults({ pdfBuffer: firstPdf, job, callAi, signal });
-  } catch (err) {
-    if (mustPropagate(err)) throw err;
-    resourceEvent(job, "visual.check_failed", { errorCode: err?.code || "VISUAL_CHECK_FAILED" }, "warn");
-    return unchanged(firstPdf, { outcome: "unavailable", reason: "check_failed" });
-  }
-  if (!faults.length) {
-    resourceEvent(job, "visual.check_completed", { outcome: "passed", issueCount: 0, durationMs: Date.now() - started });
-    return unchanged(firstPdf, { outcome: "passed", faults: 0, fixed: 0, warned: 0, durationMs: Date.now() - started });
-  }
-
-  const working = cloneGeneratedResource(built.resource);
-  const plan = planLayoutFixes({ resource: working, faults, subject: job.subject, responseLineCount });
-  const fixed = [...plan.applied];
-  const unresolved = [...plan.unresolved];
-  if (plan.mathIssues.length) {
-    let repaired = false;
-    // Each issue's fields as they stood. A repair usually keeps the notation
-    // and adds the delimiters it lacked, so "fixed" means one of those fields
-    // was rewritten, not that the characters are gone.
-    const valueAt = (path) => path.reduce((node, key) => (node == null ? node : node[key]), working);
-    const before = plan.mathIssues.map((issue) => affectedFields(working, [issue]).map((field) => ({ path: field.path, text: field.text })));
-    if (repairMath) {
+  const lookAvailable = typeof callAi === "function" && Boolean(visualCheckModel());
+  let looked = false;
+  // Both checks of one PDF: the plain scan, which needs nothing but the
+  // pages, and the model's look. Either may be unavailable; the other stands.
+  const check = async (document) => {
+    let scanned = [];
+    try {
+      scanned = scanRawMarkup(await readPages(document));
+    } catch (err) {
+      if (mustPropagate(err)) throw err;
+      resourceEvent(job, "print.scan_failed", { errorCode: err?.code || "PRINT_SCAN_FAILED" }, "warn");
+    }
+    let seen = [];
+    if (lookAvailable) {
       try {
-        // A round number past the build's own repair rounds, so its saved
-        // stage never collides with theirs.
-        repaired = (await repairMath({ resource: working, issues: plan.mathIssues, round: MATH_REPAIR_ROUNDS + 1 })) > 0;
+        seen = await findLayoutFaults({ pdfBuffer: document, job, callAi, signal });
+        looked = true;
       } catch (err) {
         if (mustPropagate(err)) throw err;
-        resourceEvent(job, "visual.math_repair_failed", { errorCode: err?.code || "MATH_REPAIR_FAILED" }, "warn");
+        resourceEvent(job, "visual.check_failed", { errorCode: err?.code || "VISUAL_CHECK_FAILED" }, "warn");
       }
     }
-    plan.mathIssues.forEach((issue, index) => {
-      const rewritten = repaired && before[index].some((field) => valueAt(field.path) !== field.text);
-      (rewritten ? fixed : unresolved).push(issue.fault);
-    });
-  }
+    return mergeFaults(scanned, seen);
+  };
 
+  let faults = await check(pdf);
+  // What the first check found, kept on the job: the record of every fault
+  // caught, and what the daily print check replays (print/printHealth.js).
+  const found = faults.slice(0, 12).map((fault) => ({
+    page: fault.page || null,
+    kind: fault.kind,
+    question: fault.question || "",
+    ...(fault.excerpt ? { excerpt: String(fault.excerpt).slice(0, 90) } : {}),
+    ...(fault.confirmed ? { scan: true } : {}),
+  }));
+  const kinds = new Set(faults.map((fault) => fault.kind));
+  const seenKeys = new Set(faults.map(faultKey));
   let delivered = built;
-  let pdf = firstPdf;
-  if (fixed.length) {
+  let rounds = 0;
+  // Repair, rebuild, print and check again. A round that changes nothing ends
+  // the loop: asking the same question of the same pages gains nothing.
+  while (faults.length && rounds < PRINT_REPAIR_ROUNDS && !draft) {
+    const working = cloneGeneratedResource(delivered.resource);
+    const plan = planLayoutFixes({ resource: working, faults, subject: job.subject, responseLineCount });
+    let changed = plan.applied.length;
+    if (plan.markupFaults.length && repairPrint) {
+      try {
+        changed += await repairPrint({ resource: working, faults: plan.markupFaults, round: rounds + 1 });
+      } catch (err) {
+        if (mustPropagate(err)) throw err;
+        resourceEvent(job, "print.repair_failed", { errorCode: err?.code || "PRINT_REPAIR_FAILED" }, "warn");
+      }
+    }
+    if (!changed) break;
+    let rebuilt;
+    let rebuiltPdf;
     try {
-      const rebuilt = await resourceStage(job, "visual.rebuild", () => rebuild(working));
-      // The fixes change the content, so only warnings the rebuild cannot
-      // raise again are carried over: a diagram left out of the first build.
-      delivered = { ...rebuilt, warnings: mergeWarnings((built.warnings || []).filter((warning) => warning?.code === "OPTIONAL_DIAGRAM_OMITTED"), rebuilt.warnings) };
-      // The preview must show what was delivered; a failed conversion leaves
-      // it to the after-completion trigger.
-      pdf = await convert(delivered.buffer);
+      rebuilt = await resourceStage(job, "visual.rebuild", () => rebuild(working));
+      rebuiltPdf = await convert(rebuilt.buffer);
     } catch (err) {
       if (mustPropagate(err)) throw err;
       resourceEvent(job, "visual.rebuild_failed", { errorCode: err?.code || "VISUAL_REBUILD_FAILED" }, "warn");
-      delivered = built;
-      pdf = firstPdf;
-      unresolved.push(...fixed.splice(0));
+      break;
     }
+    if (!rebuiltPdf) break;
+    rounds += 1;
+    // The fixes change the content, so only warnings the rebuild cannot
+    // raise again are carried over: a diagram left out of an earlier build.
+    delivered = { ...rebuilt, warnings: mergeWarnings((delivered.warnings || []).filter((warning) => warning?.code === "OPTIONAL_DIAGRAM_OMITTED"), rebuilt.warnings) };
+    pdf = rebuiltPdf;
+    faults = await check(pdf);
+    faults.forEach((fault) => { kinds.add(fault.kind); seenKeys.add(faultKey(fault)); });
+    resourceEvent(job, "print.repair_round", { repairRound: rounds, issueCount: faults.length, printEngine: print.engine });
   }
 
-  const warnings = layoutWarnings(unresolved);
+  const blocking = draft ? [] : blockingFaults(faults);
   const summary = {
-    outcome: unresolved.length ? "warnings" : "fixed",
-    faults: faults.length,
-    fixed: fixed.length,
-    warned: unresolved.length,
-    kinds: [...new Set(faults.map((fault) => fault.kind))],
+    outcome: blocking.length ? "held_back" : faults.length ? "warnings" : rounds ? "fixed" : "passed",
+    faults: seenKeys.size,
+    fixed: Math.max(0, seenKeys.size - faults.length),
+    warned: faults.length,
+    ...(kinds.size ? { kinds: [...kinds] } : {}),
+    rounds,
+    engine: print.engine,
+    ...(print.fallbackReason ? { fallbackReason: print.fallbackReason } : {}),
+    looked,
+    ...(found.length ? { found } : {}),
     durationMs: Date.now() - started,
   };
-  resourceEvent(job, "visual.check_completed", { outcome: summary.outcome, issueCount: summary.faults, fixedCount: summary.fixed, warningCount: summary.warned, durationMs: summary.durationMs });
-  return { built: delivered, pdf, warnings, summary };
+  resourceEvent(job, "visual.check_completed", {
+    outcome: summary.outcome, issueCount: summary.faults, fixedCount: summary.fixed, warningCount: summary.warned,
+    repairRound: rounds, printEngine: print.engine, reason: print.fallbackReason || undefined, pagesLooked: looked, durationMs: summary.durationMs,
+  }, blocking.length ? "warn" : "info");
+  if (blocking.length) {
+    const err = printCheckError(blocking);
+    err.printSummary = summary;
+    throw err;
+  }
+  return { built: delivered, pdf, warnings: layoutWarnings(faults), summary };
 }
 
 /**
@@ -2008,10 +2089,16 @@ async function generateResourcePreviewLogged({ job, db, storage, pdfConverter })
   let pdfBuffer;
   try {
     const [docxBuffer] = await storage.bucket().file(outputPath).download();
-    pdfBuffer = await pdfConverter.convert({
+    // The same print path as a new booklet (RES-128), for a job finished
+    // before it had one or on a deployment with no converter at the time.
+    ({ pdf: pdfBuffer } = await printResourcePdf({
       docxBuffer,
       fileName: job.outputFileName,
-    });
+      converter: pdfConverter,
+      engine: pdfConverter.printEngine || PRINT_ENGINES.CHROMIUM,
+      readPages: pdfPageTexts,
+      onFallback: ({ reason }) => resourceEvent(job, "print.fallback", { reason }, "warn"),
+    }));
     await storage.bucket().file(pdfPath).save(pdfBuffer, {
       metadata: { contentType: PDF_CONTENT_TYPE },
       resumable: false,
@@ -4589,6 +4676,9 @@ async function runQueueForTutor(createdBy, deps) {
           failureAttempt,
         ],
       };
+      // RES-128. A booklet held back by the print check keeps what the check
+      // found, so the record of the fault is on the job, not only in its message.
+      if (err?.printSummary) patch.visualCheck = err.printSummary;
       if (err?.rawAiText && !err?.resourceControl) {
         patch.generatedJson = storableGeneratedJson(err.rawAiText);
         if (!patch.generatedJson) resourceEvent(job, "failure.raw_output_dropped", { reason: "over_firestore_field_limit" }, "warn");
@@ -5146,7 +5236,7 @@ const generateResourcePreviewOnComplete = onDocumentUpdated(
         job: { ...after, jobId: event.params.jobId },
         db: admin.firestore(),
         storage: admin.storage(),
-        pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value() }),
+        pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
       });
     } catch (err) {
       // Never rethrow: a failed preview must not retry the trigger or surface
@@ -5178,7 +5268,7 @@ const processResourceJob = onDocumentCreated(
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
           durableStages: true,
-          pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value() }),
+          pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
       });
     } catch (err) {
@@ -5209,7 +5299,7 @@ const processResourceFallback = onDocumentUpdated(
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
           durableStages: true,
-          pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value() }),
+          pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
       });
     } catch (err) {
@@ -5267,7 +5357,7 @@ const chatAboutResource = onCall(RESOURCE_CHAT_OPTIONS, async (request) => {
         storage: admin.storage(),
         anthropicApiKey: anthropicApiKey.value(),
         openaiApiKey: openaiApiKey.value(),
-        pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value() }),
+        pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
       },
     });
   } catch (err) {
@@ -5303,7 +5393,7 @@ const retryResourceJob = onCall(
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
           durableStages: true,
-          pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value() }),
+          pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
       });
     } catch (err) {
@@ -5372,6 +5462,36 @@ const cancelResourceJob = onCall(
         errorMessage: err?.message,
       });
       throw toHttpsError(err);
+    }
+  }
+);
+
+// RES-128. Once a day: print a canary booklet through the real converter,
+// print again the booklets that passed the check, and count the week's held
+// back and fallback prints (print/printHealth.js). Anything wrong is logged as
+// resource_print_health_alert, which the Cloud Monitoring alert emails.
+const checkResourcePrintHealth = onSchedule(
+  {
+    schedule: "0 5 * * *",
+    timeZone: "Australia/Sydney",
+    region: "us-central1",
+    memory: "2GiB",
+    timeoutSeconds: 540,
+  },
+  async () => {
+    try {
+      await runPrintHealthCheck({
+        db: admin.firestore(),
+        storage: admin.storage(),
+        pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
+        logger,
+      });
+    } catch (err) {
+      // A check that cannot run is itself the alert: nothing is watching.
+      logger.error("resource_print_health_alert", {
+        problemCount: 1,
+        problems: [`The print health check could not run: ${String(err?.message || err).slice(0, 300)}`],
+      });
     }
   }
 );
@@ -5450,6 +5570,7 @@ module.exports = {
   queueResourceFallback,
   shouldProcessResourceFallback,
   shouldGeneratePreview,
+  checkResourcePrintHealth,
   recoverStuckResourceJobs,
   recoverStuckResourceJobsImpl,
   requireResourceStaffCallable,

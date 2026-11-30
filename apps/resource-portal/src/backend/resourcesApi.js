@@ -18,6 +18,7 @@ import { requestedModelForJob } from "../components/resources/modelOptions";
 import { clarifiedResourcePrompt } from "../components/resources/clarifiedPrompt";
 import { assertFirestoreConfigured, listDocuments, timestampToIso } from "./firestoreReads";
 import { EVENTS, createJobOutcomeTracker, track } from "../analytics";
+import { resourceDownloadFormats } from "../components/resources/resourceDownloads";
 
 export function normalizeResourceJob(id, data = {}) {
   const warnings = Array.isArray(data.warnings)
@@ -371,27 +372,39 @@ export function uploadResourceReference({ file, uid, onProgress }) {
   return { task, promise };
 }
 
-export async function downloadResourceJob(job) {
+const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+// The file a tutor prints is the PDF the print check made (RES-128). The Word
+// file is an editable copy of the same booklet, and the only download for a
+// job from before the print check (components/resources/resourceDownloads.js).
+export async function downloadResourceJob(job, format = null) {
   if (!job?.outputPath) {
     throw new BackendError({ code: "failed-precondition", message: "This job does not have an output file yet." });
   }
+  const chosen = format || resourceDownloadFormats(job)[0];
+  if (chosen === "pdf" && !job.previewPath) {
+    throw new BackendError({ code: "failed-precondition", message: "This job does not have a PDF. Download the Word file instead." });
+  }
 
   assertResourceStorageConfigured();
-  const data = await getBytes(ref(storage, job.outputPath), 25 * 1024 * 1024);
-  const blob = new Blob([data], {
-    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  });
-  triggerBrowserDownload(blob, job.outputFileName || "tenacity-resource.docx");
+  const baseName = String(job.outputFileName || "tenacity-resource.docx").replace(/\.docx$/i, "");
+  if (chosen === "pdf") {
+    const data = await getBytes(ref(storage, job.previewPath), 25 * 1024 * 1024);
+    triggerBrowserDownload(new Blob([data], { type: "application/pdf" }), `${baseName}.pdf`);
+  } else {
+    const data = await getBytes(ref(storage, job.outputPath), 25 * 1024 * 1024);
+    triggerBrowserDownload(new Blob([data], { type: DOCX_TYPE }), `${baseName}.docx`);
+  }
   track(EVENTS.RESOURCE_DOWNLOADED, {
     job_id: job.jobId || job.id || null,
     resource_type: job.resourceType || null,
+    format: chosen,
   });
 }
 
-// Fetch the PDF preview stored alongside a generated resource, as a Blob the
-// caller can show inline (via URL.createObjectURL) before deciding to
-// download the DOCX. Only jobs generated with the PDF converter enabled have
-// a previewPath.
+// Fetch the booklet's PDF as a Blob the caller can show inline (via
+// URL.createObjectURL) before downloading. Only jobs generated with the PDF
+// converter enabled have a previewPath.
 export async function fetchResourceJobPreview(job) {
   if (!job?.previewPath) {
     throw new BackendError({ code: "failed-precondition", message: "This job does not have a preview." });

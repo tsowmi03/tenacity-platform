@@ -5,6 +5,7 @@ import Modal from "../Modal";
 import BankQuestionsSection from "./BankQuestionsSection";
 import StimulusBankSection from "./StimulusBankSection";
 import { answerModeLabel, resourceLabel } from "./resourceTypes";
+import { hasCheckedPdf } from "./resourceDownloads";
 
 function capitalise(value) {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : "";
@@ -81,8 +82,17 @@ export default function ResourceJobDetailsModal({ job, open, onClose, onDownload
               Preview
             </Button>
           ) : null}
-          {job.status === "complete" && onDownload ? (
-            <Button icon="download" onClick={() => onDownload(job)} variant="secondary">
+          {job.status === "complete" && onDownload && hasCheckedPdf(job) ? (
+            <>
+              <Button onClick={() => onDownload(job, "docx")} title="An editable copy. Only the PDF's pages were checked." variant="secondary">
+                Word copy
+              </Button>
+              <Button icon="download" onClick={() => onDownload(job, "pdf")} title="The checked booklet, ready to print" variant="secondary">
+                Download PDF
+              </Button>
+            </>
+          ) : job.status === "complete" && onDownload ? (
+            <Button icon="download" onClick={() => onDownload(job, "docx")} variant="secondary">
               Download .docx
             </Button>
           ) : null}

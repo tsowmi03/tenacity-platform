@@ -79,6 +79,23 @@ const RAW_MATH_MARKER = /\\[A-Za-z]+|[A-Za-z0-9α-ωΑ-Ω∫∬∭∮∑∏∐�
 // Identifiers such as file_name are prose, not a subscript.
 const SNAKE_CASE_IDENTIFIER = /\b[A-Za-z]{3,}(?:_[A-Za-z0-9]+)+\b/g;
 
+// A $ closing an expression the way LaTeX does ("= 125$", "$8$"): money is
+// never written with the sign after the amount. Currency codes (US$) are
+// capitals, so they do not match.
+const CLOSING_DOLLAR = /(?<=[0-9a-z)\]}])\$(?![\d$A-Za-z(])/;
+
+/** The token holding a $ that closes a maths span nothing recognised, or null. */
+function strayDollarExcerpt(value) {
+  const text = String(value ?? "");
+  const match = CLOSING_DOLLAR.exec(text);
+  if (!match) return null;
+  const start = text.lastIndexOf(" ", match.index) + 1;
+  // Back to the opening $, when it is close by, so the rewrite sees the pair.
+  const open = text.lastIndexOf("$", match.index - 1);
+  const from = open >= 0 && match.index - open <= 80 ? open : start;
+  return text.slice(from, match.index + 1).trim();
+}
+
 // True when text still holds notation that should have been typeset.
 function hasRawMath(value) {
   return RAW_MATH_MARKER.test(String(value ?? "").replace(SNAKE_CASE_IDENTIFIER, ""));
@@ -981,13 +998,18 @@ function withMathLocation(location, fn) {
   return issueStore.run({ ...store, location: location ? String(location) : store.location }, fn);
 }
 
-function recordMathIssue({ source, shownAs }) {
+// `span` marks an expression the parser was given whole and could not read
+// (as opposed to notation found loose in a sentence): those are offered to the
+// second reader before any rewrite (RES-128, print/mathPicture.js). `raw` is
+// the expression as written, before any normalising.
+function recordMathIssue({ source, shownAs, span = false, raw = null }) {
   const store = currentStore();
   if (!store || store.silent) return;
   const issue = {
     location: store.location,
     source: String(source).trim(),
     shownAs: String(shownAs).trim(),
+    ...(span ? { span: true, raw: String(raw ?? source).trim() } : {}),
   };
   const duplicate = store.issues.some(
     (existing) => existing.location === issue.location && existing.source === issue.source
@@ -1058,6 +1080,7 @@ module.exports = {
   restoreBraces,
   readableFallback,
   recordMathIssue,
+  strayDollarExcerpt,
   scriptSegments,
   setMathLocation,
   splitLatexLines,

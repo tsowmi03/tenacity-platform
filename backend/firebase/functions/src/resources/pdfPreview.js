@@ -1,10 +1,10 @@
 "use strict";
 
-// Best-effort DOCX→PDF conversion for in-portal previews, via an external
-// Gotenberg-compatible service (headless LibreOffice behind a simple HTTP
-// API). The DOCX stays the deliverable — the PDF only powers the "preview
-// before download" pane — so callers must treat conversion failure as
-// non-fatal and complete the job without a preview.
+// PDF conversion through an external Gotenberg service. Since RES-128 the PDF
+// is the booklet tutors print: it is typeset as a web page by the service's
+// Chromium (convertHtml, see print/printPdf.js). The LibreOffice route
+// (convert) stays as the fallback for a booklet the page typesetter cannot
+// handle, and converts tutors' reference files (RES-122).
 //
 // The converter URL comes from the RESOURCE_PDF_PREVIEW_URL function param;
 // an empty value disables previews entirely (createPdfPreviewConverter
@@ -14,6 +14,8 @@
 const DOCX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const DEFAULT_TIMEOUT_MS = 60000;
+// A long booklet with hundreds of equations is a few megabytes of page.
+const HTML_TIMEOUT_MS = 120000;
 
 // Mint an Authorization header for a private Cloud Run converter. Only
 // attempted when running on GCP (K_SERVICE is set); local converters (e.g.
@@ -35,6 +37,7 @@ async function defaultAuthHeader(audience) {
 
 function createPdfPreviewConverter({
   url,
+  printEngine = "chromium",
   fetchImpl = fetch,
   getAuthHeader = defaultAuthHeader,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -42,7 +45,40 @@ function createPdfPreviewConverter({
   const baseUrl = String(url || "").trim().replace(/\/+$/, "");
   if (!baseUrl) return null;
 
+  // One POST to the converter. Returns the PDF, or throws with the status.
+  async function post(route, form, limitMs = timeoutMs) {
+    const headers = {};
+    const authHeader = await getAuthHeader(baseUrl);
+    if (authHeader) headers.Authorization = authHeader;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), limitMs);
+    let response;
+    try {
+      response = await fetchImpl(`${baseUrl}${route}`, {
+        method: "POST",
+        body: form,
+        headers,
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw Object.assign(new Error(
+        `PDF converter responded ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ""}`
+      ), { status: response.status });
+    }
+    const pdf = Buffer.from(await response.arrayBuffer());
+    if (!pdf.length) throw new Error("PDF converter returned an empty document");
+    return pdf;
+  }
+
   return {
+    // Which path prints a booklet (print/printPdf.js).
+    printEngine: printEngine === "libreoffice" ? "libreoffice" : "chromium",
     // `docxBuffer` is a built resource. `buffer` is any other file LibreOffice
     // opens (RES-122 reference files): its name keeps its own extension, which
     // is how Gotenberg picks the import filter.
@@ -65,34 +101,23 @@ function createPdfPreviewConverter({
         form.append("files", new Blob([buffer]), `reference${extension}`);
       }
       if (singlePageSheets) form.append("singlePageSheets", "true");
+      return post("/forms/libreoffice/convert", form);
+    },
 
-      const headers = {};
-      const authHeader = await getAuthHeader(baseUrl);
-      if (authHeader) headers.Authorization = authHeader;
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let response;
-      try {
-        response = await fetchImpl(`${baseUrl}/forms/libreoffice/convert`, {
-          method: "POST",
-          body: form,
-          headers,
-          signal: controller.signal,
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-
-      if (!response.ok) {
-        const detail = await response.text().catch(() => "");
-        throw new Error(
-          `PDF converter responded ${response.status}${detail ? `: ${detail.slice(0, 200)}` : ""}`
-        );
-      }
-      const pdf = Buffer.from(await response.arrayBuffer());
-      if (!pdf.length) throw new Error("PDF converter returned an empty document");
-      return pdf;
+    // RES-128. A self-contained web page (pictures and maths inline) printed
+    // by the converter's Chromium: the booklet's print path. The page sets its
+    // own paper size, margins and footer in CSS.
+    async convertHtml({ html, timeoutMs: limitMs = HTML_TIMEOUT_MS }) {
+      if (typeof html !== "string" || !html.trim()) throw new TypeError("convertHtml requires a page");
+      const form = new FormData();
+      form.append("files", new Blob([html], { type: "text/html" }), "index.html");
+      form.append("preferCssPageSize", "true");
+      form.append("printBackground", "true");
+      // Refuse to print a page that failed to load or threw: a half-drawn
+      // page must fail here, where the LibreOffice path can take over.
+      form.append("failOnResourceLoadingFailed", "true");
+      form.append("failOnConsoleExceptions", "true");
+      return post("/forms/chromium/convert/html", form, limitMs);
     },
   };
 }
