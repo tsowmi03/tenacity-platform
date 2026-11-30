@@ -55,6 +55,7 @@
   "excluded": {
     "schedulers": {
       "names": [
+        "checkResourcePrintHealth",
         "dailyLessonAndShiftReminder",
         "dailyTutorShiftReminder",
         "invoiceReminderScheduler",

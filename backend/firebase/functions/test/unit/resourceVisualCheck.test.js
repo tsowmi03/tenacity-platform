@@ -1,7 +1,9 @@
 "use strict";
 
-// RES-49. The visual check: Claude reads the printed pages, the fixes it can
-// place are applied once, and the rest become tutor warnings.
+// RES-49, RES-128. The check of the printed pages: a plain scan for code and
+// Claude's look at the layout. Fixes are applied, the document is rebuilt and
+// the new pages are checked again. What survives becomes a tutor warning,
+// except code the scan still finds, which holds the booklet back.
 
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
@@ -105,10 +107,12 @@ describe("planLayoutFixes", () => {
     assert.equal(plan(english, [fault("answer_space_wrong_kind", "1")], "english").unresolved.length, 1);
   });
 
-  it("hands raw maths notation to the maths repair, and leaves English notation to the tutor", () => {
+  it("hands text printed as code to the rewrite, in every subject", () => {
     const result = plan(paper(), [fault("raw_markup", "3", { excerpt: "\\frac{1}{2}" })]);
-    assert.deepEqual(result.mathIssues.map((issue) => issue.source), ["\\frac{1}{2}"]);
-    assert.equal(plan(paper(), [fault("raw_markup", "3", { excerpt: "**bold**" })], "english").unresolved.length, 1);
+    assert.deepEqual(result.markupFaults.map((found) => found.excerpt), ["\\frac{1}{2}"]);
+    assert.equal(result.unresolved.length, 0);
+    // English prints code too: a Markdown marker that was never made bold.
+    assert.equal(plan(paper(), [fault("raw_markup", "3", { excerpt: "**bold**" })], "english").markupFaults.length, 1);
   });
 
   it("leaves faults with no fix, or no question it can place, to the tutor", () => {
@@ -124,7 +128,7 @@ describe("layoutWarnings", () => {
     assert.equal(warning.code, "VISUAL_LAYOUT_FAULT");
     assert.equal(warning.message, "Page 3, Question 7 has a diagram that is cut off. Resize it before printing.");
     const [raw] = layoutWarnings([fault("raw_markup", "", { page: 9, excerpt: "x^{2}" })]);
-    assert.match(raw.message, /^Page 9 shows maths as raw code\. Retype it before printing\. \(“x\^\{2\}”\)$/);
+    assert.match(raw.message, /^Page 9 shows raw code where formatted maths or text should be\. Retype it before printing\. \(“x\^\{2\}”\)$/);
   });
 });
 
@@ -279,12 +283,19 @@ describe("runVisualCheck", () => {
     assert.equal(failed.summary.outcome, "passed");
   });
 
-  it("fixes what it can, rebuilds once, previews the rebuild and warns about the rest", async () => {
+  // The model's reply for each PDF it is shown, keyed by the PDF's bytes.
+  const looks = (byPdf) => async (request) => {
+    const pdf = Buffer.from(request.messages[0].content[0].source.data, "base64").toString();
+    return { parsed: { faults: byPdf[pdf] || [] } };
+  };
+
+  it("fixes what it can, rebuilds, checks the new pages and warns about the rest", async () => {
     const converted = [];
     let rebuiltFrom = null;
+    const missing = fault("diagram_missing", "3", { page: 5 });
     const result = await runVisualCheck({
       job, built: built(), fileName: "a.docx", pdfConverter: converter(converted),
-      callAi: async () => ({ parsed: { faults: [fault("diagram_clipped", "1"), fault("diagram_missing", "3", { page: 5 })] } }),
+      callAi: looks({ "%PDF of PK first": [fault("diagram_clipped", "1"), missing], "%PDF of PK second": [missing] }),
       rebuild: async (resource) => { rebuiltFrom = resource; return { buffer: Buffer.from("PK second"), warnings: [], resource }; },
     });
     assert.equal(rebuiltFrom.questions[0].diagram.printSize, "smaller");
@@ -292,34 +303,156 @@ describe("runVisualCheck", () => {
     assert.equal(result.pdf.toString(), "%PDF of PK second");
     assert.equal(result.built.buffer.toString(), "PK second");
     assert.deepEqual(result.warnings.map((w) => w.message), ["Page 5, Question 3 refers to a diagram that isn't shown. Add it or reword the question before printing."]);
-    assert.deepEqual({ ...result.summary, durationMs: 0, kinds: undefined }, { outcome: "warnings", faults: 2, fixed: 1, warned: 1, durationMs: 0, kinds: undefined });
+    assert.deepEqual({ ...result.summary, durationMs: 0, kinds: undefined, found: undefined },
+      { outcome: "warnings", faults: 2, fixed: 1, warned: 1, kinds: undefined, rounds: 1, engine: "libreoffice", looked: true, found: undefined, durationMs: 0 });
+    // What the first check found stays on the job, for the daily print check.
+    assert.deepEqual(result.summary.found, [
+      { page: 3, kind: "diagram_clipped", question: "1" },
+      { page: 5, kind: "diagram_missing", question: "3" },
+    ]);
   });
 
-  it("counts raw notation fixed when the repair rewrote the field that printed it", async () => {
-    const issues = [];
+  it("does not count a fault fixed until the rebuilt pages no longer show it", async () => {
+    // The fix was applied, but the model still sees the diagram cut off.
+    const clipped = fault("diagram_clipped", "1");
+    const result = await runVisualCheck({
+      job, built: built(), fileName: "a.docx", pdfConverter: converter(),
+      callAi: looks({ "%PDF of PK first": [clipped], "%PDF of PK second": [clipped] }),
+      rebuild: async (resource) => ({ buffer: Buffer.from("PK second"), warnings: [], resource }),
+    });
+    assert.equal(result.summary.fixed, 0);
+    assert.equal(result.summary.warned, 1);
+    assert.equal(result.summary.rounds, 1);
+    assert.match(result.warnings[0].message, /cut off/);
+  });
+
+  it("rewrites text the model saw printed as code, and passes once the new pages are clean", async () => {
+    const sent = [];
     let rebuiltStem = null;
     const result = await runVisualCheck({
       job, built: built(), fileName: "a.docx", pdfConverter: converter(),
-      callAi: async () => ({ parsed: { faults: [fault("raw_markup", "3", { excerpt: "\\frac{1}{2}" })] } }),
-      // The usual repair: same notation, now delimited.
-      repairMath: async ({ resource, issues: sent }) => { issues.push(...sent); resource.questions[2].stem = "Write $\\frac{1}{2}$ as a decimal."; return 1; },
+      callAi: looks({ "%PDF of PK first": [fault("raw_markup", "3", { excerpt: "\\frac{1}{2}" })] }),
+      repairPrint: async ({ resource, faults, round }) => { sent.push({ round, excerpts: faults.map((f) => f.excerpt) }); resource.questions[2].stem = "Write one half as a decimal."; return 1; },
       rebuild: async (resource) => { rebuiltStem = resource.questions[2].stem; return { buffer: Buffer.from("PK fixed"), warnings: [], resource }; },
     });
-    assert.equal(issues.length, 1);
-    assert.equal(rebuiltStem, "Write $\\frac{1}{2}$ as a decimal.");
+    assert.deepEqual(sent, [{ round: 1, excerpts: ["\\frac{1}{2}"] }]);
+    assert.equal(rebuiltStem, "Write one half as a decimal.");
+    assert.equal(result.summary.outcome, "fixed");
     assert.equal(result.summary.fixed, 1);
     assert.equal(result.summary.warned, 0);
+    assert.deepEqual(result.warnings, []);
   });
 
-  it("warns about raw notation the repair left alone", async () => {
+  it("warns about code only the model reported when the rewrite changes nothing", async () => {
     const result = await runVisualCheck({
       job, built: built(), fileName: "a.docx", pdfConverter: converter(),
       callAi: async () => ({ parsed: { faults: [fault("raw_markup", "3", { excerpt: "\\frac{1}{2}" })] } }),
-      repairMath: async () => 0,
+      repairPrint: async () => 0,
       rebuild: async () => assert.fail("nothing to rebuild"),
     });
+    assert.equal(result.summary.outcome, "warnings");
     assert.equal(result.summary.warned, 1);
     assert.match(result.warnings[0].message, /raw code/);
+  });
+
+  // RES-128. The plain scan reads the pages' text. Code it finds is a fact,
+  // not an opinion, so it is the one fault that can hold a booklet back.
+  const leaked = "3. Write \\frac{1}{2} as a decimal.";
+  const clean = "3. Write one half as a decimal.";
+
+  it("repairs code the plain scan finds, with no model looking, and delivers the clean rebuild", async () => {
+    const sent = [];
+    const result = await runVisualCheck({
+      job, built: built(), fileName: "a.docx", pdfConverter: converter(), callAi: null,
+      readPages: pagesOf({ "%PDF of PK first": [leaked], "%PDF of PK fixed": [clean] }),
+      repairPrint: async ({ resource, faults }) => { sent.push(...faults); resource.questions[2].stem = clean; return 1; },
+      rebuild: async (resource) => ({ buffer: Buffer.from("PK fixed"), warnings: [], resource }),
+    });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].confirmed, true);
+    assert.equal(sent[0].page, 1);
+    assert.equal(sent[0].question, "3");
+    assert.match(sent[0].excerpt, /\\frac\{1\}\{2\}/);
+    assert.equal(result.pdf.toString(), "%PDF of PK fixed");
+    assert.deepEqual({ outcome: result.summary.outcome, fixed: result.summary.fixed, warned: result.summary.warned, rounds: result.summary.rounds, looked: result.summary.looked },
+      { outcome: "fixed", fixed: 1, warned: 0, rounds: 1, looked: false });
+  });
+
+  it("reports code once when the scan and the model both find it", async () => {
+    const sent = [];
+    await runVisualCheck({
+      job, built: built(), fileName: "a.docx", pdfConverter: converter(),
+      readPages: pagesOf({ "%PDF of PK first": [leaked], "%PDF of PK fixed": [clean] }),
+      callAi: looks({ "%PDF of PK first": [fault("raw_markup", "3", { page: 1, excerpt: "\\frac{1}{2}" })] }),
+      repairPrint: async ({ resource, faults }) => { sent.push(...faults); resource.questions[2].stem = clean; return 1; },
+      rebuild: async (resource) => ({ buffer: Buffer.from("PK fixed"), warnings: [], resource }),
+    });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].confirmed, true);
+  });
+
+  it("holds the booklet back when code is still printed after three repair rounds", async () => {
+    const converted = [];
+    let builds = 0;
+    await assert.rejects(runVisualCheck({
+      job, built: built(), fileName: "a.docx", pdfConverter: converter(converted), callAi: null,
+      // Every print of every rebuild still shows the code.
+      readPages: async () => [leaked],
+      repairPrint: async ({ resource, round }) => { resource.questions[2].stem = `attempt ${round}`; return 1; },
+      rebuild: async (resource) => { builds += 1; return { buffer: Buffer.from(`PK round ${builds}`), warnings: [], resource }; },
+    }), (err) => {
+      assert.equal(err.code, "RESOURCE_PRINT_CHECK_FAILED");
+      assert.equal(err.resourceControl, true);
+      assert.match(err.message, /held back: page 1, Question 3 “.*frac/);
+      assert.match(err.message, /Press Retry/);
+      assert.equal(err.printSummary.outcome, "held_back");
+      assert.equal(err.printSummary.rounds, 3);
+      return true;
+    });
+    assert.deepEqual(converted, ["PK first", "PK round 1", "PK round 2", "PK round 3"]);
+  });
+
+  it("holds the booklet back when the scan finds code and nothing can rewrite it", async () => {
+    await assert.rejects(runVisualCheck({
+      job, built: built(), fileName: "a.docx", pdfConverter: converter(), callAi: null,
+      readPages: async () => [leaked], rebuild: async () => assert.fail("nothing to rebuild"),
+    }), { code: "RESOURCE_PRINT_CHECK_FAILED" });
+  });
+
+  it("does not treat a verified source text's own characters as a leak", async () => {
+    const original = built();
+    original.resource.stimulus = [{ label: "Text 1", title: "A Poem", body: "He wrote **never** in the margin.", verbatim: true }];
+    const result = await runVisualCheck({
+      job: { ...job, subject: "english" }, built: original, fileName: "a.docx", pdfConverter: converter(), callAi: null,
+      readPages: async () => ["Text 1: A Poem\nHe wrote **never** in the margin."],
+      repairPrint: async () => assert.fail("a quotation is never rewritten"),
+      rebuild: async () => assert.fail("no rebuild"),
+    });
+    assert.equal(result.summary.outcome, "passed");
+    assert.deepEqual(result.warnings, []);
+  });
+
+  it("never holds back a draft: it is delivered with its faults listed", async () => {
+    const result = await runVisualCheck({
+      job, built: built(), fileName: "a.docx", pdfConverter: converter(), callAi: null, draft: true,
+      readPages: async () => [leaked],
+      repairPrint: async () => assert.fail("a draft makes no further model call"),
+      rebuild: async () => assert.fail("no rebuild"),
+    });
+    assert.equal(result.summary.outcome, "warnings");
+    assert.match(result.warnings[0].message, /^Page 1, Question 3 shows raw code/);
+  });
+
+  it("stops the job when no PDF can be made, keeping the content for Retry", async () => {
+    await assert.rejects(runVisualCheck({
+      job, built: built(), fileName: "a.docx", callAi: null, rebuild: async () => assert.fail("no rebuild"),
+      pdfConverter: { async convert() { throw new Error("503"); } },
+    }), (err) => {
+      assert.equal(err.code, "RESOURCE_PRINT_UNAVAILABLE");
+      assert.equal(err.resourceControl, true);
+      assert.match(err.message, /Press Retry/);
+      return true;
+    });
   });
 
   it("keeps the first build when the rebuild fails, and warns about every fault", async () => {
@@ -334,12 +467,14 @@ describe("runVisualCheck", () => {
     assert.equal(result.warnings.length, 1);
   });
 
-  it("delivers without a check when the model call fails, but still keeps the preview", async () => {
+  it("delivers on the plain scan alone when the model call fails", async () => {
     const result = await runVisualCheck({ job, built: built(), fileName: "a.docx", pdfConverter: converter(),
+      readPages: async () => [clean],
       callAi: async () => { throw new Error("overloaded"); }, rebuild: async () => assert.fail("no rebuild") });
     assert.equal(result.pdf.toString(), "%PDF of PK first");
     assert.deepEqual(result.warnings, []);
-    assert.equal(result.summary.reason, "check_failed");
+    assert.equal(result.summary.outcome, "passed");
+    assert.equal(result.summary.looked, false);
   });
 
   it("lets a cancellation through", async () => {
@@ -363,21 +498,89 @@ describe("visual check in the generation pipeline", () => {
   it("stores the checked PDF as the preview and adds the warnings to the job", async () => {
     const store = storage();
     const converted = [];
+    let looked = 0;
     const result = await runGenerationPipeline({
       jobId: "job-1", attemptId: "attempt-1", createdBy: "tutor-1", studentName: "Mei Tanaka", subject: "maths", year: 8,
       resourceType: "worksheet", model: "claude-sonnet-4-6", customPrompt: "",
     }, {
       storage: store, anthropicApiKey: "test-key", clock: () => new Date("2026-11-19T00:00:00Z"),
       pdfConverter: { async convert({ docxBuffer }) { converted.push(docxBuffer.length); return Buffer.from("%PDF-1.7 checked"); } },
-      callAi: async (request) => (request.stageId === VISUAL_CHECK_STAGE_ID
-        ? { parsed: { faults: [fault("answer_space_short", "1", { page: 2 }), fault("numbering", "", { page: 2 })] } }
-        : { parsed: worksheet, raw: JSON.stringify(worksheet) }),
+      callAi: async (request) => {
+        if (request.stageId !== VISUAL_CHECK_STAGE_ID) return { parsed: worksheet, raw: JSON.stringify(worksheet) };
+        looked += 1;
+        // The second look, at the rebuilt pages, no longer sees the short space.
+        return { parsed: { faults: [...(looked === 1 ? [fault("answer_space_short", "1", { page: 2 })] : []), fault("numbering", "", { page: 2 })] } };
+      },
     });
+    assert.equal(looked, 2, "the rebuilt pages were looked at again");
     assert.equal(converted.length, 2, "converted before and after the fix");
     assert.equal(result.previewPath, result.outputPath.replace(/\.docx$/, ".pdf"));
     assert.deepEqual(store.saved.map((s) => s.path), [result.outputPath, result.previewPath]);
     assert.equal(JSON.parse(result.generatedJson).questions[0].answerLines, 9);
     assert.ok(result.warnings.some((w) => w.code === "VISUAL_LAYOUT_FAULT" && /numbering/.test(w.message)));
     assert.equal(result.visualCheck.fixed, 1);
+  });
+
+  // RES-128. Real PDFs here, read by the same code as in production, so the
+  // plain scan is tested on what it actually reads.
+  function pdfOf(...lines) {
+    const PDFDocument = require("pdfkit");
+    return new Promise((resolve) => {
+      const doc = new PDFDocument();
+      const chunks = [];
+      doc.on("data", (chunk) => chunks.push(chunk));
+      doc.on("end", () => resolve(Buffer.concat(chunks)));
+      for (const line of lines) doc.text(line);
+      doc.end();
+    });
+  }
+  const pipelineJob = { jobId: "job-1", attemptId: "attempt-1", createdBy: "tutor-1", studentName: "Mei Tanaka", subject: "maths", year: 8,
+    resourceType: "worksheet", model: "claude-sonnet-4-6", customPrompt: "" };
+  const isRewrite = (request) => /^Print repair round/.test(request.userMessage || "");
+
+  it("rewrites text the scan finds printed as code, and delivers the clean rebuild", async () => {
+    const store = storage();
+    const prints = [await pdfOf("1. Solve 2x + 3 = 11 and \\frac{x}{2} = 4."), await pdfOf("1. Solve 2x + 3 = 11.")];
+    const rewrites = [];
+    const result = await runGenerationPipeline(pipelineJob, {
+      storage: store, anthropicApiKey: "test-key", clock: () => new Date("2026-11-30T00:00:00Z"),
+      pdfConverter: { async convert() { return prints.shift(); } },
+      callAi: async (request) => {
+        if (request.stageId === VISUAL_CHECK_STAGE_ID) return { parsed: { faults: [] } };
+        if (isRewrite(request)) { rewrites.push(request.userMessage); return { parsed: { fixes: [{ index: 1, text: "Solve 2x + 3 = 11, then halve x." }] } }; }
+        return { parsed: worksheet, raw: JSON.stringify(worksheet) };
+      },
+    });
+    assert.equal(rewrites.length, 1);
+    assert.match(rewrites[0], /page 1, Question 1 printed “.*\\frac\{x\}\{2\}/);
+    assert.equal(JSON.parse(result.generatedJson).questions[0].stem, "Solve 2x + 3 = 11, then halve x.");
+    assert.equal(result.visualCheck.outcome, "fixed");
+    assert.equal(result.visualCheck.rounds, 1);
+    assert.deepEqual(result.visualCheck.found.map((found) => ({ kind: found.kind, scan: found.scan, page: found.page })), [{ kind: "raw_markup", scan: true, page: 1 }]);
+    assert.deepEqual(result.warnings.filter((w) => w.code === "VISUAL_LAYOUT_FAULT"), []);
+    // The PDF stored is the last one printed: the one that passed.
+    assert.equal(store.saved.find((s) => s.path === result.previewPath).buffer.length > 0, true);
+  });
+
+  it("holds the booklet back, with nothing stored, when the pages still print code", async () => {
+    const store = storage();
+    const leaking = await pdfOf("1. Solve \\frac{x}{2} = 4.");
+    let rewrites = 0;
+    await assert.rejects(runGenerationPipeline(pipelineJob, {
+      storage: store, anthropicApiKey: "test-key", clock: () => new Date("2026-11-30T00:00:00Z"),
+      pdfConverter: { async convert() { return leaking; } },
+      callAi: async (request) => {
+        if (request.stageId === VISUAL_CHECK_STAGE_ID) return { parsed: { faults: [] } };
+        if (isRewrite(request)) { rewrites += 1; return { parsed: { fixes: [{ index: 1, text: `Solve 2x + 3 = 11, try ${rewrites}.` }] } }; }
+        return { parsed: worksheet, raw: JSON.stringify(worksheet) };
+      },
+    }), (err) => {
+      assert.equal(err.code, "RESOURCE_PRINT_CHECK_FAILED");
+      assert.match(err.message, /held back: page 1, Question 1 “.*frac/);
+      assert.equal(err.printSummary.outcome, "held_back");
+      return true;
+    });
+    assert.equal(rewrites, 3);
+    assert.deepEqual(store.saved, [], "no document or PDF is stored for a booklet that is held back");
   });
 });

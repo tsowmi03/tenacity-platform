@@ -24,6 +24,7 @@ import ResourceProgress from "./ResourceProgress";
 import ResourceReviseModal from "./ResourceReviseModal";
 import { useResourcePreview } from "./useResourcePreview";
 import { resourceLabel } from "./resourceTypes";
+import { hasCheckedPdf } from "./resourceDownloads";
 
 function capitalise(value) {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : "";
@@ -180,9 +181,9 @@ export default function ResourceQueuePanel({
       ? "Generated resources for this student will appear here."
       : "Completed and failed resources will appear here.";
 
-  async function download(job) {
+  async function download(job, format = null) {
     try {
-      await downloadResourceJob(job);
+      await downloadResourceJob(job, format);
     } catch (downloadError) {
       toast.error(
         "Download failed",
@@ -630,7 +631,8 @@ export default function ResourceQueuePanel({
         src={preview.url}
         loading={preview.loading}
         error={preview.error}
-        onDownload={preview.target ? () => download(preview.target) : undefined}
+        checkedPdf={hasCheckedPdf(preview.target)}
+        onDownload={preview.target ? (format) => download(preview.target, format) : undefined}
         onRevise={canRevise(preview.target) ? () => setReviseTarget(preview.target) : undefined}
       />
 
@@ -873,8 +875,13 @@ function ResourceJobRow({
               {showRetry ? (
                 <Button icon="refresh" onClick={() => onRetry(job)} size="sm" variant="secondary">Retry</Button>
               ) : null}
-              {isComplete ? (
-                <Button icon="download" onClick={() => onDownload(job)} size="sm" variant="primary">.docx</Button>
+              {isComplete && hasCheckedPdf(job) ? (
+                <>
+                  <Button icon="download" onClick={() => onDownload(job, "pdf")} size="sm" title="The checked booklet, ready to print" variant="primary">PDF</Button>
+                  <Button onClick={() => onDownload(job, "docx")} size="sm" title="An editable copy. Only the PDF's pages were checked." variant="secondary">Word</Button>
+                </>
+              ) : isComplete ? (
+                <Button icon="download" onClick={() => onDownload(job, "docx")} size="sm" variant="primary">.docx</Button>
               ) : null}
             </div>
           </div>

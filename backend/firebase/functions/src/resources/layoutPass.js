@@ -24,7 +24,10 @@ const loadPdfParse = lazyRequire(() => require("pdf-parse"));
 // about 3 cm of a 24 cm page.
 const SHORT_PAGE_LINES = 6;
 const MAX_HEADING_CHARS = 70;
-const FOOTER_LINE = /Tenacity Tutoring\b.*\bPage\s+\d+\s*$/;
+// LibreOffice writes the footer last, name then page number. The Chromium
+// print path (RES-128) writes it first, page number then name.
+const MARK_ONLY = /^\[\d+(?:\s|\u00A0)marks?\]$/;
+const FOOTER_LINE = /Tenacity Tutoring\b.*\bPage\s+\d+\s*$|^Page\s+\d+\b.*\bTenacity Tutoring\b/;
 
 /** The text of each page of a PDF, as an array of strings. */
 async function pdfPageTexts(pdfBuffer) {
@@ -43,14 +46,25 @@ async function pdfPageTexts(pdfBuffer) {
  * page starts with) and the footer.
  */
 function pageBodies(pages) {
-  const lines = pages.map((text) => String(text || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
-  let headerLines = 0;
-  if (lines.length > 1) {
-    while (headerLines < 3 && lines.every((page) => page[headerLines] !== undefined && page[headerLines] === lines[0][headerLines])) {
-      headerLines += 1;
+  // The footer goes first: where it leads the page it would hide the header
+  // lines every page shares.
+  // A question's mark is set against the right edge. Chromium draws those
+  // before the page's other text, so they come out as lines of their own,
+  // ahead of everything, and are no part of what a page opens with.
+  const lines = pages.map((text) => String(text || "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !FOOTER_LINE.test(line) && !MARK_ONLY.test(line)));
+  if (lines.length < 2) return lines;
+  // The running header is whatever every page has among its opening lines.
+  // Found by content, within the opening lines, rather than by position.
+  const OPENING = 5;
+  const shared = lines[0].slice(0, OPENING).filter((line) => lines.every((page) => page.slice(0, OPENING).includes(line))).slice(0, 3);
+  return lines.map((page) => {
+    const body = [...page];
+    for (const line of shared) {
+      const at = body.slice(0, OPENING).indexOf(line);
+      if (at >= 0) body.splice(at, 1);
     }
-  }
-  return lines.map((page) => page.slice(headerLines).filter((line) => !FOOTER_LINE.test(line)));
+    return body;
+  });
 }
 
 /**

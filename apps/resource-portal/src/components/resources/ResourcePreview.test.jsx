@@ -45,6 +45,8 @@ const completeJob = {
   outputPath: "resources/output/job-1/attempt-1_Paper.docx",
   outputFileName: "Paper.docx",
   previewPath: "resources/output/job-1/attempt-1_Paper.pdf",
+  // Written by the print check: this PDF is the checked booklet.
+  visualCheck: { engine: "chromium", outcome: "passed" },
 };
 
 beforeEach(() => {
@@ -133,6 +135,62 @@ describe("generated output preview", () => {
       expect(screen.getByText("Preview unavailable")).toBeInTheDocument();
       expect(screen.getByText("storage offline")).toBeInTheDocument();
     });
+  });
+
+  // RES-128. The PDF is the booklet whose pages were checked, so it is the
+  // main download. The Word file is an editable copy.
+  it("offers the checked PDF as the main download, and the Word file as a copy", async () => {
+    api.downloadResourceJob.mockResolvedValue();
+    renderWithToast(
+      <ResourceQueuePanel historyJobs={[completeJob]} jobs={[]} loading={false} />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /History/ }));
+    expect(screen.queryByRole("button", { name: ".docx" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Word" }));
+
+    await waitFor(() => expect(api.downloadResourceJob).toHaveBeenCalledTimes(2));
+    expect(api.downloadResourceJob).toHaveBeenNthCalledWith(1, completeJob, "pdf");
+    expect(api.downloadResourceJob).toHaveBeenNthCalledWith(2, completeJob, "docx");
+  });
+
+  it("downloads the PDF from the preview, the file the tutor is looking at", async () => {
+    api.fetchResourceJobPreview.mockResolvedValue(new Blob(["%PDF"], { type: "application/pdf" }));
+    api.downloadResourceJob.mockResolvedValue();
+    renderWithToast(
+      <ResourceQueuePanel historyJobs={[completeJob]} jobs={[]} loading={false} />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /History/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download PDF" }));
+    fireEvent.click(screen.getByRole("button", { name: "Word copy" }));
+
+    await waitFor(() => expect(api.downloadResourceJob).toHaveBeenCalledTimes(2));
+    expect(api.downloadResourceJob).toHaveBeenNthCalledWith(1, completeJob, "pdf");
+    expect(api.downloadResourceJob).toHaveBeenNthCalledWith(2, completeJob, "docx");
+  });
+
+  it("keeps the Word file as the download for a job from before the print check", async () => {
+    // Its PDF is an unchecked LibreOffice preview, never the file to print.
+    const older = { ...completeJob, visualCheck: { outcome: "passed", faults: 0 } };
+    api.fetchResourceJobPreview.mockResolvedValue(new Blob(["%PDF"], { type: "application/pdf" }));
+    api.downloadResourceJob.mockResolvedValue();
+    renderWithToast(
+      <ResourceQueuePanel historyJobs={[older]} jobs={[]} loading={false} />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /History/ }));
+    expect(screen.queryByRole("button", { name: "PDF" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: ".docx" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Download .docx" }));
+    expect(screen.queryByRole("button", { name: "Download PDF" })).not.toBeInTheDocument();
+
+    await waitFor(() => expect(api.downloadResourceJob).toHaveBeenCalledTimes(2));
+    expect(api.downloadResourceJob).toHaveBeenNthCalledWith(1, older, "docx");
+    expect(api.downloadResourceJob).toHaveBeenNthCalledWith(2, older, "docx");
   });
 
   it("hides the Preview action for jobs generated without a preview", () => {

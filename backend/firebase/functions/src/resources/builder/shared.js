@@ -64,7 +64,9 @@ const {
   scriptSegments,
   setMathLocation,
   splitLatexLines,
+  strayDollarExcerpt,
 } = require("../mathNotation");
+const { pictureDescription } = require("../print/mathPicture");
 const { deAiPunctuation } = require("../humanStyle");
 
 const noBorder = { style: BorderStyle.NONE, size: 0, color: BRAND.WHITE };
@@ -92,6 +94,19 @@ function runWithMathRendering(enabled, fn) {
 function mathRenderingEnabled() {
   const store = mathRenderStore.getStore();
   return store ? store.enabled : true;
+}
+
+// RES-128. Pictures of expressions the parser below could not read but the
+// second reader (MathJax) could, keyed by the expression as written. Set for
+// the rebuild that follows a build with such expressions (builder/index.js).
+const mathPictureStore = new AsyncLocalStorage();
+
+function runWithMathPictures(pictures, fn) {
+  return mathPictureStore.run({ pictures: pictures instanceof Map ? pictures : new Map() }, fn);
+}
+
+function mathPictureFor(value) {
+  return mathPictureStore.getStore()?.pictures.get(String(value ?? "").trim()) || null;
 }
 
 // RES-40. Layout adjustments carried on the resource (`resource.layout`), read
@@ -269,8 +284,16 @@ function textRuns(text, opts = {}) {
 const DISPLAY_MATH = /(?<!\\)\$\$(?=\S)([^$]+?)(?<=\S)\$\$/g;
 const INLINE_MATH = /(?<![\\$])\$(?!\$)(?=\S)([^$\n]+?)(?<=\S)\$(?![\d$])/g;
 
+// RES-128. Models write "$ 22 + 21 = 43$" (a space after the opening sign)
+// and "$8$" (a bare number) too. Both printed with their dollar signs. What
+// makes a pair delimiters is the closing sign hugging what it closes and not
+// being followed by an amount: money is never written with the sign after it.
+const LOOSE_INLINE_MATH = /(?<![\\$\w])\$(?!\$)[ \t]?(?=\S)([^$\n]+?)(?<=[^\s$])\$(?![\d$A-Za-z(])/g;
+
+// "$5-$10", "$5 to $", "$20, $": an amount followed by a joining word or dash
+// is the start of a second amount, not the end of an expression.
 function looksLikeMoney(inner) {
-  return /^[\d.,]/.test(inner) && !/[\\^_A-Za-z]/.test(inner);
+  return /^[\d.,]+\s*(?:[-–—,/]|to|and|or)\s*$/i.test(inner);
 }
 
 function stripDollarDelimiters(value) {
@@ -279,7 +302,8 @@ function stripDollarDelimiters(value) {
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, inner) => ` ${inner.trim()} `)
     .replace(/\\\[([\s\S]+?)\\\]/g, (_, inner) => ` ${inner.trim()} `)
     .replace(DISPLAY_MATH, (_, inner) => ` ${inner.trim()} `)
-    .replace(INLINE_MATH, (match, inner) => (looksLikeMoney(inner) ? match : ` ${inner.trim()} `));
+    .replace(INLINE_MATH, (match, inner) => (looksLikeMoney(inner) ? match : ` ${inner.trim()} `))
+    .replace(LOOSE_INLINE_MATH, (match, inner) => (looksLikeMoney(inner) ? match : ` ${inner.trim()} `));
 }
 
 function mathText(value) {
@@ -549,7 +573,10 @@ function mathSpanRuns(value, opts = {}, trailing = "") {
             // The space before each piece's operator is ordinary text: it keeps
             // the operator's gap and is where the line may break.
             ...(index ? [new TextRun({ text: " ", size: opts.size || BRAND.FONT_SIZE_BODY })] : []),
-            new DocxMath({ children: [...ommlChildren(chunk), ...closing] }),
+            // A piece that opens with "=" has no left side, and LibreOffice
+            // draws "¿" for the missing operand (RES-128: fourteen of them in
+            // one worksheet). An invisible word joiner stands in for it.
+            new DocxMath({ children: [...(index ? [mathRun("\u2060")] : []), ...ommlChildren(chunk), ...closing] }),
           ];
         } finally {
           currentMathStyle = {};
@@ -557,8 +584,24 @@ function mathSpanRuns(value, opts = {}, trailing = "") {
       });
     }
   }
+  // RES-128. The second reader typeset it: place its picture, scaled to the
+  // text around it. `floating` is left unset, so it sits in the line.
+  const picture = mathPictureFor(value);
+  if (picture) {
+    const pixelsPerEm = ((opts.size || BRAND.FONT_SIZE_BODY) / 2) * (96 / 72);
+    return [
+      new ImageRun({
+        type: "svg",
+        data: picture.svg,
+        fallback: { type: "png", data: picture.png },
+        transformation: { width: Math.max(1, Math.round(picture.width * pixelsPerEm)), height: Math.max(1, Math.round(picture.height * pixelsPerEm)) },
+        altText: { name: "Equation", title: "Equation", description: pictureDescription(picture) },
+      }),
+      ...(trailing ? [rawTextRun(trailing, opts)] : []),
+    ];
+  }
   const shownAs = readableFallback(value);
-  recordMathIssue({ source: value, shownAs });
+  recordMathIssue({ source: value, shownAs, span: true, raw: value });
   return [rawTextRun(`${shownAs}${trailing}`, opts)];
 }
 
@@ -875,6 +918,13 @@ function richTextRuns(text, opts = {}) {
   const value = mathEnabled
     ? mathText(stripDollarDelimiters(text))
     : cleanText(text, { verbatim: opts.verbatim });
+  if (mathEnabled && !opts.verbatim) {
+    // A $ left closing an expression would print as a dollar sign. Seen on
+    // the whole field, because once the maths is typeset the sign sits in a
+    // piece of text of its own with nothing before it.
+    const stray = strayDollarExcerpt(value);
+    if (stray) recordMathIssue({ source: stray, shownAs: stray });
+  }
   const segments = inlineMarkdownSegments(value, { boldOnly: !opts.inlineMarkdown });
 
   return segments.flatMap((segment) => {
@@ -1575,6 +1625,7 @@ module.exports = {
   headingKey,
   finishPageBreaks,
   runWithLayout,
+  runWithMathPictures,
   formatMarks,
   formatSubject,
   makeAnswerRow,

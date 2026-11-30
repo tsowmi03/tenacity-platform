@@ -155,6 +155,10 @@
     "../src/resources/index",
     "chatAboutResource"
   ],
+  "checkResourcePrintHealth": [
+    "../src/resources/index",
+    "checkResourcePrintHealth"
+  ],
   "createAnnouncement": [
     "./notifications/announcements",
     "createAnnouncement"

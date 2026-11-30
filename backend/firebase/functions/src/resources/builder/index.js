@@ -10,7 +10,8 @@ const { buildStudyGuideDocx } = require("./studyGuide");
 const { buildTopicBookletDocx } = require("./topicBooklet");
 const { buildWorksheetDocx } = require("./worksheet");
 const { isEnglishSubject } = require("./common");
-const { cleanText, formatSubject, runWithLayout, runWithMathRendering, titleCase } = require("./shared");
+const { cleanText, formatSubject, runWithLayout, runWithMathPictures, runWithMathRendering, titleCase } = require("./shared");
+const { mathPictures } = require("../print/mathPicture");
 const { collectMathIssues } = require("../mathNotation");
 const { findRawMathInDocx } = require("./docxText");
 
@@ -47,7 +48,8 @@ function isoDatePart(date) {
 }
 
 /**
- * Builds the DOCX buffer. Maths that could not be typeset is shown as
+ * Builds the DOCX buffer. Maths the parser cannot read is typeset by the
+ * second reader and placed as a picture; what neither can read is shown as
  * readable plain text; pass an array as options.mathIssues to receive one
  * entry per such expression ({ location, source, shownAs }), which the job
  * pipeline turns into a MATH_FALLBACK warning for the tutor.
@@ -61,9 +63,18 @@ async function buildResourceDocx(resourceType, resource, options = {}) {
   // hyphens in ordinary text aren't typeset as fractions or subtractions.
   const subject = resource?.subject || options.subject || "";
   const mathEnabled = !isEnglishSubject(subject);
-  const { value: buffer, issues } = await collectMathIssues(() =>
-    runWithMathRendering(mathEnabled, () => runWithLayout(resource?.layout, () => builder(resource, options)))
+  const build = (pictures) => collectMathIssues(() =>
+    runWithMathRendering(mathEnabled, () => runWithMathPictures(pictures, () => runWithLayout(resource?.layout, () => builder(resource, options))))
   );
+  let { value: buffer, issues } = await build(null);
+  // RES-128. An expression the parser could not read is offered to the second
+  // reader (MathJax's LaTeX parser). What it can typeset is placed as a
+  // picture in a second build; only the rest is reported.
+  const unread = issues.filter((issue) => issue.span);
+  if (mathEnabled && unread.length) {
+    const pictures = await mathPictures(unread.map((issue) => ({ key: issue.raw, sources: [issue.raw, issue.source] })));
+    if (pictures.size) ({ value: buffer, issues } = await build(pictures));
+  }
   if (mathEnabled) {
     // Catch-all: every text path is guarded while building, but a future
     // path that bypasses the helpers would otherwise ship raw notation

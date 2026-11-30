@@ -47,6 +47,7 @@
         "xeroAuthStart"
       ],
       "schedule": [
+        "checkResourcePrintHealth",
         "dailyLessonAndShiftReminder",
         "dailyTutorShiftReminder",
         "invoiceReminderScheduler",
@@ -96,6 +97,7 @@
       "cancelResourceJob",
       "cancelStudentForWeek",
       "chatAboutResource",
+      "checkResourcePrintHealth",
       "createAnnouncement",
       "createFeedback",
       "createGroupChat",
