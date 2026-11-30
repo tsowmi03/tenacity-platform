@@ -39,6 +39,7 @@
 
 const { createHash } = require("crypto");
 const { FIT_EFFORT, FIT_SCHEMA, fitPrompt, readFit } = require("./questionBankFit");
+const { WORKING_EFFORT, WORKING_SCHEMA, answerRefersElsewhere, readWorking, workingLooksUnsettled, workingPrompt } = require("./questionBankWorking");
 const { searchQuestions, createEmbedder } = require("../questionBank/search");
 const { pngSize, SOURCE_IMAGE } = require("./sourceImages");
 const { sameAnswer } = require("../questionBank/answerKeys");
@@ -61,6 +62,12 @@ const POOL_KEEP = 8;
 // RES-136. Crops of the slot's diagram type kept after those, for the later
 // looks: nearest in wording among that type, whatever else they are about.
 const TYPE_POOL_KEEP = 8;
+// RES-138. A type search reads further down the ranking than the wording
+// search. Both used to return the same sixteen nearest questions when the
+// nearest were already of the slot's type, and after the level filter a Year 9
+// circle question was left with 4 candidates out of 1,778 within reach.
+const TYPE_SEARCH_POOL = 48;
+const TYPE_SEARCH_CANDIDATES = 480;
 // How many times a slot may be shown crops before its diagram is drawn. Four
 // looks of four crops cover the whole pool.
 const MAX_LOOKS = 4;
@@ -472,7 +479,7 @@ The resource needs this kind of diagram, not a particular one: any candidate of 
 
 Choose the candidate whose diagram best carries that question. The question must stay on ${relaxSkill ? "the resource's topic" : "that skill and the resource's topic"}: extra steps may add a context, a cost, a unit conversion or working backwards, but must not bring in a different topic (no algebra, circles or trigonometry unless the skill or the topic calls for them). It must refer only to the diagram, never to a table, row or other question on the textbook page. Its content must be taught by Year ${job.year}: a diagram printed for the year above is fine only if a Year ${job.year} student has learned what the question needs. The diagram must be complete: every label, measurement and marking the question needs is visible, and nothing from a neighbouring question is in the crop. Return choice 0 only if no candidate can carry such a question; with choice 0, leave the other fields empty.
 
-${task}${format} The stem must not describe the diagram or repeat any value, label or position printed on it, because the student sees it (RES-117). Pitch it at ${marks} mark(s). Solve it from the diagram with clear working.`;
+${task}${format} The stem must not describe the diagram or repeat any value, label or position printed on it, because the student sees it (RES-117). It must use the diagram's own letters and axis names. It must not ask for anything the diagram prints (if the coordinates of an intersection or the size of an angle are printed, ask for something else the diagram supports), nor ask the student to draw something already drawn. Pitch it at ${marks} mark(s). Solve it from the diagram with clear working.`;
 }
 
 // It shows only the question and one proposed answer. Measured 2026-11-05: a
@@ -674,7 +681,7 @@ async function applyQuestionBank({
         const searchUntil = Math.min(deadline, now() + SEARCH_TIMEOUT_MS);
         const [found, ...ofTypes] = await Promise.all([
           withDeadline(searchQuestions({ db, embed: embedBrief, brief, filters, limit: SEARCH_POOL }), searchUntil),
-          ...bankTypes.map((type) => withDeadline(searchQuestions({ db, embed: embedBrief, brief, filters: { ...filters, diagramType: type }, limit: SEARCH_POOL }), searchUntil).catch((err) => {
+          ...bankTypes.map((type) => withDeadline(searchQuestions({ db, embed: embedBrief, brief, filters: { ...filters, diagramType: type }, limit: TYPE_SEARCH_POOL, candidates: TYPE_SEARCH_CANDIDATES }), searchUntil).catch((err) => {
             if (err?.resourceControl) throw err;
             return [];
           })),
@@ -834,7 +841,9 @@ async function applyQuestionBank({
       if (book) return settleWithBook({ candidate, png, stem, options, book, first: { answer, workingOut: tidy(chosenOut.workingOut) }, label });
       const check = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem, options, answer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Checking the textbook question for ${label}`);
       const approach = chosenOut.approach === "adapted" ? "adapted" : "original";
-      if (check?.agrees) return { candidate: plan.candidates[pick - 1], png, stem, options, answer, approach, workingOut: tidy(chosenOut.workingOut) };
+      // RES-137: the check's own solution stands by, in case the writer's
+      // working is not fit to print.
+      if (check?.agrees) return { candidate: plan.candidates[pick - 1], png, stem, options, answer, approach, workingOut: tidy(chosenOut.workingOut), altWorking: [tidy(check.answer)] };
       // The writer and the check disagree. Reviewed 2026-11-06 (RES-82): in
       // 19 of 20 such questions the check was right and the writer's
       // arithmetic wrong, and a fresh third solve repeated the writer's kind
@@ -872,20 +881,85 @@ async function applyQuestionBank({
       const secondWorking = tidy(second?.workingOut);
       if (secondAnswer && await agree(secondAnswer, book, stem)) return { ...base, answer: book, workingOut: secondWorking, answerSource: "book" };
       if (secondAnswer && await agree(secondAnswer, first.answer, stem)) {
-        return { ...base, answer: first.answer, workingOut: first.workingOut, answerSource: "solves", flag: `Two independent solves gave ${first.answer}; the book's answer is ${book}. Likely a misprint or a wrong answer link.` };
+        return { ...base, answer: first.answer, workingOut: first.workingOut, altWorking: [secondWorking], answerSource: "solves", flag: `Two independent solves gave ${first.answer}; the book's answer is ${book}. Likely a misprint or a wrong answer link.` };
       }
       const note = `The book's answer (${book}) and two independent solves (${first.answer}; ${secondAnswer || "none"}) all disagree.`;
       return { skip: "answer_unconfirmed", reason: note, rejectedFamilies: [questionFamily(candidate)], flag: { questionId: candidate.id, note } };
+    };
+    // RES-137. The answer must stand on its own, and the working printed
+    // under it must reach that answer in one clean pass. Working that doesn't
+    // is replaced by another solve's; if none will do, the crop is not used.
+    const settleWorking = async (out, label) => {
+      const { stem, options } = out;
+      const unclear = (reason) => ({ skip: "working_unclear", reason, rejectedFamilies: [questionFamily(out.candidate)] });
+      const spare = (out.altWorking || []).filter(Boolean);
+      let answer = out.answer;
+      if (answerRefersElsewhere(answer)) {
+        // The answer is written out from the working, then held to the same
+        // rule as any bank answer: it must agree with an independent solve's
+        // (the check's own solution), or, with none to hand, with the answer
+        // that was confirmed. Working can end at a different value from the
+        // answer the checks confirmed (review on #420).
+        const restate = async (solution) => {
+          if (!solution) return null;
+          const final = await call([{ type: "text", text: finalAnswerPrompt({ stem, options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Writing out the answer for ${label}`);
+          const restated = tidy(final?.answer);
+          return final?.answered === true && restated && !answerRefersElsewhere(restated) ? restated : null;
+        };
+        const restated = await restate(out.workingOut || spare[0]);
+        if (!restated) return unclear("The answer refers to working instead of giving the answer.");
+        const independent = out.workingOut && spare[0] ? await restate(spare[0]) : null;
+        const confirmed = independent ? await agree(restated, independent, stem) : await agree(restated, answer, stem);
+        if (!confirmed) return unclear("The answer written out from the working does not agree with the confirmed answer.");
+        answer = restated;
+      }
+      // A resource made without working prints none; nothing more to check.
+      const printsWorking = plan.slot.answerRows.some((row) => typeof row?.workingOut === "string");
+      if (!printsWorking) return { ...out, answer };
+      const problems = [];
+      const fitToPrint = async (working) => {
+        if (!working) return false;
+        if (workingLooksUnsettled(working)) { problems.push("self_correcting"); return false; }
+        let verdict;
+        try {
+          verdict = readWorking(await call([{ type: "text", text: workingPrompt({ stem, options, answer, working }) }], WORKING_SCHEMA, WORKING_EFFORT, `Reading the working for ${label}`));
+        } catch (err) {
+          if (err?.name === "AbortError" || err?.resourceControl) throw err;
+          verdict = readWorking(null);
+        }
+        if (!verdict.ok) problems.push(...verdict.problems, verdict.note);
+        return verdict.ok;
+      };
+      for (const working of [out.workingOut, ...spare]) {
+        if (await fitToPrint(working)) return { ...out, answer, workingOut: working, ...(working === out.workingOut ? {} : { workingSource: "second_solve" }) };
+      }
+      // One fresh solve, used only if it reaches the confirmed answer.
+      const fresh = await call([imageBlock(out.png), { type: "text", text: resolvePrompt({ stem, options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Writing the working for ${label}`);
+      const freshWorking = tidy(fresh?.workingOut);
+      if (tidy(fresh?.answer) && await agree(tidy(fresh.answer), answer, stem) && await fitToPrint(freshWorking)) {
+        return { ...out, answer, workingOut: freshWorking, workingSource: "fresh_solve" };
+      }
+      return unclear(`No clean worked solution: ${[...new Set(problems.filter(Boolean))].join(", ").slice(0, 160)}`);
     };
     // RES-115: a crop that doesn't fit its final question text (labels that
     // differ, a value missing, a different figure, the answer shown, other
     // page content) isn't used; the slot tries another crop. A check that
     // errors counts as a fit, so it never costs a good crop.
     const runChecked = async () => {
-      const out = await run();
-      if (!out?.candidate || !out.png) return out;
+      const solved = await run();
+      if (!solved?.candidate || !solved.png) return solved;
       const where = slotWhere(plan.slot);
       const label = `Question ${where.questionNumber}${where.partLabel ? where.partLabel : ""}`;
+      // A call that fails while the working is being settled costs this crop,
+      // not the slot: it looks again while it has crops left.
+      let out;
+      try {
+        out = await settleWorking(solved, label);
+      } catch (err) {
+        if (err?.name === "AbortError" || err?.resourceControl) throw err;
+        out = { skip: "working_unclear", reason: `The working could not be settled: ${String(err?.code || err?.message || err).slice(0, 100)}`, rejectedFamilies: [questionFamily(solved.candidate)] };
+      }
+      if (out.skip) return out;
       let fit;
       try {
         fit = readFit(await call([imageBlock(out.png), { type: "text", text: fitPrompt({ stem: out.stem, options: out.options }) }], FIT_SCHEMA, FIT_EFFORT, `Checking the textbook diagram fits ${label}`));
@@ -902,7 +976,10 @@ async function applyQuestionBank({
       return out?.timedOut ? { skip: "out_of_time" } : out;
     } catch (err) {
       if (err?.name === "AbortError" || (err?.resourceControl && err.code !== "RESOURCE_STAGE_TIMEOUT")) throw err;
-      return { skip: `failed: ${String(err?.code || err?.message || err).slice(0, 120)}` };
+      // RES-138. A call the model refused twice, or that failed, used to end
+      // the slot (2 of the last 5 drawn diagrams in the live test). It now
+      // costs the crops of this look, and the slot looks at others.
+      return { skip: `failed: ${String(err?.code || err?.message || err).slice(0, 120)}`, rejectedFamilies: plan.candidates.map(questionFamily) };
     }
   }
 
@@ -930,6 +1007,8 @@ async function applyQuestionBank({
     // search did not return, found among the slot's diagram type.
     if (out.candidate.found === "type") usedEntry.match = "type";
     if (out.looks > 1) usedEntry.looks = out.looks;
+    // RES-137: the first working was not fit to print and another was used.
+    if (out.workingSource) usedEntry.workingSource = out.workingSource;
     // The slot's exact skill found no crop, so the question may be on the
     // closest skill in the topic.
     if (plan.relaxSkill) usedEntry.skillRelaxed = true;
