@@ -85,8 +85,11 @@ describe("Word equation to MathML", () => {
   it("drops the invisible stand-in operand that opens a cut piece", () => {
     const { mathml } = ommlToMathml(omml(run("\u2060= (x + 1)")));
     assert.doesNotMatch(mathml, /\u2060/);
-    // An empty row stands in for the left side, so "=" is spaced as a relation.
-    assert.match(mathml, /<mstyle displaystyle="true"><mrow\/><mo>=<\/mo>/);
+    // An empty identifier stands in for the left side, so the operator after
+    // it is spaced on both sides: "+ 5", not "+5".
+    assert.match(mathml, /<mstyle displaystyle="true"><mi\/><mo>=<\/mo>/);
+    const width = (source) => typesetMathml(ommlToMathml(omml(run(source))).mathml).widthEx;
+    assert.ok(width("\u2060+ 5") > width("+ 5") + 0.5);
   });
 
   it("reports the size, colour and weight the builder gave the equation", () => {

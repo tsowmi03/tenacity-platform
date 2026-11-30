@@ -72,9 +72,10 @@ function tokens(text, style) {
   for (let index = 0; index < chars.length; index += 1) {
     const ch = chars[index];
     // The invisible stand-in operand that opens a cut piece ("= 2x + 1").
-    // An empty row in its place makes the operator after it a binary one, so
-    // it is spaced on both sides like the rest of the expression.
-    if (ch === "\u2060") { if (!out.length) out.push("<mrow/>"); continue; }
+    // An empty identifier in its place makes the operator after it a binary
+    // one, so it is spaced on both sides like the rest of the expression. (An
+    // empty row would not: MathML ignores it when deciding an operator's form.)
+    if (ch === "\u2060") { if (!out.length) out.push("<mi/>"); continue; }
     if (ch === "\u200B" || ch === "\uFEFF") continue;
     if (/\s/.test(ch)) {
       // Two or more spaces are a deliberate gap (between the columns of a
