@@ -10,12 +10,13 @@
 // pages against a short checklist.
 //
 // Each fault names a page and, where it belongs to one, a question. Faults
-// with a known fix are applied to the resource data once (a diagram printed
+// with a known fix are applied to the resource data (a diagram printed
 // smaller or larger, more or fewer answer lines, lines swapped for blank
-// space, flagged notation sent through the maths repair) and the document is
-// rebuilt. Anything else, or a fix that can't be placed, becomes a tutor
-// warning naming the page. The check never fails a resource: without a
-// converter, a model or a reply, the resource is delivered as before.
+// space, text printed as code sent back for a rewrite), the document is
+// rebuilt and the new pages are checked again, for up to three rounds
+// (RES-128). A fault that survives becomes a tutor warning naming the page,
+// except code the plain text scan (print/rawScan.js) still finds on the
+// final pages: that booklet is held back, never marked ready.
 
 const { chatModel, providerForModel, sourcePlannerModel } = require("./modelRegistry");
 
@@ -250,8 +251,9 @@ function toggleAnswerSpace(target, subject) {
 
 /**
  * Apply the faults that have a fix to `resource` (mutated in place). Returns
- * { applied, unresolved, mathIssues }: mathIssues are raw-notation faults for
- * the caller's maths repair, whose result decides whether they are fixed.
+ * { applied, unresolved, markupFaults }: markupFaults are the raw_markup
+ * faults, for the caller's rewrite (mathRepair.js repairPrintFaults). Whether
+ * that fixed them is decided by checking the rebuilt pages, not here.
  *
  * `responseLineCount` is the builder's line rule, so "more lines" starts from
  * what actually printed.
@@ -259,8 +261,7 @@ function toggleAnswerSpace(target, subject) {
 function planLayoutFixes({ resource, faults, subject, responseLineCount }) {
   const applied = [];
   const unresolved = [];
-  const mathIssues = [];
-  const maths = String(subject || "").toLowerCase() === "maths";
+  const markupFaults = [];
   for (const fault of faults) {
     const target = fault.question ? resolveQuestion(resource, fault.question) : null;
     let fixed = false;
@@ -288,17 +289,42 @@ function planLayoutFixes({ resource, faults, subject, responseLineCount }) {
         fixed = Boolean(target && !target.partMissing && toggleAnswerSpace(target, subject));
         break;
       case "raw_markup":
-        if (maths && fault.excerpt.trim()) {
-          mathIssues.push({ source: fault.excerpt.trim(), location: fault.question ? `Q${fault.question}` : `page ${fault.page}`, fault });
-          continue;
-        }
-        break;
+        // English prints code too (a stray **bold** marker, a tag), so every
+        // subject's raw markup goes to the rewrite.
+        markupFaults.push(fault);
+        continue;
       default:
         break;
     }
     (fixed ? applied : unresolved).push(fault);
   }
-  return { applied, unresolved, mathIssues };
+  return { applied, unresolved, markupFaults };
+}
+
+const faultKey = (fault) => `${fault.kind}|${fault.question || ""}|${String(fault.excerpt || "").replace(/\s+/g, "").slice(0, 40)}`;
+
+/**
+ * One list from the plain scan and the model's look. A fault both report is
+ * kept once, as the scan's (it is the one that can hold a booklet back).
+ */
+function mergeFaults(scanFaults = [], modelFaults = []) {
+  const merged = [...scanFaults];
+  const squashed = scanFaults.map((fault) => String(fault.excerpt || "").replace(/\s+/g, ""));
+  for (const fault of modelFaults) {
+    if (fault.kind === "raw_markup") {
+      const excerpt = String(fault.excerpt || "").replace(/\s+/g, "");
+      const same = scanFaults.some((found, index) => found.page === fault.page && excerpt && squashed[index] &&
+        (squashed[index].includes(excerpt) || excerpt.includes(squashed[index])));
+      if (same) continue;
+    }
+    merged.push(fault);
+  }
+  return merged.slice(0, MAX_FAULTS);
+}
+
+/** Faults that hold a booklet back: code the plain scan found on the final pages. */
+function blockingFaults(faults = []) {
+  return faults.filter((fault) => fault.kind === "raw_markup" && fault.confirmed === true);
 }
 
 function where(fault) {
@@ -314,7 +340,7 @@ const ADVICE = {
   diagram_too_small: "has a diagram that may be too small to read. Enlarge it before printing.",
   diagram_missing: "refers to a diagram that isn't shown. Add it or reword the question before printing.",
   numbering: "has numbering out of order. Check the question numbers before printing.",
-  raw_markup: "shows maths as raw code. Retype it before printing.",
+  raw_markup: "shows raw code where formatted maths or text should be. Retype it before printing.",
   answer_space_short: "may not leave enough room to answer. Add space before printing.",
   answer_space_excess: "leaves much more room than the answer needs.",
   answer_space_wrong_kind: "has the wrong kind of answer space (lines where students draw, or blank space where they write).",
@@ -324,6 +350,7 @@ const ADVICE = {
 function layoutWarnings(faults) {
   return faults.map((fault) => {
     const detail = fault.kind === "raw_markup" && fault.excerpt ? ` (“${fault.excerpt.trim()}”)` : "";
+    // The plain scan gives a page and often no question.
     return {
       code: "VISUAL_LAYOUT_FAULT",
       message: `${where(fault)} ${ADVICE[fault.kind] || "has a layout problem. Check it before printing."}${detail}`,
@@ -336,7 +363,12 @@ function layoutWarnings(faults) {
 
 module.exports = {
   FAULT_KINDS,
+  MAX_FAULTS,
   VISUAL_CHECK_SCHEMA,
+  blockingFaults,
+  faultKey,
+  mergeFaults,
+  where,
   VISUAL_CHECK_STAGE_ID,
   findLayoutFaults,
   layoutWarnings,

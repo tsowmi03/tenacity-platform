@@ -16,6 +16,8 @@ const { collectMathIssues } = require("../../src/resources/mathNotation");
 
 function visible(xml) {
   return xml
+    // The invisible stand-in operand that opens a cut piece (RES-128).
+    .replace(/\u2060/g, "")
     .replace(/<m:num>/g, "[").replace(/<\/m:num>/g, "/").replace(/<\/m:den>/g, "]")
     .replace(/<m:sup>/g, "⁽").replace(/<\/m:sup>/g, "⁾")
     .replace(/<m:sub>/g, "₍").replace(/<\/m:sub>/g, "₎")
@@ -496,6 +498,17 @@ describe("preview layout", () => {
     const pieces = xml.match(/<m:oMath>/g).length;
     assert.ok(pieces >= 2, `${pieces} pieces`);
     assert.equal(visible(xml).replace(/[«»]/g, ""), "P(A ∪ B) = P(A) + P(B) − P(A ∩ B)");
+  });
+
+  it("opens each cut piece with an invisible operand, so LibreOffice has a left side for its relation", async () => {
+    // RES-128: a piece starting with "=" printed as "¿" in the LibreOffice PDF.
+    const xml = await xmlFor(shared.runWithMathRendering(true, () => [
+      new Paragraph({ children: shared.richTextRuns("y = (2x^{2} - 3x + 1)(x^{2} + 2x - 4)") }),
+    ]));
+    const pieces = xml.split("<m:oMath>").slice(1).map((piece) => piece.replace(/<[^>]+>/g, ""));
+    assert.ok(pieces.length >= 2, `${pieces.length} pieces`);
+    assert.ok(!pieces[0].startsWith("\u2060"));
+    for (const piece of pieces.slice(1)) assert.ok(piece.startsWith("\u2060"), JSON.stringify(piece.slice(0, 12)));
   });
 
   it("leaves short equations whole", async () => {

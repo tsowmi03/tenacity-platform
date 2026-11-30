@@ -15,6 +15,7 @@ const uidLink_1 = require("./uidLink");
 const {
   cancelResourceJob,
   chatAboutResource,
+  checkResourcePrintHealth,
   deleteResourceJob,
   generateResourcePreviewOnComplete,
   processResourceJob,
@@ -190,6 +191,7 @@ module.exports.deleteResourceJob = deleteResourceJob;
 module.exports.cancelResourceJob = cancelResourceJob;
 module.exports.manageQuestionBank = manageQuestionBank;
 module.exports.recoverStuckResourceJobs = recoverStuckResourceJobs;
+module.exports.checkResourcePrintHealth = checkResourcePrintHealth;
 
 // The legacy onRequest `acceptPendingEnrolment` defined in
 // lib/enrolment_functions.js (and previously overridden by portal/overrides)

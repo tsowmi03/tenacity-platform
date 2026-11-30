@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-11-30 | [Booklets print from a checked PDF and repair themselves (RES-128)](#2026-11-30--booklets-print-from-a-checked-pdf-and-repair-themselves-res-128) |
 | 2026-11-28 | [Website asks who to thank, shows the Google rating and links its social icons (WEB-17)](#2026-11-28--website-asks-who-to-thank-shows-the-google-rating-and-links-its-social-icons-web-17) |
 | 2026-11-28 | [Admin portal and enrolment edits accept two new "how did you hear" choices (TP-48)](#2026-11-28--admin-portal-and-enrolment-edits-accept-two-new-how-did-you-hear-choices-tp-48) |
 | 2026-11-27 | [Website gives search engines and AI assistants the basics to read (WEB-5)](#2026-11-27--website-gives-search-engines-and-ai-assistants-the-basics-to-read-web-5) |
@@ -275,6 +276,75 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-11-30 — Booklets print from a checked PDF and repair themselves (RES-128)
+
+**What changed**
+- The PDF is now the booklet. It is laid out as a web page and printed by
+  Chromium, with every equation typeset by MathJax (a standard maths
+  typesetter) and drawn as vector outlines. Word's and LibreOffice's own
+  equation rendering are no longer in the print path. The page is made from the
+  same .docx as before, so there is still one description of a booklet.
+- The portal's main download is that PDF ("PDF"), the file whose pages were
+  checked. The Word file is still there as an editable copy ("Word"). The PDF
+  contents page now has page numbers.
+- Every finished booklet gets two checks: a plain scan of the pages' text for
+  code (LaTeX commands, carets, dollar-wrapped maths, Markdown and HTML
+  markers, LibreOffice's "¿"), which uses no AI, and Claude's look at the
+  layout as before.
+- Faults are repaired in a loop: the fix is applied, the booklet is rebuilt and
+  printed again, and the new pages are checked again, for up to three rounds. A
+  fault counts as fixed only when the rebuilt pages no longer show it. Text
+  that printed as code is sent back for a rewrite, found from the printed
+  characters or from the question the fault names. English is covered too.
+- A booklet whose final pages still print code the scan can see is held back
+  with the page and the text named, and Retry tries the repair again. It is
+  never marked ready. A booklet with no PDF at all stops the same way. Layout
+  opinions from the AI look (answer space, a sparse page) stay warnings.
+- An expression the builder's own maths parser cannot read is now given to
+  MathJax's LaTeX parser before anything is reported. What MathJax can read is
+  placed as a picture. Only what neither can read goes to the AI rewrite.
+- `$ 22 + 21 = 43$` and `$8$` are read as maths. Both used to print with their
+  dollar signs. A dollar sign left closing an expression is reported for the
+  rewrite instead of printing.
+- A long equation cut into pieces so it can wrap no longer prints "¿" in the
+  LibreOffice path: each piece now opens with an invisible operand.
+- When the page typesetter meets something it was not written for, or Chromium
+  fails twice, the booklet is printed through LibreOffice instead, the event is
+  logged, and the same checks read that PDF. `RESOURCE_PRINT_ENGINE=libreoffice`
+  puts every booklet back on the old path without a code change.
+- A daily check (`checkResourcePrintHealth`, 5am Sydney) prints a canary
+  booklet through the real converter by both paths, prints again the booklets
+  that passed the check (every booklet the check once repaired stays on that
+  list), and counts the week's held-back and fallback prints. Problems are
+  emailed through a new Cloud Monitoring alert. `scripts/checkPrintCanary.js`
+  runs the canary by hand.
+
+**Why:** A Year 10 differentiation worksheet printed "¿" for "=" in fourteen
+equations on 30 November. The page check saw it but could not repair it: the
+repair could only rewrite question text, looked for the printed characters in
+the source (they were never there), ran once and was never re-checked. Since
+the page check went live on 23 November, fifteen raw-code faults had been
+flagged and none repaired. The check also read a LibreOffice PDF while tutors
+downloaded the .docx, so the checked file was not the printed file.
+
+**Status:** Live. Functions and the resource portal deployed straight after
+the merge, and the alert applied. Before merging, 64 past booklets of every
+resource type were printed through the new path on the production converter:
+all 64 typeset, 1,317 pages against LibreOffice's 1,318, and the scan found two
+booklets that had shipped with code in them unnoticed (a `</br>` tag and
+"sqrt(k)" as text). The AI rewrite could not be run with a real model before
+the deploy (no usable model key outside production), so it was tested with
+stand-ins; the first live booklets with a fault exercise it, and a rewrite that
+fails holds the booklet back, never ships it.
+
+**Next steps**
+- Have the AI mark every expression explicitly, so the builder never has to
+  work out where maths starts in a sentence. Marks are honoured today when the
+  AI uses them, but the prompt still asks for none. The change touches every
+  generation, so it needs live generations to test (about a day).
 
 ---
 

@@ -70,6 +70,8 @@ const SYSTEM_PROMPT = `You fix maths notation in a teaching resource. A document
 
 Supported notation: a LaTeX subset — ^ and _ with braces for anything longer than one character (x^{12}, a_{n+1}), \\frac{a}{b}, \\sqrt{x}, \\sqrt[3]{x}, |x| for absolute value, \\begin{cases}...\\end{cases}, \\begin{pmatrix}...\\end{pmatrix}, Greek letters and common symbols (\\times, \\div, \\leq, \\pi, \\theta).
 
+Maths is written inline with no delimiters: never $...$, \\( \\) or \\[ \\]. A $ is only ever money, written before the amount ($15), never after it.
+
 For each numbered text, return it rewritten so every expression uses only that notation, with balanced braces and every ^ or _ attached to a base and an argument. Keep the mathematical meaning exactly. Keep every word, number and answer that is not part of the broken notation exactly as written. Do not solve, reword or add anything.
 
 Return only JSON: { "fixes": [{ "index": number, "text": string }] }. No markdown fences.`;
@@ -125,6 +127,187 @@ async function repairMathFallbacks({ resource, issues, callAi, model, round, att
   return changed;
 }
 
+// ---------------------------------------------------------------------------
+// RES-128. Text that reached the printed page as code.
+//
+// The build's own repair (above) starts from an expression the renderer could
+// not typeset. This one starts from the page: the plain scan or the visual
+// check found code printed in the PDF. The field is found from the printed
+// characters when they are in the source (leaked code is printed exactly as it
+// was written), otherwise from the question the fault names.
+// ---------------------------------------------------------------------------
+
+const MAX_FIELDS_PER_FAULT = 6;
+// Settings and labels on a question that are never printed as its text.
+const UNPRINTED_KEYS = new Set(["diagramBrief", "difficulty", "skill", "answerSpace", "diagramType", "partLabel", "label"]);
+const squash = (value) => comparable(value).replace(/\s+/g, "");
+
+const PRINT_SYSTEM_PROMPT = `You fix text in a teaching resource. When it was printed, part of it came out on the page as raw code instead of formatted maths or text.
+
+How this document's text is written:
+- Maths is written inline with NO delimiters around it: never $...$, $$...$$, \\( \\) or \\[ \\]. A $ is only ever money, written before the amount ($15, $4.50), never after it.
+- Supported maths notation: ^ and _ with braces for anything longer than one character (x^{12}, a_{n+1}), \\frac{a}{b}, \\sqrt{x}, \\sqrt[3]{x}, |x| for absolute value, \\begin{cases}...\\end{cases}, \\begin{pmatrix}...\\end{pmatrix}, Greek letters and common symbols (\\times, \\div, \\leq, \\pi, \\theta).
+- Bold is **two asterisks tight around the words**. No other Markdown, and no HTML tags or entities.
+
+For each numbered text you are told what was printed as code. Return the text rewritten so that nothing in it prints as code. Keep the mathematical meaning exactly. Keep every word, number and answer that is not part of the fault exactly as written. Do not solve, reword or add anything. If a text has nothing wrong with it, return it unchanged.
+
+Return only JSON: { "fixes": [{ "index": number, "text": string }] }. No markdown fences.`;
+
+/**
+ * Fields holding verified source text: a passage fetched from its source and
+ * printed word for word (`stimulus[].verbatim`, `passageVerbatim`, set only by
+ * the pipeline). Whatever characters such a text holds are the author's, so
+ * it is never rewritten, and code "found" in it is not a leak.
+ */
+function sourceTextPaths(resource) {
+  const paths = new Set();
+  if (!resource || typeof resource !== "object") return paths;
+  if (resource.passageVerbatim === true) for (const key of ["passageText", "passageTitle", "passageAuthor", "passageSource"]) paths.add(key);
+  (Array.isArray(resource.stimulus) ? resource.stimulus : []).forEach((entry, index) => {
+    if (entry?.verbatim === true) for (const key of ["body", "title", "author", "source"]) paths.add(`stimulus.${index}.${key}`);
+  });
+  return paths;
+}
+
+/**
+ * True when what a fault quotes is printed from verified source text and
+ * from nowhere else in the resource: a quotation, not a formatting leak.
+ */
+function printedFromSourceText(resource, fault) {
+  const excerpt = squash(String(fault?.excerpt || "").replace(/…$/, ""));
+  if (excerpt.length < 3) return false;
+  const sources = sourceTextPaths(resource);
+  if (!sources.size) return false;
+  let inSource = false;
+  for (const field of stringFields(resource)) {
+    if (!squash(field.text).includes(excerpt)) continue;
+    if (!sources.has(field.path.join("."))) return false;
+    inSource = true;
+  }
+  return inSource;
+}
+
+function answerEntries(resource, number, part) {
+  const found = [];
+  const walk = (node) => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== "object") return;
+    if (Number(node.questionNumber) === number && !Array.isArray(node.parts) &&
+        (!part || !node.partLabel || String(node.partLabel).toLowerCase().replace(/[^a-z0-9]/g, "") === part)) found.push(node);
+    for (const [key, value] of Object.entries(node)) if (key !== "diagram") walk(value);
+  };
+  walk(resource);
+  return found;
+}
+
+/**
+ * The fields to rewrite for each printed fault. `resolveQuestion` is the
+ * visual check's (visualCheck.js), passed in to keep this module free of it.
+ */
+function fieldsForPrintFaults(resource, faults, { resolveQuestion, parseQuestionRef }) {
+  const sources = sourceTextPaths(resource);
+  const all = stringFields(resource)
+    .filter((field) => field.text.trim() && !UNPRINTED_KEYS.has(String(field.path[field.path.length - 1])) && !sources.has(field.path.join(".")))
+    .map((field) => ({ ...field, squashed: squash(field.text) }));
+  const chosen = new Map();
+  const add = (field, fault) => {
+    const key = field.path.join(".");
+    if (!chosen.has(key)) chosen.set(key, { ...field, faults: [] });
+    chosen.get(key).faults.push(fault);
+  };
+  for (const fault of faults) {
+    const excerpt = squash(String(fault.excerpt || "").replace(/…$/, ""));
+    let matched = excerpt.length >= 3 ? all.filter((field) => field.squashed.includes(excerpt)) : [];
+    // The page's text has gaps where maths was drawn, so a long excerpt may
+    // not be in the source as one piece: try its longest run of code.
+    if (!matched.length && excerpt.length >= 3) {
+      const pieces = String(fault.excerpt || "").split(/\s+/).map(squash)
+        .filter((piece) => piece.length >= 3 && /[\\^_$*{}<>&¿]/.test(piece)).sort((a, b) => b.length - a.length);
+      for (const piece of pieces) {
+        matched = all.filter((field) => field.squashed.includes(piece));
+        if (matched.length && matched.length <= MAX_FIELDS_PER_FAULT) break;
+        matched = [];
+      }
+    }
+    if (!matched.length || matched.length > MAX_FIELDS_PER_FAULT) {
+      // By question: its own text, and its answer and working.
+      const ref = parseQuestionRef(fault.question);
+      const target = ref ? resolveQuestion(resource, fault.question) : null;
+      const nodes = [];
+      if (target && !target.partMissing) nodes.push(target.part || target.question);
+      if (ref) nodes.push(...answerEntries(resource, ref.number, ref.part));
+      const within = (path, node) => path.reduce((value, key) => (value == null ? value : value[key]), resource) === node;
+      const narrowed = [];
+      for (const node of nodes) {
+        for (const field of all) {
+          // The field's parent chain passes through this node.
+          for (let depth = field.path.length - 1; depth >= 1; depth -= 1) {
+            if (within(field.path.slice(0, depth), node)) { narrowed.push(field); break; }
+          }
+        }
+      }
+      // When the excerpt matched too many fields, keep the ones in this question.
+      const pool = matched.length ? narrowed.filter((field) => matched.includes(field)) : narrowed;
+      matched = (pool.length ? pool : narrowed).slice(0, MAX_FIELDS_PER_FAULT);
+    }
+    matched.forEach((field) => add(field, fault));
+  }
+  return [...chosen.values()].slice(0, MAX_REPAIR_FIELDS);
+}
+
+/**
+ * One rewrite round for text printed as code. Mutates `resource` and returns
+ * how many fields changed. Whether the fault is gone is for the caller to
+ * check on the rebuilt pages.
+ */
+async function repairPrintFaults({ resource, faults, callAi, model, round, attempt, signal, resolveQuestion, parseQuestionRef }) {
+  const fields = fieldsForPrintFaults(resource, faults, { resolveQuestion, parseQuestionRef });
+  if (!fields.length) return 0;
+  const listed = fields.map((field, index) => {
+    const printed = [...new Set(field.faults.map((fault) => {
+      const place = `${fault.page ? `page ${fault.page}` : "the document"}${fault.question ? `, Question ${fault.question}` : ""}`;
+      const excerpt = String(fault.excerpt || "").trim();
+      return `${place}${excerpt ? ` printed “${excerpt}”` : ""}${fault.description ? ` (${fault.description})` : ""}`;
+    }))].join("; ");
+    return `${index + 1}. ${printed}\n${JSON.stringify(field.text)}`;
+  }).join("\n\n");
+  const { parsed } = await callAi({
+    model,
+    maxTokens: MATH_REPAIR_MAX_TOKENS,
+    effort: MATH_REPAIR_EFFORT,
+    systemPrompt: PRINT_SYSTEM_PROMPT,
+    userMessage: `Print repair round ${round}, attempt ${attempt}.\n\n${listed}`,
+    signal,
+    responseSchema: buildRepairSchema(),
+    stageLabel: `Fixing text printed as code in ${fields.length} ${fields.length === 1 ? "place" : "places"}`,
+    progressPhase: "finish",
+  });
+  let changed = 0;
+  for (const fix of Array.isArray(parsed?.fixes) ? parsed.fixes : []) {
+    const field = fields[Number(fix?.index) - 1];
+    if (!field || fix.text === field.text || !plausibleRewrite(field.text, fix.text)) continue;
+    field.set(fix.text);
+    changed += 1;
+  }
+  return changed;
+}
+
+/** The error that holds a booklet back when code is still printed after every repair round. */
+function printCheckError(faults) {
+  const listed = faults.slice(0, 5).map((fault) => {
+    const place = `${fault.page ? `page ${fault.page}` : "the document"}${fault.question ? `, Question ${fault.question}` : ""}`;
+    return `${place}${fault.excerpt ? ` “${String(fault.excerpt).trim().slice(0, 60)}”` : ""}`;
+  }).join("; ");
+  const more = faults.length > 5 ? ` and ${faults.length - 5} more` : "";
+  const err = controlError(
+    "RESOURCE_PRINT_CHECK_FAILED",
+    `The printed pages still showed raw code after the automatic repair, so the booklet was held back: ${listed}${more}. ` +
+      "Press Retry to try the repair again, or reword those questions in your prompt."
+  );
+  err.printFaults = faults.slice(0, 20);
+  return err;
+}
+
 function unresolvedMathError(issues) {
   const { items } = mathFallbackWarning(issues);
   const listed = items.slice(0, 5)
@@ -143,6 +326,10 @@ function unresolvedMathError(issues) {
 module.exports = {
   MATH_REPAIR_ROUNDS,
   affectedFields,
+  fieldsForPrintFaults,
+  printCheckError,
+  printedFromSourceText,
   repairMathFallbacks,
+  repairPrintFaults,
   unresolvedMathError,
 };

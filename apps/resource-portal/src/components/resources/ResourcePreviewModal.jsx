@@ -19,6 +19,7 @@ export default function ResourcePreviewModal({
   loading = false,
   error = "",
   downloadLabel,
+  checkedPdf = false,
   onDownload,
   onRevise,
 }) {
@@ -36,10 +37,21 @@ export default function ResourcePreviewModal({
               Revise
             </Button>
           ) : null}
-          {onDownload ? (
-            <Button icon="download" onClick={onDownload} variant="secondary">
+          {/* A checked PDF is the booklet itself, so it is the file to print.
+              An older job's preview was never checked: its Word file is the download. */}
+          {onDownload && !checkedPdf ? (
+            <Button icon="download" onClick={() => onDownload("docx")} variant="secondary">
               {downloadLabel || "Download .docx"}
             </Button>
+          ) : onDownload ? (
+            <>
+              <Button onClick={() => onDownload("docx")} title="An editable copy. Only the PDF's pages were checked." variant="secondary">
+                Word copy
+              </Button>
+              <Button icon="download" onClick={() => onDownload("pdf")} title="The checked booklet, ready to print" variant="secondary">
+                {downloadLabel || "Download PDF"}
+              </Button>
+            </>
           ) : null}
           <Button onClick={onClose} variant="primary">Close</Button>
         </div>
