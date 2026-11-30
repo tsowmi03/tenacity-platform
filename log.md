@@ -21,6 +21,7 @@ omitted, and open follow-ups are tracked at the bottom.
 | Date | Entry |
 | --- | --- |
 | 2026-11-28 | [Website asks who to thank, shows the Google rating and links its social icons (WEB-17)](#2026-11-28--website-asks-who-to-thank-shows-the-google-rating-and-links-its-social-icons-web-17) |
+| 2026-11-28 | [Admin portal and enrolment edits accept two new "how did you hear" choices (TP-48)](#2026-11-28--admin-portal-and-enrolment-edits-accept-two-new-how-did-you-hear-choices-tp-48) |
 | 2026-11-27 | [Website gives search engines and AI assistants the basics to read (WEB-5)](#2026-11-27--website-gives-search-engines-and-ai-assistants-the-basics-to-read-web-5) |
 | 2026-11-27 | [Names on the website forms saved in normal case, not all capitals (WEB-16)](#2026-11-27--names-on-the-website-forms-saved-in-normal-case-not-all-capitals-web-16) |
 | 2026-11-26 | [Resource portal: one calmer, clearer look across every page (RES-85)](#2026-11-26--resource-portal-one-calmer-clearer-look-across-every-page-res-85) |
@@ -289,6 +290,18 @@ omitted, and open follow-ups are tracked at the bottom.
 **Why:** Only about one enrolment in four records where the family came from, and the referral question was rarely answered. The Google rating is the strongest proof the site was not showing. This is proposals 8, 10 and 13 of the "Software for growth" proposal in Confluence.
 
 **Status:** Live. The website deploys to production when merged. It went out after the admin portal and the enrolment-edit Function learnt the two new choices (TP-48).
+
+---
+
+## 2026-11-28 — Admin portal and enrolment edits accept two new "how did you hear" choices (TP-48)
+
+**What changed**
+- "How did you hear about us?" has two new choices in the admin portal: "Google ad" and "AI assistant (ChatGPT, Gemini)". They show when viewing or editing an enrolment.
+- The Function that saves an enrolment edit accepts the two new choices.
+
+**Why:** The website registration form is about to offer these choices (WEB-17). The portal and the Function must know them first, or editing an enrolment that used one would fail.
+
+**Status:** Live. The admin portal deploys when merged; the Function was deployed to production after the merge.
 
 ---
 
