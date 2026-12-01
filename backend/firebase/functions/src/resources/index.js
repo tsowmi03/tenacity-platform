@@ -4602,7 +4602,9 @@ async function emitResourceTerminal({ db, job, outcome, errorCode, failure = nul
 // a different amount of work from a fresh generation, so they are left out.
 async function recordResourceTiming({ db, job }) {
   const progress = job.progress || {};
-  if (isRevisionJob(job) || !(job.activeElapsedMs > 0) || !(progress.questionCount > 0)) return;
+  // A health-check job runs while nobody else is queued, so it would teach
+  // the estimate a speed tutors never see.
+  if (job.healthCheck === true || isRevisionJob(job) || !(job.activeElapsedMs > 0) || !(progress.questionCount > 0)) return;
   try {
     await recordTimingSample(db, job, {
       questions: progress.questionCount,

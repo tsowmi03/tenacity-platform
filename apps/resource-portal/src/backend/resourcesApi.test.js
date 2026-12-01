@@ -238,6 +238,21 @@ describe("resource history subscriptions", () => {
     expect(firestore.orderBy).toHaveBeenCalledWith("createdAt", "desc");
     expect(firestore.limit).toHaveBeenCalledWith(50);
   });
+
+  // Weekly health-check jobs are submitted by a script and never shown to tutors.
+  it("leaves health-check jobs out of the live queue and history", () => {
+    const snap = { docs: [
+      { id: "job-1", data: () => ({ status: "complete", studentName: "Ann" }) },
+      { id: "health-1", data: () => ({ status: "processing", studentName: "Health check", healthCheck: true }) },
+    ] };
+    for (const subscribe of [subscribeResourceJobs, subscribeResourceJobHistory]) {
+      firestore.onSnapshot.mockClear();
+      const onNext = vi.fn();
+      subscribe({ user: { uid: "tutor-1" }, studentId: "" }, onNext, vi.fn());
+      firestore.onSnapshot.mock.calls[0][1](snap);
+      expect(onNext.mock.calls[0][0].map((job) => job.id)).toEqual(["job-1"]);
+    }
+  });
 });
 
 describe("findSimilarResources", () => {
@@ -277,6 +292,12 @@ describe("findSimilarResources", () => {
     });
 
     expect(sameType.map((job) => job.jobId)).toEqual(["job-3", "job-9"]);
+  });
+
+  it("never suggests a health-check resource", async () => {
+    firestore.getDocs.mockResolvedValue({ docs: [completed("health-1", { lineageRootId: "health-1", healthCheck: true }), completed("job-1", { lineageRootId: "job-1" })] });
+    const { sameType } = await findSimilarResources({ subject: "maths", resourceType: "worksheet", topics: ["quadratics"], year: 8 });
+    expect(sameType.map((job) => job.jobId)).toEqual(["job-1"]);
   });
 
   it("returns nothing without a subject, type, and topics", async () => {

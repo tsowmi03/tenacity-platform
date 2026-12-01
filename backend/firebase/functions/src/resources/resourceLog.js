@@ -6,7 +6,7 @@ const logger = require("firebase-functions/logger");
 const { isCancellationError } = require("./cancellation");
 const { failureFields } = require("./failureName");
 const context = new AsyncLocalStorage();
-const FIELDS = new Set(`diagramType fixes repairRound printEngine pagesLooked jobId runId attemptId invocationId stageId stageExecutionId checkpointVersion batchIndex batchCount event outcome reason errorCode httpStatus recoveryDecision durationMs timeoutMs remainingMs completedStages retryCount fallbackCount model provider responseId inputTokens outputTokens reasoningTokens cachedInputTokens queueWaitMs queueCap extraTurn totalElapsedMs generationVersion questionCount stageCount activeElapsedMs queueElapsedMs recoveryCount leaseRecoveryCount providerCallCount requiredTopicCount coveredTopicCount estimatedMinutes requestedMinutes issueCount scopePass timingPass difficultyPass missingTopicCount excludedTopicCount reviewStatus warningCount progressPhase progressFraction etaMs questionsDone diagramCount diagramsDone hintedTotal requestedTotal fixedCount pagesSaved activeMs wallMs expectedTotalMs modelEtaMs tailAllowanceMs countsDone planStartMs writeStartMs diagramsStartMs checkStartMs finishStartMs failedStage questionLabel fieldPath replacedCount fromBankCount droppedCount`.split(" "));
+const FIELDS = new Set(`diagramType fixes repairRound printEngine pagesLooked jobId runId attemptId invocationId stageId stageExecutionId checkpointVersion batchIndex batchCount event outcome reason errorCode httpStatus recoveryDecision durationMs timeoutMs remainingMs completedStages retryCount fallbackCount model provider responseId inputTokens outputTokens reasoningTokens cachedInputTokens queueWaitMs queueCap extraTurn totalElapsedMs generationVersion questionCount stageCount activeElapsedMs queueElapsedMs recoveryCount leaseRecoveryCount providerCallCount requiredTopicCount coveredTopicCount estimatedMinutes requestedMinutes issueCount scopePass timingPass difficultyPass missingTopicCount excludedTopicCount reviewStatus warningCount progressPhase progressFraction etaMs questionsDone diagramCount diagramsDone hintedTotal requestedTotal fixedCount pagesSaved activeMs wallMs expectedTotalMs modelEtaMs tailAllowanceMs countsDone planStartMs writeStartMs diagramsStartMs checkStartMs finishStartMs healthCheck failedStage questionLabel fieldPath replacedCount fromBankCount droppedCount`.split(" "));
 
 function resourceEvent(job, event, fields = {}, severity = "info") {
   const current = context.getStore() || {};
@@ -14,6 +14,8 @@ function resourceEvent(job, event, fields = {}, severity = "info") {
     schemaVersion: 1, event, timestamp: new Date().toISOString(),
     jobId: job?.jobId, runId: job?.runId || job?.jobId,
     attemptId: job?.attemptId, invocationId: job?.invocationId || current.invocationId,
+    // A weekly health-check job (scripts/resourceHealthCheck.js), not a tutor's.
+    ...(job?.healthCheck === true ? { healthCheck: true } : {}),
     ...current, ...fields,
   };
   const safe = { schemaVersion: 1, timestamp: data.timestamp };

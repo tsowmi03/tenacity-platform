@@ -288,9 +288,10 @@ async function buildBankGaps(db, { now = new Date(), windowDays = WINDOW_DAYS } 
   const since = new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000);
   const [questions, jobsSnapshot] = await Promise.all([
     db.collection(QUESTIONS_COLLECTION).select("status", "diagramType", "skill", "years").get(),
-    db.collection(JOBS_COLLECTION).where("createdAt", ">=", since).select("subject", "year", "questionBankUsage", "generatedJson").get(),
+    db.collection(JOBS_COLLECTION).where("createdAt", ">=", since).select("subject", "year", "questionBankUsage", "generatedJson", "healthCheck").get(),
   ]);
-  const jobs = jobsSnapshot.docs.map((doc) => doc.data());
+  // Weekly health-check jobs ask the same few things every week.
+  const jobs = jobsSnapshot.docs.map((doc) => doc.data()).filter((job) => job.healthCheck !== true);
   const usedIds = [...new Set(jobs.flatMap((job) => (job.questionBankUsage?.used || []).filter((used) => used.questionId && !used.bankSkill).map((used) => used.questionId)))];
   const bankQuestions = usedIds.length ? await loadBankQuestions(db, usedIds) : new Map();
   return buildSummary({ questions: questions.docs.map((doc) => doc.data()), jobs, bankQuestions, windowDays });
