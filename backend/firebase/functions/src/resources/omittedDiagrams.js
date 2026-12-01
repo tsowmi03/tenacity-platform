@@ -129,10 +129,13 @@ function tutorWarning({ label, diagramType, detail }) {
 /**
  * Decide what each diagram that couldn't be made means for the finished
  * resource. A question that works without it, or can be reworded to, is not the
- * tutor's problem; only one that can't work without the picture is a warning.
+ * tutor's problem; only one that can't work without the picture is a warning,
+ * and the caller replaces that question where it can (RES-131).
  */
 async function settleOmittedDiagrams({ job, parsed, omissions, callAi, model, effort, signal }) {
-  const result = { warnings: [], notes: [] };
+  // `unresolved` are the diagrams behind the warnings that name a question:
+  // the caller can replace those questions (RES-131) and drop the warning.
+  const result = { warnings: [], notes: [], unresolved: [] };
   const entries = groupByQuestion(parsed, omissions.filter((omission) => omission.owner));
   result.warnings.push(...omissions.filter((omission) => !omission.owner).map(tutorWarning));
   if (!entries.length) return result;
@@ -166,6 +169,7 @@ async function settleOmittedDiagrams({ job, parsed, omissions, callAi, model, ef
       result.notes.push(...entry.members.map(({ label }) => ({ label, note: "Left out. The question was reworded so it doesn't need one." })));
     } else {
       result.warnings.push(...entry.members.map(tutorWarning));
+      result.unresolved.push(...entry.members.map((member) => ({ ...member, brief: BRIEF(member.owner) || BRIEF(entry.question) || undefined })));
     }
   });
   return result;

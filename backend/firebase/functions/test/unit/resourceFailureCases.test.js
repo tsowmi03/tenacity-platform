@@ -19,12 +19,16 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-const { buildDocxWithDiagramReliability, fillDiagrams } = require("../../src/resources/index");
+const sharp = require("sharp");
+const { buildDocxWithDiagramReliability, fillDiagrams, settleMissingDiagrams } = require("../../src/resources/index");
+const { applyQuestionBank } = require("../../src/resources/questionBankFill");
+const { failureFields } = require("../../src/resources/failureName");
+const { resourceStage } = require("../../src/resources/resourceLog");
 const { repairDiagrams } = require("../../src/resources/diagramRepair");
 const { buildResourceDocx } = require("../../src/resources/builder");
 const { validatePlan } = require("../../src/resources/plannedGeneration");
 const { createDurableCaller } = require("../../src/resources/durableStages");
-const { EXPECTED_CODES, FAILED_FILTER, LOG_FILTER, OMITTED_FILTER, policyBody } = require("../../scripts/applyFailedJobAlert");
+const { EXPECTED_CODES, FAILED_FILTER, ISOLATED_FILTER, LABEL_EXTRACTORS, LOG_FILTER, OMITTED_FILTER, policyBody } = require("../../scripts/applyFailedJobAlert");
 
 const fixture = (name) => structuredClone(JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/resourceFailures", `${name}.json`), "utf8")).resource);
 const job = { jobId: "case", year: 10, subject: "maths", resourceType: "worksheet" };
@@ -135,6 +139,204 @@ describe("failure cases: diagrams", () => {
   });
 });
 
+// RES-131. The two booklets of 30 November again, for the day a diagram
+// cannot be made at all. RES-129 delivered them with a warning naming the
+// question; the question is now replaced, and the warning is left for when
+// that fails too.
+describe("failure cases: a question that needs a missing diagram is replaced", () => {
+  const quiet = { ...job, customPrompt: "Differentiation: tangents and normals", resourceLogSink: () => {} };
+  const NEEDS_DIAGRAM = /^Each item below is a whole exam question/;
+  const REPLACING = /has a question that cannot be printed/;
+  const CHECKING = /Proposed answer:/;
+  const textOf = (userMessage) => (Array.isArray(userMessage) ? userMessage.map((block) => block.text || "").join("\n") : String(userMessage || ""));
+
+  it("2026-11-30: when the tangent graph cannot be drawn at all, Question 1 is replaced and nothing is left for the tutor", async () => {
+    const parsed = fixture("2026-11-30-tangent-graph");
+    // A graph no repair can save: every attempt comes back unplottable.
+    const broken = { type: "function-plot", minX: 0, maxX: 8, minY: 0, maxY: 32, functions: [{ type: "expression", expr: "x**" }] };
+    parsed.questions[0].diagram = structuredClone(broken);
+    const asked = [];
+    const callAi = async ({ systemPrompt, userMessage }) => {
+      const text = textOf(userMessage);
+      if (systemPrompt.startsWith("You are repairing")) return { parsed: { diagram: structuredClone(broken) } };
+      if (NEEDS_DIAGRAM.test(systemPrompt)) return { parsed: { items: [{ index: 1, outcome: "needs_diagram", stem: "", parts: [] }] } };
+      if (CHECKING.test(text)) return { parsed: { answer: "$y = \\frac{9}{4}x + 5$", agrees: true, note: "" } };
+      if (REPLACING.test(text)) { asked.push(text); return { parsed: { stem: "Find the equation of the tangent to $y = x\\sqrt{x} + \\frac{12}{\\sqrt{x}}$ at the point where $x = 4$. Give exact values.", options: [], answer: "$y = \\frac{9}{4}x + 5$", workingOut: "$y' = \\frac{3}{2}\\sqrt{x} - 6x^{-3/2}$\nAt $x = 4$: $y' = 3 - \\frac{3}{4} = \\frac{9}{4}$, $y = 14$." } }; }
+      throw new Error("an unexpected model call");
+    };
+
+    const repair = await repairDiagrams({ job: quiet, parsed, model: "main-model", backupModel: "backup-model", callAi });
+    assert.equal(repair.summary.requiredOmitted, 1);
+    // The bank was asked the first time and the tutor's request named the graph.
+    const settled = await settleMissingDiagrams({ job: quiet, parsed, omissions: repair.omissions, questionBank: { mode: "first", skipped: [{ questionNumber: 1, reason: "tutor_specified" }], used: [] }, deps: {}, storage: null, callAi, model: "main-model" });
+
+    assert.deepEqual(settled.warnings, [], "no warning: the tutor has nothing to fix by hand");
+    assert.deepEqual(settled.replaced.map(({ label, questionNumber, with: how, cause, diagramType }) => ({ label, questionNumber, how, cause, diagramType })),
+      [{ label: "Question 1", questionNumber: 1, how: "written", cause: "diagram", diagramType: "function-plot" }]);
+    assert.match(settled.replaced[0].note, /Its diagram couldn't be made, so it was replaced with a new question on the same skill that doesn't need one/);
+    assert.match(settled.replaced[0].reason, /\S/, "the job's details say why");
+    // The writer is told what the graph was going to show, so the facts move into the words.
+    assert.match(asked[0], /What its diagram was going to show: Draw coordinate axes labelled x and y/);
+    const question = parsed.questions[0];
+    assert.deepEqual({ number: question.number, marks: question.marks, diagram: question.diagram, diagramRequired: question.diagramRequired }, { number: 1, marks: 9, diagram: null, diagramRequired: false });
+    assert.equal(parsed.totalMarks, 9);
+
+    const built = await build(parsed);
+    assert.ok(isDocx(built.buffer));
+    assert.deepEqual(built.warnings, []);
+  });
+
+  it("2026-11-30: the revision's two questions are replaced, one from the textbook bank and one written", async () => {
+    const parsed = fixture("2026-11-30-revision-missing-diagrams");
+    const down = async () => { throw Object.assign(new Error("provider down"), { status: 503 }); };
+    const fill = await fillDiagrams({ job: quiet, parsed, callAi: down, apiKey: null, model: "main-model", onlyMissing: true });
+    assert.equal(fill.omitted.length, 2);
+
+    // A real PNG: the build embeds it.
+    const crop = await sharp({ create: { width: 300, height: 200, channels: 3, background: "white" } }).png().toBuffer();
+    const bankQuestion = (id) => ({ id, status: "live", sourcePath: `Maths/Year 10/${id}.pdf`, pageNumber: 4, label: "Q1a", stem: "Find the tangent.", text: "", description: "Tangent to a cubic", figures: [{ storagePath: `questionBank/${id}.png` }], years: [10], difficulty: "medium", diagramType: "calculus_graph", skill: "equation of a tangent" });
+    const docs = ["bank-1", "bank-2"].map((id) => ({ id, data: () => bankQuestion(id), get: (field) => bankQuestion(id)[field] }));
+    const query = { where: () => query, findNearest: () => ({ get: async () => ({ docs }) }) };
+    const saved = new Map();
+    const bucket = { file: (path) => ({
+      download: async () => { if (saved.has(path)) return [Buffer.from(saved.get(path))]; if (path.startsWith("resources/checkpoints/")) throw Object.assign(new Error("missing"), { code: 404 }); return [crop]; },
+      save: async (data) => { saved.set(path, data); },
+    }) };
+    const callAi = async ({ systemPrompt, userMessage, responseSchema, stageLabel }) => {
+      const text = textOf(userMessage);
+      const keys = Object.keys(responseSchema?.properties || {});
+      if (NEEDS_DIAGRAM.test(systemPrompt)) return { parsed: { items: [1, 2].map((index) => ({ index, outcome: "needs_diagram", stem: "", parts: [] })) } };
+      // The bank has a tangent graph for Question 1, and no cylinder for Question 2.
+      if (keys.includes("choice")) {
+        return /Question 1$/.test(stageLabel)
+          ? { parsed: { choice: 1, reason: "", tutorSpecified: false, approach: "adapted", stem: "Find the equation of the tangent to the curve at B.", options: [], answer: "$y = 3x - 1$", workingOut: "The gradient at B is 3." } }
+          : { parsed: { choice: 0, reason: "no cylinder", tutorSpecified: false, approach: "original", stem: "", options: [], answer: "", workingOut: "" } };
+      }
+      if (keys.includes("fits")) return { parsed: { fits: true, problems: [], note: "" } };
+      if (keys.includes("ok")) return { parsed: { ok: true, problems: [], note: "" } };
+      if (keys.includes("agrees")) return { parsed: { answer: "same", agrees: true, note: "" } };
+      if (REPLACING.test(text)) return { parsed: { stem: "A closed cylinder has a total surface area of $150\\pi$ cm². Show that its volume is $V = 75\\pi r - \\pi r^3$, then find the radius that gives the greatest volume.", options: [], answer: "$r = 5$ cm", workingOut: "$V' = 75\\pi - 3\\pi r^2 = 0$, so $r = 5$." } };
+      throw new Error(`an unexpected model call: ${stageLabel || text.slice(0, 60)}`);
+    };
+
+    const settled = await settleMissingDiagrams({
+      job: quiet, parsed, omissions: fill.omitted, storage: { bucket: () => bucket }, callAi, model: "main-model",
+      deps: { questionBankDb: { collection: () => query }, applyQuestionBank: (args) => applyQuestionBank({ ...args, embed: async () => [0.1, 0.2], logger: {} }) },
+    });
+
+    assert.deepEqual(settled.warnings, []);
+    assert.deepEqual(settled.replaced.map(({ label, with: how }) => ({ label, how })), [{ label: "Question 1", how: "textbook" }, { label: "Question 2", how: "written" }]);
+    assert.equal(parsed.questions[0].diagram.type, "source-image");
+    assert.equal(parsed.questions[0].diagram.questionBankId, "bank-1");
+    assert.equal(parsed.questions[1].diagram, null);
+    // Numbering, the marks of each question and the total are as they were.
+    assert.deepEqual(parsed.questions.map((q) => [q.number, q.marks]), [[1, 5], [2, 8]]);
+    assert.equal(parsed.totalMarks, 13);
+    assert.deepEqual(settled.bankUsed.map((used) => [used.questionNumber, used.questionId, used.replacement]), [[1, "bank-1", true]]);
+
+    const built = await build(parsed);
+    assert.ok(isDocx(built.buffer));
+    assert.deepEqual(built.warnings, []);
+  });
+
+  // The job's own stage runner saves each model answer and hands the job on
+  // after a new one. A replacement spans two calls, so it spans workers.
+  it("2026-11-30: a replacement carried across workers makes each model call once", async () => {
+    const run = stageRunner();
+    let provided = 0;
+    const provider = async ({ userMessage }) => {
+      provided += 1;
+      return CHECKING.test(textOf(userMessage))
+        ? { parsed: { answer: "9/4", agrees: true, note: "" } }
+        : { parsed: { stem: "Find the gradient of the tangent to $y = x^2$ at $x = 3$.", options: [], answer: "6", workingOut: "$y' = 2x = 6$" } };
+    };
+    const outcomes = [];
+    let parsed;
+    for (let worker = 0; worker < 4 && outcomes.at(-1) !== "done"; worker += 1) {
+      // Each worker starts again from the saved stages, as the job does.
+      parsed = fixture("2026-11-30-revision-missing-diagrams");
+      const { replaceQuestions } = require("../../src/resources/questionReplacement");
+      outcomes.push(await replaceQuestions({ job: quiet, parsed, callAi: run(provider), model: "main-model", effort: "medium",
+        targets: [{ owner: parsed.questions[1], label: "Question 2", diagramType: "cylinder", detail: "the diagram could not be generated", why: "diagram" }] })
+        .then((result) => (result.replaced.length ? "done" : "not replaced"), (err) => err.code));
+    }
+    assert.deepEqual(outcomes, ["RESOURCE_STAGE_YIELD", "done"], "the first worker writes the question and hands on; the second checks it");
+    assert.equal(provided, 2, "nothing is asked twice");
+    assert.equal(parsed.questions[1].stem, "Find the gradient of the tangent to $y = x^2$ at $x = 3$.");
+  });
+
+  it("2026-11-30: the warning is shown only when the replacement fails too", async () => {
+    const parsed = fixture("2026-11-30-revision-missing-diagrams");
+    const down = async () => { throw Object.assign(new Error("provider down"), { status: 503 }); };
+    const fill = await fillDiagrams({ job: quiet, parsed, callAi: down, apiKey: null, model: "main-model", onlyMissing: true });
+    const settled = await settleMissingDiagrams({ job: quiet, parsed, omissions: fill.omitted, deps: {}, storage: null, callAi: down, model: "main-model" });
+
+    assert.deepEqual(settled.replaced, []);
+    assert.deepEqual(settled.warnings.map((warning) => warning.message), [
+      "Question 1 needs a diagram that couldn't be made. Add one by hand or use Revise.",
+      "Question 2 needs a diagram that couldn't be made. Add one by hand or use Revise.",
+    ]);
+    assert.ok(isDocx((await build(parsed)).buffer));
+  });
+});
+
+// RES-134. Six November jobs ended with errorCode UNCLASSIFIED. Their content
+// was not saved, so each case is the same fault on the same field, run through
+// the code the job runs.
+describe("failure cases: every failure is named, and one bad question is isolated", () => {
+  const events = () => { const seen = []; return { seen, job: { ...job, resourceLogSink: (_name, fields) => seen.push(fields) } }; };
+  const sheet = () => ({ title: "Algebra", subject: "maths", year: 10, topic: "Algebra", totalMarks: 6, answers: [],
+    questions: [1, 2, 3].map((number) => ({ number, stem: `Solve $x + ${number} = 9$.`, type: "short-answer", options: null, marks: 2, diagram: null, diagramRequired: false, parts: null })) });
+
+  // 7 November 2026, 00:44, 00:59 and 01:54 UTC. Three English papers failed
+  // 2 ms into the document build: a sourced photo's bytes had been turned into
+  // a list of numbers (RES-94). Fixed that day, but logged with no name.
+  it("2026-11-07: a build refused over the whole document fails with its own code, field and rule", async () => {
+    const { seen, job: logged } = events();
+    const parsed = { ...sheet(), stimulus: [{ type: "image", title: "Photo", image: { buffer: [137, 80, 78, 71] }, sourceLine: "Photo: example" }] };
+    const err = await resourceStage(logged, "document.build", () => build(parsed)).catch((caught) => caught);
+
+    const failed = seen.find((event) => event.event === "stage.failed");
+    assert.equal(failed.errorCode, "SCHEMA_INVALID");
+    assert.match(failed.reason, /^must_/);
+    assert.match(failed.fieldPath, /^worksheet\./);
+    assert.equal(err.failedStage, "document.build");
+    assert.notEqual(failed.errorCode, "UNCLASSIFIED");
+  });
+
+  // 6 and 7 November 2026. A practice paper failed four times at the build on
+  // one question, after all of it had been written (RES-51).
+  it("2026-11-07: a build refused over one question is delivered without that question", async () => {
+    const parsed = sheet();
+    parsed.questions[1].options = ["only one"];
+    const built = await build(parsed);
+
+    assert.ok(isDocx(built.buffer));
+    assert.deepEqual(built.resource.questions.map((q) => q.number), [1, 3]);
+    assert.equal(built.resource.totalMarks, 4);
+    assert.deepEqual(built.warnings.map(({ code, questionLabel, detail }) => ({ code, questionLabel, detail })), [
+      { code: "QUESTION_LEFT_OUT", questionLabel: "Question 2", detail: "SCHEMA_INVALID · must_contain_at_least_2_items · worksheet.questions[1].options" },
+    ]);
+  });
+
+  // 23 November 2026, 08:45 UTC. A booklet failed in the diagram fill with an
+  // error that carried no code, so nothing can be said about it even now.
+  it("2026-11-23: an error nobody planned for is still named, with where it was thrown", async () => {
+    const { seen, job: logged } = events();
+    await resourceStage(logged, "diagrams.fill", async () => { const missing = undefined; return missing.diagrams; }).catch(() => {});
+    const failed = seen.find((event) => event.event === "stage.failed");
+    assert.equal(failed.errorCode, "INTERNAL_ERROR");
+    assert.match(failed.reason, /^TypeError at .*resourceFailureCases\.test\.js:\d+/);
+  });
+
+  it("no failure in these cases is ever logged as UNCLASSIFIED", () => {
+    for (const err of [new Error("x"), new TypeError("x"), Object.assign(new Error("x"), { code: 13 }), Object.assign(new Error("x"), { status: 500 }), null]) {
+      assert.notEqual(failureFields(err).errorCode, "UNCLASSIFIED");
+      assert.ok(failureFields(err).errorCode);
+    }
+  });
+});
+
 describe("failure cases: planning", () => {
   const plan = (count, extra = {}) => ({ title: "Practice", clarification: "", timeAllowed: "50 minutes",
     topics: [{ name: "Algebra", evidence: "Algebra" }, { name: "Geometry", evidence: "Geometry" }],
@@ -196,10 +398,21 @@ describe("failure cases: the alert", () => {
     const body = policyBody("projects/p/notificationChannels/1");
     // Cloud Monitoring allows a log-match policy only one condition.
     assert.deepEqual(body.conditions.map((condition) => condition.conditionMatchedLog.filter), [LOG_FILTER]);
-    assert.equal(LOG_FILTER, `(${FAILED_FILTER}) OR (${OMITTED_FILTER})`);
+    assert.equal(LOG_FILTER, `(${FAILED_FILTER}) OR (${OMITTED_FILTER}) OR (${ISOLATED_FILTER})`);
+    assert.match(ISOLATED_FILTER, /jsonPayload\.event="document\.question_isolated"/);
     assert.match(FAILED_FILTER, /jsonPayload\.event="job\.failed"/);
     assert.match(OMITTED_FILTER, /jsonPayload\.event="diagrams\.required_omitted"/);
     assert.deepEqual(body.notificationChannels, ["projects/p/notificationChannels/1"]);
+  });
+
+  // RES-134. The email says what failed without anyone opening the logs.
+  it("shows the failure's code, reason, stage and question in the email", () => {
+    const body = policyBody("projects/p/notificationChannels/1");
+    assert.deepEqual(body.conditions[0].conditionMatchedLog.labelExtractors, { ...LABEL_EXTRACTORS });
+    assert.equal(LABEL_EXTRACTORS.errorCode, "EXTRACT(jsonPayload.errorCode)");
+    assert.match(body.documentation.subject, /\$\{log\.extracted_label\.errorCode\}/);
+    for (const label of Object.keys(LABEL_EXTRACTORS)) assert.ok(body.documentation.content.includes(`\${log.extracted_label.${label}}`), label);
+    assert.ok(body.documentation.subject.length <= 255);
   });
 
   it("stays quiet when the tutor is asked a question or the request is over the size limit", () => {

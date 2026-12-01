@@ -554,6 +554,64 @@ describe("runRevisionPipeline", () => {
     assert.equal(result.revisionChanges.total, 2);
   });
 
+  // RES-131. 30 November 2026: a revision wrote a question that needed a
+  // graph and carried none. RES-129 delivered it with a warning; the question
+  // is now replaced by one on the same skill that needs no diagram.
+  it("replaces a new question whose diagram cannot be made, instead of warning about it", async () => {
+    const needsGraph = {
+      title: "Factorising",
+      questions: [
+        { number: 1, stem: "Factorise x^2 + 5x + 6", type: "short", marks: 2 },
+        { number: 2, stem: "The diagram shows a parabola. Find its equation.", type: "short", marks: 3, skill: "equation of a parabola", diagramType: "function-plot", diagramRequired: true, diagram: null, diagramBrief: "A parabola through (1, 0), (3, 0) and (0, 3)." },
+      ],
+      answers: [{ questionNumber: 1, partLabel: null, answer: "(x + 2)(x + 3)" }, { questionNumber: 2, partLabel: null, answer: "y = (x - 1)(x - 3)" }],
+    };
+    const calls = [];
+    const { deps } = pipelineDeps({});
+    deps.callAi = async (args) => {
+      calls.push(args);
+      const text = String(args.userMessage);
+      if (/Revision mode/.test(args.systemPrompt)) return { parsed: structuredClone(needsGraph), raw: JSON.stringify(needsGraph) };
+      // The graph cannot be drawn: the fill returns nothing for it.
+      if (/producing "function-plot" diagram/.test(args.systemPrompt)) return { parsed: { diagrams: [] } };
+      if (/^Each item below is a whole exam question/.test(args.systemPrompt)) return { parsed: { items: [{ index: 1, outcome: "needs_diagram", stem: "", parts: [] }] } };
+      if (/Proposed answer:/.test(text)) return { parsed: { answer: "same", agrees: true, note: "" } };
+      if (/has a question that cannot be printed/.test(text)) return { parsed: { stem: "A parabola has x-intercepts 1 and 3 and passes through (0, 3). Find its equation.", options: [], answer: "y = (x - 1)(x - 3)", workingOut: "y = a(x - 1)(x - 3); at x = 0, 3a = 3, so a = 1." } };
+      throw new Error(`an unexpected model call: ${text.slice(0, 80)}`);
+    };
+    const result = await runRevisionPipeline(revisionJob, deps);
+
+    const stored = JSON.parse(result.generatedJson);
+    assert.equal(stored.questions[1].stem, "A parabola has x-intercepts 1 and 3 and passes through (0, 3). Find its equation.");
+    assert.deepEqual({ number: stored.questions[1].number, marks: stored.questions[1].marks, diagram: stored.questions[1].diagram, diagramRequired: stored.questions[1].diagramRequired }, { number: 2, marks: 3, diagram: null, diagramRequired: false });
+    assert.equal(stored.answers[1].answer, "y = (x - 1)(x - 3)");
+    assert.equal(result.warnings.some((warning) => warning.code === "OPTIONAL_DIAGRAM_OMITTED"), false, "the tutor has nothing to fix by hand");
+    assert.deepEqual(result.replacedQuestions.map(({ label, with: how, cause, diagramType, skill }) => ({ label, how, cause, diagramType, skill })),
+      [{ label: "Question 2", how: "written", cause: "diagram", diagramType: "function-plot", skill: "equation of a parabola" }]);
+    assert.match(result.replacedQuestions[0].note, /replaced with a new question on the same skill that doesn't need one/);
+    assert.ok(calls.some((call) => /What its diagram was going to show: A parabola through/.test(String(call.userMessage))));
+  });
+
+  it("keeps the warning when the replacement cannot be written either", async () => {
+    const needsGraph = {
+      title: "Factorising",
+      questions: [
+        { number: 1, stem: "Factorise x^2 + 5x + 6", type: "short", marks: 2 },
+        { number: 2, stem: "The diagram shows a parabola. Find its equation.", type: "short", marks: 3, diagramType: "function-plot", diagramRequired: true, diagram: null },
+      ],
+    };
+    const { deps } = pipelineDeps({});
+    deps.callAi = async (args) => {
+      if (/Revision mode/.test(args.systemPrompt)) return { parsed: structuredClone(needsGraph), raw: JSON.stringify(needsGraph) };
+      throw Object.assign(new Error("provider down"), { status: 503 });
+    };
+    const result = await runRevisionPipeline(revisionJob, deps);
+
+    assert.deepEqual(result.warnings.filter((warning) => warning.code === "OPTIONAL_DIAGRAM_OMITTED").map((warning) => warning.message),
+      ["Question 2 needs a diagram that couldn't be made. Add one by hand or use Revise."]);
+    assert.equal(result.replacedQuestions, undefined);
+  });
+
   it("fails when the resource being revised has gone", async () => {
     const { deps } = pipelineDeps({
       aiResponse: { parsed: revised, raw: JSON.stringify(revised) },

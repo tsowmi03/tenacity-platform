@@ -774,4 +774,37 @@ describe("diagram repair: wired into the generation pipeline", () => {
     assert.ok(result.warnings.some((warning) => /Question 1 needs a diagram that couldn't be made/.test(warning.message)),
       "the tutor is told which question lost its diagram");
   });
+
+  // RES-131. The same booklet, when a replacement can be written: the
+  // question is replaced on the same marks, and there is nothing to warn about.
+  it("replaces the question when its required diagram cannot be saved", async () => {
+    const storage = fakeStorage();
+    const kinds = [];
+    const result = await runGenerationPipeline(pipelineJob, {
+      storage,
+      anthropicApiKey: "test-key",
+      clock: () => new Date("2026-05-23T00:00:00.000Z"),
+      callAi: async ({ systemPrompt, userMessage }) => {
+        const text = String(userMessage);
+        if (systemPrompt.startsWith("You are repairing")) return { parsed: { diagram: UNPLACEABLE_RECTANGLE }, raw: "{}" };
+        if (systemPrompt.startsWith("Each item below is a whole exam question")) { kinds.push("judge"); return { parsed: { items: [{ index: 1, outcome: "needs_diagram", stem: "", parts: [] }] } }; }
+        if (/Proposed answer:/.test(text)) { kinds.push("check"); return { parsed: { answer: "8 cm", agrees: true, note: "" } }; }
+        if (/has a question that cannot be printed/.test(text)) { kinds.push("write"); return { parsed: { stem: "A rectangle is 4 cm long and has an area of 32 cm². Find its width.", options: [], answer: "8 cm", workingOut: "32 ÷ 4 = 8" } }; }
+        return { parsed: JSON.parse(JSON.stringify(worksheetJson)), raw: JSON.stringify(worksheetJson) };
+      },
+    });
+
+    assert.deepEqual(kinds, ["judge", "write", "check"]);
+    assert.equal(storage.saved[0].buffer.subarray(0, 2).toString("utf8"), "PK");
+    const stored = JSON.parse(result.generatedJson);
+    assert.equal(stored.questions[0].stem, "A rectangle is 4 cm long and has an area of 32 cm². Find its width.");
+    assert.deepEqual({ number: stored.questions[0].number, marks: stored.questions[0].marks, diagram: stored.questions[0].diagram }, { number: 1, marks: 3, diagram: null });
+    assert.equal(stored.answers[0].answer, "8 cm");
+    assert.equal(stored.totalMarks, 3);
+    assert.deepEqual(result.warnings, [], "the warning is shown only if replacement also fails");
+    assert.deepEqual(result.replacedQuestions.map(({ label, with: how, cause }) => ({ label, how, cause })), [{ label: "Question 1", how: "written", cause: "diagram" }]);
+    assert.match(result.replacedQuestions[0].reason, /\S/, "the job's details say why");
+    // The plotter's failure is still recorded, so the alert and the Gaps tab see it.
+    assert.equal(result.diagramRepairs.requiredOmitted, 1);
+  });
 });

@@ -20,6 +20,9 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-01 | [Every resource failure is named, and one bad question no longer fails a booklet (RES-134)](#2026-12-01--every-resource-failure-is-named-and-one-bad-question-no-longer-fails-a-booklet-res-134) |
+| 2026-12-01 | [A question that needs a diagram that can't be made is replaced (RES-131)](#2026-12-01--a-question-that-needs-a-diagram-that-cant-be-made-is-replaced-res-131) |
+| 2026-12-01 | [Graph point labels find a place instead of failing the diagram (RES-129)](#2026-12-01--graph-point-labels-find-a-place-instead-of-failing-the-diagram-res-129) |
 | 2026-12-01 | [Maths bank diagrams: a fairer fit check, and every worked solution read before it prints (RES-138, RES-137)](#2026-12-01--maths-bank-diagrams-a-fairer-fit-check-and-every-worked-solution-read-before-it-prints-res-138-res-137) |
 | 2026-12-01 | [Maths diagrams: any bank diagram of the right kind is used before one is drawn (RES-136)](#2026-12-01--maths-diagrams-any-bank-diagram-of-the-right-kind-is-used-before-one-is-drawn-res-136) |
 | 2026-12-01 | [One bad question, plan or diagram no longer fails a booklet (RES-129)](#2026-12-01--one-bad-question-plan-or-diagram-no-longer-fails-a-booklet-res-129) |
@@ -282,6 +285,132 @@ omitted, and open follow-ups are tracked at the bottom.
 
 ---
 
+## 2026-12-01 — Every resource failure is named, and one bad question no longer fails a booklet (RES-134)
+
+**What changed**
+- Every failed stage and every failed job now logs a specific code, never
+  UNCLASSIFIED. An error that names itself keeps its name; any other is named
+  from what it is: a document check (`SCHEMA_INVALID`), the model's answer
+  (`MALFORMED_OUTPUT`, `TOKEN_TRUNCATION`, `REFUSAL`), the provider
+  (`PROVIDER_BUSY`, `PROVIDER_SERVER`), storage or the database
+  (`STORAGE_NOT_FOUND`, `FIRESTORE_ABORTED`), or a bug in our own code
+  (`DOCUMENT_BUILD_FAILED`, `INTERNAL_ERROR`).
+- Each failure also logs a reason that is safe to keep: the rule a check
+  refused ("must not be empty"), the field it was on
+  (`worksheet.questions[3].stem`), the question ("Question 4"), or for a bug
+  the kind of error and the line that threw it. None of it is content: a
+  check's message can quote the text it refused, so the message is never
+  logged.
+- The failed job's final log entry says which stage broke. The job record's
+  error code is always filled in (it was empty for any error without a code of
+  its own), with the stage beside it.
+- One question the document build refuses no longer fails the resource. For
+  maths the question is replaced by a new one on the same skill and marks
+  (RES-131). Otherwise it is left out with its answers, the marks total is
+  brought down, and the job warns: "Question 3 couldn't be set out and was
+  left out. Check the numbering and the marks total, or use Revise to add a
+  question in its place." The other questions keep their numbers.
+- Leaving a question out is the last resort. A resource written in one call
+  still has the whole-document repair behind it, which can put the question
+  right, so that repair gets it first. At most three questions are handled
+  this way in one build, and never the only question in a section; past that
+  the build fails with its code.
+- The alert "Resource generator: a booklet failed or lost a diagram" now also
+  fires when a question is replaced or left out at the build. Its email shows
+  what happened, the code, the reason, the stage, the question and the job,
+  with the code in the subject line.
+
+**Why:** Six jobs in November ended with the code UNCLASSIFIED, so their
+causes could not be read from the logs or counted. Looking back: four were the
+document checks fixed on 7 November (a photo's bytes turned into a list of
+numbers, a placeholder option), one was the 30 November revision fixed by
+RES-129, and the 23 November one, in the diagram step, cannot be recovered
+because nothing about it was logged. All five known ones were a single
+question or field stopping a finished resource.
+
+**Status:** Live. Functions deployed after the merge and the alert updated.
+`test/unit/resourceFailureCases.test.js` holds a case for each named cause.
+
+---
+
+## 2026-12-01 — A question that needs a diagram that can't be made is replaced (RES-131)
+
+**What changed**
+- When a diagram cannot be made and the question cannot be reworded to stand
+  without it, the question is now replaced instead of being delivered with a
+  warning for the tutor to fix by hand.
+- The question bank is asked first, for a textbook question on the same skill
+  with its own diagram, unless the bank already had a full look at that
+  question in this run. A revision never asked the bank before, so its first
+  look is here.
+- Otherwise a new question is written on the same skill and difficulty that
+  needs no diagram, and kept only when a second, independent solve reaches the
+  same answer. It gets two attempts; the second is told why the first was not
+  used.
+- The question keeps its number and marks, so numbering, the marks total and
+  the timing do not move. A question with parts is replaced as one question
+  worth the sum of its parts. Its answer is rewritten with it and goes through
+  the usual answer check.
+- This happens in generation, in a revision and in a repair. The warning
+  ("Question 4 needs a diagram that couldn't be made") is shown only if the
+  replacement fails too.
+- A resource's details have a new **Questions replaced** row saying which
+  question was replaced, with what and why.
+
+**Why:** RES-129 stopped a diagram that cannot be drawn from failing the
+booklet, but left the tutor with a question that could not be answered and a
+warning to fix it by hand.
+
+**Status:** Live. Functions deployed after the merge; the resource portal
+deployed with it. Tested on 1 December with the real models and the real
+question bank, writing nothing to production. The 32 diagram questions that
+production had drawn since 12 November were each replaced as if their diagram
+had failed: all 32 got a written replacement whose answer the second solve
+confirmed (31 on the first attempt), and of 11 offered to the bank, 10 took a
+textbook question with its diagram and one, a Year 5 number line the bank does
+not hold, was written. All 43 were read by hand: on the skill, at the marks
+asked, with correct answers. Two faults seen in the first live answers were
+fixed before the run: lettered parts and marks written into one question, and
+a part repeating its own letter. Two real requests were then generated end to
+end with every drawn diagram made to fail. Left alone, the rewording step
+settled all 13 questions and nothing needed replacing. With rewording ruled
+out, all 13 were replaced by textbook questions (12 in a Year 9 circles
+worksheet, 1 in the 30 November tangent worksheet), across several workers,
+and both booklets finished with no warning.
+
+**Next steps**
+- RES-139: a textbook question written for a multi-part question can carry
+  "(a) … (2 marks)" inside one question. Seen once in the end-to-end test.
+
+---
+
+## 2026-12-01 — Graph point labels find a place instead of failing the diagram (RES-129)
+
+**What changed**
+- A point label on a graph that has no clear place beside its point is tried
+  further out in the same eight directions, but never where a curve runs
+  between the label and its point.
+- If the full label still will not fit, it is shortened to the point's name:
+  "P(4, 14)" becomes "P".
+- A label that only repeats the point's coordinates, which the axes already
+  give, is left off; the dot is still drawn.
+- A name with nowhere to go still sends the graph to repair, because a point
+  that needs its name to be told apart must not print without it.
+
+**Why:** This was the one item of RES-129 not done. An unplaceable label
+raised "point label cannot be placed safely" and failed the whole diagram, and
+the repair then swapped one unplaceable label for another. It was the error
+behind the 30 November booklet.
+
+**Status:** Live. Functions deployed after the merge. Across 6,000 generated
+graphs the old placement failed on 61% and the new one on 10%, and no label
+that already had room moved.
+
+**Next steps**
+- RES-130: graph labels never overlap each other.
+
+---
+
 ## 2026-12-01 — Maths bank diagrams: a fairer fit check, and every worked solution read before it prints (RES-138, RES-137)
 
 **What changed**
@@ -433,13 +562,11 @@ the first live booklets with a difficult diagram exercise them.
 
 **Next steps**
 - RES-130: graph labels never overlap each other.
-- RES-131: replace a question whose required diagram can't be made, instead
-  of a warning.
 - RES-132: drawn diagrams look consistent with each other and with bank
   diagrams (greyscale, one label style).
 - RES-133: make "Needs your input" questions easy for tutors to find and
   answer. Neither question asked in November was answered through the form.
-- RES-134: name every failure instead of UNCLASSIFIED.
+- RES-131 and RES-134 were done on 1 December (entries above).
 
 ---
 

@@ -87,6 +87,44 @@ describe("ResourceQueuePanel generation details", () => {
     });
   });
 
+  // RES-131. A question whose diagram couldn't be made is replaced; the
+  // details say which question, and why.
+  it("lists the questions that were replaced, and why", () => {
+    renderWithToast(
+      <ResourceQueuePanel
+        historyJobs={[
+          {
+            id: "job-3",
+            jobId: "job-3",
+            createdBy: "tutor-1",
+            status: "complete",
+            studentName: "Cy",
+            resourceType: "worksheet",
+            subject: "maths",
+            year: 10,
+            answerMode: "answers",
+            customPrompt: "Tangents",
+            uploadedFiles: [],
+            replacedQuestions: [
+              { label: "Question 4", with: "written", cause: "diagram", note: "Its diagram couldn't be made, so it was replaced with a new question on the same skill that doesn't need one." },
+              { label: "Question 7", with: "textbook", cause: "diagram" },
+            ],
+          },
+        ]}
+        jobs={[]}
+        loading={false}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /History/ }));
+    fireEvent.click(screen.getByRole("button", { name: "View generation details" }));
+
+    expect(screen.getByText("Questions replaced")).toBeInTheDocument();
+    expect(screen.getByText(/Question 4: Its diagram couldn't be made, so it was replaced/)).toBeInTheDocument();
+    expect(screen.getByText("Question 7: Replaced with a new question on the same skill.")).toBeInTheDocument();
+    expect(screen.queryByText("Diagrams left out")).not.toBeInTheDocument();
+  });
+
   it("opens details from history and notes when there is no prompt or files", () => {
     renderWithToast(
       <ResourceQueuePanel

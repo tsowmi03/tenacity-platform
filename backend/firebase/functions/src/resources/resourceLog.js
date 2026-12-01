@@ -4,8 +4,9 @@ const { AsyncLocalStorage } = require("node:async_hooks");
 const { randomUUID } = require("node:crypto");
 const logger = require("firebase-functions/logger");
 const { isCancellationError } = require("./cancellation");
+const { failureFields } = require("./failureName");
 const context = new AsyncLocalStorage();
-const FIELDS = new Set(`diagramType fixes repairRound printEngine pagesLooked jobId runId attemptId invocationId stageId stageExecutionId checkpointVersion batchIndex batchCount event outcome reason errorCode httpStatus recoveryDecision durationMs timeoutMs remainingMs completedStages retryCount fallbackCount model provider responseId inputTokens outputTokens reasoningTokens cachedInputTokens queueWaitMs queueCap extraTurn totalElapsedMs generationVersion questionCount stageCount activeElapsedMs queueElapsedMs recoveryCount leaseRecoveryCount providerCallCount requiredTopicCount coveredTopicCount estimatedMinutes requestedMinutes issueCount scopePass timingPass difficultyPass missingTopicCount excludedTopicCount reviewStatus warningCount progressPhase progressFraction etaMs questionsDone diagramCount diagramsDone hintedTotal requestedTotal fixedCount pagesSaved activeMs wallMs expectedTotalMs modelEtaMs tailAllowanceMs countsDone planStartMs writeStartMs diagramsStartMs checkStartMs finishStartMs`.split(" "));
+const FIELDS = new Set(`diagramType fixes repairRound printEngine pagesLooked jobId runId attemptId invocationId stageId stageExecutionId checkpointVersion batchIndex batchCount event outcome reason errorCode httpStatus recoveryDecision durationMs timeoutMs remainingMs completedStages retryCount fallbackCount model provider responseId inputTokens outputTokens reasoningTokens cachedInputTokens queueWaitMs queueCap extraTurn totalElapsedMs generationVersion questionCount stageCount activeElapsedMs queueElapsedMs recoveryCount leaseRecoveryCount providerCallCount requiredTopicCount coveredTopicCount estimatedMinutes requestedMinutes issueCount scopePass timingPass difficultyPass missingTopicCount excludedTopicCount reviewStatus warningCount progressPhase progressFraction etaMs questionsDone diagramCount diagramsDone hintedTotal requestedTotal fixedCount pagesSaved activeMs wallMs expectedTotalMs modelEtaMs tailAllowanceMs countsDone planStartMs writeStartMs diagramsStartMs checkStartMs finishStartMs failedStage questionLabel fieldPath replacedCount fromBankCount droppedCount`.split(" "));
 
 function resourceEvent(job, event, fields = {}, severity = "info") {
   const current = context.getStore() || {};
@@ -36,8 +37,14 @@ async function resourceStage(job, stageId, fn, fields = {}, outcomeFor = null) {
     } catch (err) {
       const yielded = err?.code === "RESOURCE_STAGE_YIELD";
       const stopped = yielded || err?.code === "RESOURCE_SUPERSEDED" || isCancellationError(err);
+      // RES-134. Every failure carries a specific code and a reason that is
+      // safe to log, never UNCLASSIFIED. The innermost stage that failed is
+      // kept on the error, so the job's final event can say where it broke.
+      if (!stopped && err && typeof err === "object" && !err.failedStage) {
+        try { err.failedStage = String(stageId).slice(0, 80); } catch { /* a frozen error keeps no note */ }
+      }
       resourceEvent(job, yielded ? "stage.yielded" : stopped ? "stage.stopped" : "stage.failed",
-        { ...fields, durationMs: Date.now() - started, errorCode: err?.code || "UNCLASSIFIED", reason: err?.resourceControl ? err?.reason : undefined, outcome: yielded ? "pending" : isCancellationError(err) ? "cancelled" : err?.code === "RESOURCE_SUPERSEDED" ? "superseded" : "failed" }, stopped ? "info" : "error");
+        { ...fields, durationMs: Date.now() - started, ...failureFields(err), outcome: yielded ? "pending" : isCancellationError(err) ? "cancelled" : err?.code === "RESOURCE_SUPERSEDED" ? "superseded" : "failed" }, stopped ? "info" : "error");
       throw err;
     }
   });

@@ -197,15 +197,16 @@ function rowsMatching(rows, { number, partLabel, group }) {
  * be swapped safely are returned in `ineligible` with the reason, so the job
  * can say why their diagram was drawn.
  */
-function bankSlots(parsed) {
+function bankSlots(parsed, { wants = wantsDiagram } = {}) {
   const owners = [];
   const walk = (node, context) => {
-    if (Array.isArray(node)) return node.forEach((child) => walk(child, context));
+    if (Array.isArray(node)) return node.forEach((child) => walk(child, { ...context, array: context.list ? node : null }));
     if (!node || typeof node !== "object") return;
     if (context.list && Number.isInteger(node.number)) {
-      if (wantsDiagram(node)) owners.push({ node, number: node.number, group: context.group, kind: Array.isArray(node.parts) && node.parts.length ? "whole" : "question" });
+      // `list` is the array the question sits in, for a caller that removes it.
+      if (wants(node)) owners.push({ node, number: node.number, group: context.group, list: context.array || null, kind: Array.isArray(node.parts) && node.parts.length ? "whole" : "question" });
       for (const part of Array.isArray(node.parts) ? node.parts : []) {
-        if (part && typeof part === "object" && wantsDiagram(part)) owners.push({ node: part, parent: node, number: node.number, partLabel: part.label, group: context.group, kind: "part" });
+        if (part && typeof part === "object" && wants(part)) owners.push({ node: part, parent: node, number: node.number, partLabel: part.label, group: context.group, kind: "part" });
       }
       return;
     }
@@ -556,16 +557,19 @@ function searchStore({ bucket, job, slots, topic }) {
 }
 
 function applySwap(slot, out) {
-  const { width, height } = pngSize(out.png);
+  const { width, height } = out.png ? pngSize(out.png) : {};
   const owner = slot.owner;
   owner.stem = out.stem;
   owner.options = owner.type === "multiple-choice" && out.options?.length >= 2 ? out.options : null;
   if (owner.type === "multiple-choice" && !owner.options) owner.type = "short-answer";
-  owner.diagram = { type: SOURCE_IMAGE, image: out.png, width, height, storagePath: out.candidate.figures[0].storagePath, questionBankId: out.candidate.id };
+  // RES-131. A replacement written to stand without a diagram carries none.
+  owner.diagram = out.png
+    ? { type: SOURCE_IMAGE, image: out.png, width, height, storagePath: out.candidate.figures[0].storagePath, questionBankId: out.candidate.id }
+    : null;
   delete owner.diagramType;
   // RES-117. The brief described the drawn diagram this crop replaces.
   delete owner.diagramBrief;
-  owner.diagramRequired = true;
+  owner.diagramRequired = Boolean(out.png);
   if (slot.kind === "whole") {
     owner.marks = slotMarks(slot);
     owner.parts = null;
@@ -612,12 +616,20 @@ async function applyQuestionBank({
   logger = console,
   budgetMs = DEFAULT_BUDGET_MS,
   now = Date.now,
+  // RES-131. A second, narrower pass for questions being replaced: `only` is
+  // the questions or parts to fill, and `taken` the textbook questions the
+  // resource already uses (ids and families), which are not offered again.
+  only = null,
+  taken = null,
 }) {
   const mode = questionBankModeFor(job);
-  const result = { mode, slots: 0, used: [], skipped: [], answerRows: [] };
+  const result = { mode, slots: 0, used: [], skipped: [], answerRows: [], families: [] };
   if (mode === "none") return result;
 
-  const { slots, ineligible } = bankSlots(parsed);
+  const found = bankSlots(parsed);
+  const slots = only ? found.slots.filter((slot) => only.has(slot.owner)) : found.slots;
+  const ineligible = only ? [] : found.ineligible;
+  const takenIds = new Set(taken?.ids || []);
   result.slots = slots.length;
   result.skipped.push(...ineligible);
   if (!slots.length || !db || !bucket || !callAi) {
@@ -687,7 +699,7 @@ async function applyQuestionBank({
           })),
         ]);
         if (found?.timedOut) throw new Error("search timed out");
-        const usable = (questions) => questions.filter((q) => (q.figures || []).length === 1 && q.figures[0].storagePath);
+        const usable = (questions) => questions.filter((q) => (q.figures || []).length === 1 && q.figures[0].storagePath && !takenIds.has(q.id));
         const nearest = rankByLevel(usable(found), job.year, difficulty).slice(0, POOL_KEEP);
         const seen = new Set(nearest.map((q) => q.id));
         // Nearest in wording across the slot's categories, each question once.
@@ -760,11 +772,14 @@ async function applyQuestionBank({
   // RES-84. The progress bar counts settled diagram questions: slots with no
   // candidate settle now, the rest as their wave finishes.
   const settledEarly = slots.length - plans.length;
-  noteProgress(job, { diagramCount: slots.length, diagramsDone: settledEarly });
+  // A replacement pass is a handful of questions; the bar keeps the count
+  // from the pass that looked at every diagram question.
+  const report = only ? () => {} : (fields) => noteProgress(job, fields);
+  report({ diagramCount: slots.length, diagramsDone: settledEarly });
   const queue = plans
     .map((plan, index) => ({ plan, index, tries: 0 }))
     .sort((a, b) => (HARDEST_FIRST[a.plan.difficulty] ?? 1) - (HARDEST_FIRST[b.plan.difficulty] ?? 1) || a.index - b.index);
-  const chosen = new Set();
+  const chosen = new Set(taken?.families || []);
   const outcomes = new Array(plans.length);
   const unconfirmedFlags = [];
   while (queue.length) {
@@ -804,7 +819,7 @@ async function applyQuestionBank({
       if (out?.candidate) chosen.add(questionFamily(out.candidate));
     });
     queue.unshift(...again);
-    noteProgress(job, { diagramsDone: settledEarly + outcomes.filter(Boolean).length });
+    report({ diagramsDone: settledEarly + outcomes.filter(Boolean).length });
   }
 
   async function fillSlot(plan) {
@@ -1013,6 +1028,8 @@ async function applyQuestionBank({
     // closest skill in the topic.
     if (plan.relaxSkill) usedEntry.skillRelaxed = true;
     result.used.push(usedEntry);
+    // Not saved on the job: for a later pass, so it never repeats this one.
+    result.families.push(questionFamily(out.candidate));
     if (out.flag) flags.push({ questionId: out.candidate.id, note: out.flag });
   });
   // A flag is best effort: losing one never fails the resource.
@@ -1034,7 +1051,12 @@ module.exports = {
   BANK_MODEL,
   QUESTION_BANK_MODES,
   applyQuestionBank,
+  applySwap,
   bankSlots,
+  slotMarks,
+  slotQuestionText,
+  slotSkill,
+  slotWhere,
   bankTypesFor,
   tutorNamesExactDiagram,
   difficultyAt,

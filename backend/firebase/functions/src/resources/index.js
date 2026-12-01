@@ -41,6 +41,9 @@ const {
 const { buildDiagramFillSchema, stripDiagramNulls } = require("./diagramSchema");
 const { DIAGRAM_REGISTRY } = require("./diagramRegistry");
 const { settleOmittedDiagrams } = require("./omittedDiagrams");
+const { replaceQuestions } = require("./questionReplacement");
+const { isolateFailedQuestion, isolationState } = require("./questionIsolation");
+const { failureCode, failureFields } = require("./failureName");
 const {
   ResourceCancelledError,
   isCancellationError,
@@ -1607,6 +1610,13 @@ async function buildDocxWithDiagramReliability({
   options,
   buildDocx,
   repairMath = null,
+  // RES-134. Offered a question the build refuses, once, to replace it; a
+  // question that cannot be replaced is left out with a warning.
+  replaceQuestion = null,
+  // False while a whole-document repair is still to come, which can put the
+  // question right instead of removing it.
+  leaveOutQuestions = true,
+  onQuestionIsolated = null,
 }) {
   const resource = cloneGeneratedResource(parsed);
   const shapeFixes = normaliseQuestionShape(resource, { subject: options?.subject });
@@ -1631,6 +1641,8 @@ async function buildDocxWithDiagramReliability({
   }
   let mathRepairRounds = 0;
   let mathFieldsRepaired = 0;
+  const isolation = isolationState();
+  const replaced = [];
 
   while (true) {
     // Fresh per attempt: a retry after omitting a diagram rebuilds everything.
@@ -1655,9 +1667,19 @@ async function buildDocxWithDiagramReliability({
           fields: mathFieldsRepaired,
         });
       }
-      return { buffer, warnings, resource };
+      return { buffer, warnings, resource, replaced };
     } catch (err) {
-      if (!isDiagramRenderError(err)) throw err;
+      if (!isDiagramRenderError(err)) {
+        // RES-134. One question the build refuses is replaced or left out,
+        // and the build goes again; anything else fails with its own code.
+        const isolated = await isolateFailedQuestion({ resource, err, replace: replaceQuestion, allowDrop: leaveOutQuestions, state: isolation });
+        if (!isolated) throw err;
+        if (isolated.replaced) replaced.push(isolated.replaced);
+        if (isolated.warning) warnings.push(isolated.warning);
+        logger.warn("One question failed the build and was isolated", { questionLabel: isolated.label, action: isolated.action, ...isolated.fields });
+        onQuestionIsolated?.(isolated);
+        continue;
+      }
       // RES-129. A required diagram that will not draw is left out with a
       // warning, as an optional one always was. Every diagram was drawn once
       // by the repair pass, so this is rare; it must still never cost the
@@ -1698,7 +1720,7 @@ async function saveGeneratedResource(args) {
   return resourceStage(args.job, "document.build_upload", () => saveGeneratedResourceLogged(args));
 }
 
-async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, clock, model, callAi, signal, pdfConverter = null, reviewWarnings = [], reviewStatus = "passed", contentReview = null }) {
+async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, clock, model, callAi, signal, pdfConverter = null, reviewWarnings = [], reviewStatus = "passed", contentReview = null, leaveOutQuestions = usesPlannedGeneration(job) }) {
   const answerMode = answerModeForJob(job);
   // The tutor's selection is the subject. A model's "English Advanced" read as
   // not-English here and failed the finished paper at the last step.
@@ -1738,12 +1760,37 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
       attempt: Number(job.attemptCount) || 1,
     })); }
     : null;
+  // RES-134. One question the build refuses is replaced by a new one on the
+  // same skill (maths, when a model is available), or left out with a warning.
+  // Kept across the rebuilds below, which start from the settled resource and
+  // so would not report it again.
+  const isolated = { replaced: [], warnings: [] };
+  const onQuestionIsolated = (outcome) => {
+    if (outcome.replaced) isolated.replaced.push(outcome.replaced);
+    if (outcome.warning) isolated.warnings.push(outcome.warning);
+    resourceEvent(job, "document.question_isolated", { stageId: "document.build", questionLabel: outcome.label, ...outcome.fields, recoveryDecision: outcome.action }, "warn");
+  };
+  const replaceQuestion = callAi && job.subject === "maths"
+    ? async ({ resource, question, label, fields }) => {
+      const outcome = await replaceQuestions({
+        job, parsed: resource, callAi, model, effort: RESOURCE_VERIFY_EFFORT, signal, logger,
+        targets: [{ owner: question, label, why: "build", detail: [fields.errorCode, fields.reason].filter(Boolean).join(": ") }],
+      });
+      return outcome.replaced[0] || null;
+    }
+    : null;
   // The same build again, for the visual check's fixes (RES-49).
   let rebuild = (resource) => buildDocxWithDiagramReliability({
     resourceType: job.resourceType,
     parsed: resource,
     buildDocx,
     repairMath,
+    replaceQuestion,
+    // A planned resource has no whole-document repair behind it (it would
+    // bypass the plan's scope), so its build is the last chance; so is the
+    // build of that repair itself. Otherwise the repair gets the question first.
+    leaveOutQuestions,
+    onQuestionIsolated,
     options: {
       studentName: job.studentName,
       subject: job.subject,
@@ -1764,7 +1811,7 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
       // No further model call. The normal builder still validates question and
       // answer structure; unresolved notation is shown with its fallback warning.
       rebuild = (resource) => buildDocxWithDiagramReliability({
-        resourceType: job.resourceType, parsed: resource, buildDocx, repairMath: null,
+        resourceType: job.resourceType, parsed: resource, buildDocx, repairMath: null, leaveOutQuestions, onQuestionIsolated,
         options: { studentName: job.studentName, subject: job.subject, year: job.year,
           answerMode, showMarks: job.showMarks },
       });
@@ -1859,7 +1906,8 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
     // so it must match what the tutor downloaded.
     generatedJson: storableGeneratedJson(JSON.stringify(builtResource, withoutSourceImageBytes)),
     extractedTopics: extractJobTopics(parsed),
-    warnings: [...reviewWarnings, ...warnings],
+    warnings: mergeWarnings([...reviewWarnings, ...warnings], isolated.warnings),
+    ...(isolated.replaced.length ? { replacedQuestions: isolated.replaced } : {}),
     ...(usesPlannedGeneration(job) || reviewWarnings.length || reviewStatus !== "passed" ? { reviewStatus: reviewStatus === "draft" ? "draft" : reviewWarnings.length ? "warnings" : "passed", contentReview } : {}),
     model,
   };
@@ -3146,15 +3194,17 @@ async function fillDiagramsLogged({ job, parsed, callAi, apiKey, model, signal, 
  * but a question it wrote afresh can name a diagram type and carry no diagram.
  * Those are drawn here, as generation draws them. Before this the question
  * reached the build marked as needing a diagram it did not have, and the
- * revision failed. Returns the warnings for diagrams that still could not be
- * made; never fails the resource.
+ * revision failed. Returns the diagrams that still could not be made, as
+ * omissions; never fails the resource.
  */
 async function fillMissingDiagrams({ job, parsed, callAi, model, signal }) {
   const missing = collectDiagramTargets(parsed).filter((target) => target.diagramType !== "none" && !target.diagram);
   if (!missing.length) return [];
   try {
     const fill = await fillDiagrams({ job, parsed, callAi, apiKey: null, model, signal, onlyMissing: true });
-    return (fill.omitted || []).map((entry) => optionalDiagramOmittedWarning(entry));
+    // RES-131. The omissions themselves, so the caller can reword or replace
+    // the questions instead of only warning about them.
+    return fill.omitted || [];
   } catch (err) {
     if (isCancellationError(err) || err?.resourceControl) throw err;
     // The diagram pass releases what is still missing and warns about it.
@@ -3194,6 +3244,61 @@ async function runDiagramRepairPassLogged({ job, parsed, deps, callAi, model }) 
     resourceEvent(job, "diagrams.required_omitted", { diagramCount: result.summary.requiredOmitted, recoveryDecision: "omit_required" }, "warn");
   }
   return result;
+}
+
+/**
+ * RES-106, RES-131. What every diagram that could not be made means for the
+ * finished resource, for generation, revision and repair alike:
+ *
+ *   - the question works without it, or is reworded to: a note, no warning;
+ *   - the question cannot work without it: the question is replaced by one on
+ *     the same skill, difficulty and marks (a textbook question with its
+ *     diagram, or a new question that needs none): a note, no warning;
+ *   - the replacement fails too: the warning naming the question.
+ *
+ * `questionBank` is the bank step's result when it ran (generation), so a
+ * question it already looked at fully is not shown the same diagrams again.
+ * Returns the bank answer rows a textbook replacement wrote: the answer
+ * checker cannot see the diagram, so it must leave those alone.
+ */
+async function settleMissingDiagrams({ job, parsed, omissions, questionBank = null, deps, storage, callAi, model, signal }) {
+  const settled = await settleOmittedDiagrams({ job, parsed, omissions, callAi, model, effort: RESOURCE_VERIFY_EFFORT, signal });
+  const outcome = { warnings: settled.warnings, notes: settled.notes, replaced: [], answerRows: [], bankUsed: [], families: [] };
+  if (!settled.unresolved.length) return outcome;
+  const applyBank = deps?.applyQuestionBank || applyQuestionBank;
+  const replacement = await replaceQuestions({
+    job,
+    parsed,
+    targets: settled.unresolved.map((entry) => ({ ...entry, why: "diagram" })),
+    bank: {
+      previous: questionBank,
+      apply: (args) => applyBank({
+        job, db: deps?.questionBankDb || deps?.db, bucket: storage?.bucket?.(), callAi,
+        openaiApiKey: deps?.openaiApiKey, providerBudget: deps?.providerBudget, signal, logger, ...args,
+      }),
+    },
+    callAi,
+    model,
+    effort: RESOURCE_VERIFY_EFFORT,
+    signal,
+    logger,
+  });
+  // The warning for a replaced question goes; one for a question that could
+  // not be replaced stays exactly as it was.
+  const stillMissing = new Set(replacement.failed.map((target) => target.label));
+  outcome.warnings = settled.warnings.filter((warning) => warning.code !== "OPTIONAL_DIAGRAM_OMITTED" ||
+    stillMissing.has(warning.diagramLabel) || !settled.unresolved.some((entry) => entry.label === warning.diagramLabel));
+  outcome.replaced = replacement.replaced;
+  outcome.answerRows = replacement.answerRows;
+  outcome.bankUsed = replacement.bankUsed;
+  outcome.families = replacement.families;
+  return outcome;
+}
+
+/** What a completed job records about the questions it replaced. */
+function replacedQuestionsPatch(...lists) {
+  const replaced = lists.flatMap((list) => (Array.isArray(list) ? list : []));
+  return replaced.length ? { replacedQuestions: replaced } : {};
 }
 
 /**
@@ -3549,20 +3654,33 @@ async function runGenerationPipelineLogged(job, deps) {
   }
   // RES-106. Before answers are checked, so they are checked against the final
   // wording. Only a question that can't work without its diagram is a warning.
-  const settledDiagrams = await settleOmittedDiagrams({
+  // RES-131. A question that can't work without its diagram is replaced by
+  // one on the same skill; the warning is left for when that fails too.
+  const settledDiagrams = await settleMissingDiagrams({
     job,
     parsed,
     omissions: [...(diagramFill.omitted || []), ...(diagramRepair.omissions || [])],
+    questionBank,
+    deps,
+    storage,
     callAi: trackedCallAi,
     model: generationModel,
-    effort: RESOURCE_VERIFY_EFFORT,
     signal: deps.signal,
   });
   contentWarnings.push(...settledDiagrams.warnings);
+  // A textbook replacement's answer was solved twice against its diagram.
+  for (const row of settledDiagrams.answerRows) bankAnswerKeys.add(answerRowKey(row));
+  if (settledDiagrams.bankUsed.length) {
+    // The job's record of the bank says where every textbook question went.
+    const replacedSlot = (entry) => settledDiagrams.bankUsed.some((used) => used.questionNumber === entry.questionNumber &&
+      String(used.partLabel || "") === String(entry.partLabel || "") && String(used.section || "") === String(entry.section || ""));
+    questionBank = { ...questionBank, mode: questionBank.mode === "none" ? "first" : questionBank.mode,
+      used: [...(questionBank.used || []), ...settledDiagrams.bankUsed], skipped: (questionBank.skipped || []).filter((entry) => !replacedSlot(entry)) };
+  }
   throwIfCancelled(deps);
   // A repaired or omitted diagram changes the document, and `raw` is what a
   // retry or a revision re-reads — so it has to be the document that was built.
-  if (diagramRepair.changed) raw = JSON.stringify(parsed, withoutSourceImageBytes, 2);
+  if (diagramRepair.changed || settledDiagrams.replaced.length) raw = JSON.stringify(parsed, withoutSourceImageBytes, 2);
   throwIfCancelled(deps);
 
   // The verbatim flags exempt a body from the de-AI punctuation backstop, so
@@ -3669,6 +3787,7 @@ async function runGenerationPipelineLogged(job, deps) {
         ...referenceWarnings(uploadedContent),
       ],
       omittedDiagrams: settledDiagrams.notes,
+      ...replacedQuestionsPatch(settledDiagrams.replaced, saved.replacedQuestions),
       ...diagramRepairPatch(diagramRepair),
       ...(questionBank.mode !== "none"
         ? { questionBankUsage: { mode: questionBank.mode, slots: questionBank.slots || 0, used: questionBank.used || [], skipped: questionBank.skipped || [] } }
@@ -3904,8 +4023,9 @@ async function runRepairPipelineLogged(job, deps) {
   });
   throwIfCancelled(deps);
 
-  const missingDiagramWarnings = await fillMissingDiagrams({ job, parsed, callAi: trackedCallAi, model: repairModel, signal: deps.signal });
+  const missingDiagrams = await fillMissingDiagrams({ job, parsed, callAi: trackedCallAi, model: repairModel, signal: deps.signal });
   let diagramRepair;
+  let settledDiagrams;
   try {
     diagramRepair = await runDiagramRepairPass({
       job,
@@ -3913,6 +4033,11 @@ async function runRepairPipelineLogged(job, deps) {
       deps,
       callAi: trackedCallAi,
       model: repairModel,
+    });
+    // RES-131. As in generation: reworded, replaced, or warned about last.
+    settledDiagrams = await settleMissingDiagrams({
+      job, parsed, omissions: [...missingDiagrams, ...(diagramRepair.omissions || [])],
+      deps, storage, callAi: trackedCallAi, model: repairModel, signal: deps.signal,
     });
   } catch (err) {
     if (raw && !err.rawAiText) err.rawAiText = raw;
@@ -3928,6 +4053,8 @@ async function runRepairPipelineLogged(job, deps) {
       storage,
       buildDocx,
       clock,
+      // RES-134. This is the repair: nothing comes after it.
+      leaveOutQuestions: true,
       model: repairModel,
       callAi: trackedCallAi,
       signal: deps.signal,
@@ -3935,7 +4062,9 @@ async function runRepairPipelineLogged(job, deps) {
     });
     return {
       ...saved,
-      warnings: [...(saved.warnings || []), ...missingDiagramWarnings, ...diagramRepair.warnings],
+      warnings: [...(saved.warnings || []), ...settledDiagrams.warnings, ...diagramRepair.warnings.filter((w) => w.code !== "OPTIONAL_DIAGRAM_OMITTED")],
+      omittedDiagrams: settledDiagrams.notes,
+      ...replacedQuestionsPatch(settledDiagrams.replaced, saved.replacedQuestions),
       ...diagramRepairPatch(diagramRepair),
       effectiveModel: repairModel,
       effectiveProvider: providerForModel(repairModel),
@@ -4211,8 +4340,9 @@ async function runRevisionPipelineLogged(job, deps) {
   // tutor as the revision having rewritten a question it never touched.
   const revisionChanges = detectRevisionChanges(sourceJob.generatedJson, parsed);
 
-  const missingDiagramWarnings = await fillMissingDiagrams({ job, parsed, callAi: trackedCallAi, model: revisionModel, signal: deps.signal });
+  const missingDiagrams = await fillMissingDiagrams({ job, parsed, callAi: trackedCallAi, model: revisionModel, signal: deps.signal });
   let diagramRepair;
+  let settledDiagrams;
   try {
     diagramRepair = await runDiagramRepairPass({
       job,
@@ -4220,6 +4350,12 @@ async function runRevisionPipelineLogged(job, deps) {
       deps,
       callAi: trackedCallAi,
       model: revisionModel,
+    });
+    // RES-131. As in generation: reworded, replaced, or warned about last. A
+    // revision never asked the question bank, so its first look is here.
+    settledDiagrams = await settleMissingDiagrams({
+      job, parsed, omissions: [...missingDiagrams, ...(diagramRepair.omissions || [])],
+      deps, storage, callAi: trackedCallAi, model: revisionModel, signal: deps.signal,
     });
   } catch (err) {
     if (raw && !err.rawAiText) err.rawAiText = raw;
@@ -4244,11 +4380,14 @@ async function runRevisionPipelineLogged(job, deps) {
       ...saved,
       warnings: [
         ...revisionDriftWarnings(revisionChanges),
-        ...missingDiagramWarnings,
-        ...diagramRepair.warnings,
+        ...settledDiagrams.warnings,
+        ...diagramRepair.warnings.filter((w) => w.code !== "OPTIONAL_DIAGRAM_OMITTED"),
         ...saved.warnings,
         ...referenceWarnings(uploadedContent),
       ],
+      omittedDiagrams: settledDiagrams.notes,
+      ...replacedQuestionsPatch(settledDiagrams.replaced, saved.replacedQuestions),
+      ...(settledDiagrams.bankUsed.length ? { questionBankUsage: { mode: "first", slots: settledDiagrams.bankUsed.length, used: settledDiagrams.bankUsed, skipped: [] } } : {}),
       ...diagramRepairPatch(diagramRepair),
       revisionChanges,
       effectiveModel: revisionModel,
@@ -4432,9 +4571,11 @@ async function queueResourceFallback({ db, storage, job, err, clock }) {
       // from nothing, and its diagrams get their own repair budget.
       diagramRepairs: null,
       omittedDiagrams: [],
+      replacedQuestions: [],
       diagramRepairExhausted: false,
       error: null,
       errorCode: null,
+      errorStage: null,
       errorDetail: null,
       cancelRequested: false,
       attemptId: null,
@@ -4447,11 +4588,13 @@ async function queueResourceFallback({ db, storage, job, err, clock }) {
   });
 }
 
-async function emitResourceTerminal({ db, job, outcome, errorCode, clock }) {
+async function emitResourceTerminal({ db, job, outcome, errorCode, failure = null, clock }) {
   let current = job;
   try { const snap = await db.collection("resourceJobs").doc(job.jobId).get(); if (snap.exists) current = snap.data(); }
   catch { resourceEvent(job, "summary.unavailable", { reason: "job_read_failed" }, "warn"); }
-  resourceEvent(job, `job.${outcome === "complete" ? "completed" : outcome}`, { ...terminalFields(current, outcome, clock ? clock() : new Date()), errorCode, reviewStatus: current.reviewStatus || "not_requested", warningCount: current.warnings?.length || 0 }, outcome === "failed" ? "error" : "info");
+  // RES-134. A failed job says what failed, where, and on which question:
+  // `failure` is the code, the safe reason and the stage, none of it content.
+  resourceEvent(job, `job.${outcome === "complete" ? "completed" : outcome}`, { ...terminalFields(current, outcome, clock ? clock() : new Date()), ...(failure || {}), errorCode, reviewStatus: current.reviewStatus || "not_requested", warningCount: current.warnings?.length || 0 }, outcome === "failed" ? "error" : "info");
   if (outcome === "complete") await recordResourceTiming({ db, job: current });
 }
 
@@ -4606,8 +4749,11 @@ async function runQueueForTutor(createdBy, deps) {
           diagramRepairExhausted: false,
           diagramRepairs: result.diagramRepairs || null,
           omittedDiagrams: result.omittedDiagrams || [],
+          // Always written, so a retry never keeps an earlier attempt's list.
+          replacedQuestions: result.replacedQuestions || [],
           error: null,
           errorCode: null,
+          errorStage: null,
           errorDetail: null,
           lastError: null,
           lastErrorCode: null,
@@ -4729,7 +4875,12 @@ async function runQueueForTutor(createdBy, deps) {
         error: bothProvidersFailed
           ? `Both generation attempts failed. First attempt: ${job.failover.safeReason} Second attempt: ${friendlyError}`
           : friendlyError,
-        errorCode: err?.code || null,
+        // RES-134. Always a specific code, never empty: an error that names
+        // itself keeps its name (the portal reads RESOURCE_SCOPE_CLARIFICATION
+        // here), and any other is named from what it is.
+        errorCode: failureCode(err),
+        // The innermost stage that failed, and the question when one is to blame.
+        errorStage: err?.failedStage || null,
         errorDetail: detail,
         // Always written: a later failure of another kind must not inherit the
         // suggestions from an earlier clarification.
@@ -4772,7 +4923,7 @@ async function runQueueForTutor(createdBy, deps) {
         outcomes.push({ jobId: job.jobId, status: "superseded" });
         continue;
       }
-      await emitResourceTerminal({ db, job, outcome: "failed", errorCode: patch.errorCode || "UNCLASSIFIED", clock });
+      await emitResourceTerminal({ db, job, outcome: "failed", errorCode: patch.errorCode, failure: { ...failureFields(err), failedStage: err?.failedStage }, clock });
       outcomes.push({ jobId: job.jobId, status: "failed", error: patch.error });
     } finally {
       watcher.stop();
@@ -5590,6 +5741,8 @@ const recoverStuckResourceJobs = onSchedule(
 
 module.exports = {
   answerModeForJob,
+  saveGeneratedResource,
+  settleMissingDiagrams,
   applySourcedPassage,
   stripVerbatimFlags,
   buildDocxWithDiagramReliability,

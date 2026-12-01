@@ -2,12 +2,14 @@
 
 /*
  * Creates, or brings up to date, the Cloud Monitoring alert that emails when a
- * resource booklet fails, or is delivered without a diagram it needed
- * (RES-129).
+ * resource booklet fails, is delivered without a diagram it needed
+ * (RES-129), or has one question the document build refused (RES-134). The
+ * email shows the failure's code, reason, stage and question.
  *
  * A tutor should only ever see Ready, Ready with warnings, or Needs your
- * input. Every job that ends as Failed logs `job.failed`, and every booklet
- * that had to leave out a required diagram logs `diagrams.required_omitted`.
+ * input. Every job that ends as Failed logs `job.failed`, every booklet that
+ * had to leave out a required diagram logs `diagrams.required_omitted`, and
+ * every question the build refused logs `document.question_isolated`.
  * This alert turns those log entries into an email, so a failure is looked at
  * the day it happens rather than when a tutor mentions it.
  *
@@ -52,9 +54,30 @@ const OMITTED_FILTER = [
   'jsonPayload.event="diagrams.required_omitted"',
 ].join(" AND ");
 
+// RES-134. A question the document build refused, and that was replaced or
+// left out so the booklet could be delivered. The cause still wants fixing.
+const ISOLATED_FILTER = [
+  'resource.type="cloud_run_revision"',
+  'jsonPayload.event="document.question_isolated"',
+].join(" AND ");
+
 // A policy with a log-match condition may have only that one condition, so the
-// two cases share a filter.
-const LOG_FILTER = `(${FAILED_FILTER}) OR (${OMITTED_FILTER})`;
+// cases share a filter.
+const LOG_FILTER = `(${FAILED_FILTER}) OR (${OMITTED_FILTER}) OR (${ISOLATED_FILTER})`;
+
+/**
+ * RES-134. What the email shows from the log entry: what happened, the
+ * failure's code and safe reason, the stage it failed in, the question when
+ * one is to blame, and the job. None of these fields holds content.
+ */
+const LABEL_EXTRACTORS = Object.freeze({
+  event: "EXTRACT(jsonPayload.event)",
+  errorCode: "EXTRACT(jsonPayload.errorCode)",
+  reason: "EXTRACT(jsonPayload.reason)",
+  stage: "EXTRACT(jsonPayload.failedStage)",
+  question: "EXTRACT(jsonPayload.questionLabel)",
+  jobId: "EXTRACT(jsonPayload.jobId)",
+});
 
 function parseArgs(argv) {
   const args = { projectId: "", email: DEFAULT_EMAIL, commit: false, yes: false };
@@ -77,10 +100,25 @@ function policyBody(channelName) {
     enabled: true,
     documentation: {
       mimeType: "text/markdown",
+      // RES-134. The code is in the subject line, so the cause can be read
+      // from the inbox. A field the entry does not carry shows as empty.
+      subject: "Resource generator: ${log.extracted_label.event} ${log.extracted_label.errorCode}",
       content: [
-        "A resource booklet ended as **Failed**, or was delivered without a",
-        "diagram one of its questions needed. The log entry carries the job",
-        "(`jsonPayload.jobId`) and, for a failure, why (`jsonPayload.errorCode`).",
+        "**What:** `${log.extracted_label.event}`",
+        "**Code:** `${log.extracted_label.errorCode}`",
+        "**Reason:** `${log.extracted_label.reason}`",
+        "**Stage:** `${log.extracted_label.stage}`",
+        "**Question:** ${log.extracted_label.question}",
+        "**Job:** `${log.extracted_label.jobId}`",
+        "",
+        "A resource booklet ended as **Failed** (`job.failed`), was delivered",
+        "without a diagram one of its questions needed",
+        "(`diagrams.required_omitted`), or had one question the document",
+        "build refused (`document.question_isolated`).",
+        "",
+        "Every failure has a specific code (never `UNCLASSIFIED`) and a reason",
+        "that is safe to log: a fixed slug, the rule a check refused, or the",
+        "place in the code that threw.",
         "",
         "- **Failed:** open the job in the resource portal for the message the",
         "  tutor saw, then read its log trail:",
@@ -93,12 +131,16 @@ function policyBody(channelName) {
         "  A diagram type that keeps appearing here needs a fix in the plotter",
         "  or its prompt.",
         "",
+        "- **One question refused by the build:** the booklet was delivered",
+        "  with that question replaced, or left out with a warning. `Reason`",
+        "  is the rule the build refused; fix what let that question through.",
+        "",
         "A job that asks the tutor a question (Needs your input) or is over",
         "the size limit does not raise this alert.",
       ].join("\n"),
     },
     conditions: [
-      { displayName: "A booklet failed or lost a required diagram", conditionMatchedLog: { filter: LOG_FILTER } },
+      { displayName: "A booklet failed or lost a required diagram", conditionMatchedLog: { filter: LOG_FILTER, labelExtractors: { ...LABEL_EXTRACTORS } } },
     ],
     alertStrategy: {
       // One email an hour at most, however many jobs are affected.
@@ -129,6 +171,8 @@ async function main() {
   console.log(`Policy:   ${policy ? `update ${policy.name}` : "create"}`);
   console.log(`Failed:   ${FAILED_FILTER}`);
   console.log(`Omitted:  ${OMITTED_FILTER}`);
+  console.log(`Isolated: ${ISOLATED_FILTER}`);
+  console.log(`Email shows: ${Object.keys(LABEL_EXTRACTORS).join(", ")}`);
 
   if (!args.commit) {
     console.log("\nDry run. Re-run with --commit --yes to apply.");
@@ -154,4 +198,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { EXPECTED_CODES, FAILED_FILTER, LOG_FILTER, OMITTED_FILTER, POLICY_NAME, parseArgs, policyBody };
+module.exports = { EXPECTED_CODES, FAILED_FILTER, ISOLATED_FILTER, LABEL_EXTRACTORS, LOG_FILTER, OMITTED_FILTER, POLICY_NAME, parseArgs, policyBody };
