@@ -418,8 +418,9 @@ Failed; every cause found is now handled as follows.
 | Validation | An `expression` formula the plotter cannot evaluate is refused with the syntax spelt out. It used to pass and draw empty axes. |
 | Fill (`diagrams.fill`) | A required group whose retries are spent gets one more call that keeps whatever comes back (`diagrams.fill_salvaged`). Anything still missing is left out. |
 | Repair (`diagrams.validate_repair`) | Four attempts a diagram. Each call sees the original, why it failed, and the last three attempts with why each was rejected. With a backup model, attempts three and four go to it; if it cannot be reached the main model takes them back. |
-| Last resort | The diagram is left out, required or not, and `diagramRequired` is cleared. In generation the question is then reworded to stand without it where that is safe (`omittedDiagrams.js`); otherwise the job carries the warning "Question N needs a diagram that couldn't be made. Add one by hand or use Revise." |
+| Last resort | The diagram is left out, required or not, and `diagramRequired` is cleared. The question is then reworded to stand without it where that is safe (`omittedDiagrams.js`), and otherwise replaced (RES-131, below). Only when that fails too does the job carry the warning "Question N needs a diagram that couldn't be made. Add one by hand or use Revise." |
 | Build | A question still marked as needing a diagram it does not have is released with the same warning, and a required diagram that will not draw at build time is left out with it. |
+| Function-plot point labels | A label with no clear place beside its point is tried further out (never with a curve between it and the point), then shortened to the point's name ("P(4, 14)" becomes "P"); a label that only repeats the coordinates is left off. A name with nowhere to go still goes to repair. |
 
 A revision or whole-document repair draws the diagrams it left out
 (`fillMissingDiagrams`) before the repair pass. Function plots take
@@ -452,8 +453,11 @@ last attempt it allows, so a check can settle for what it has.
 
 "Resource generator: a booklet failed or lost a diagram" emails
 admin@tenacitytutoring.com when a job logs `job.failed` (other than
-`RESOURCE_SCOPE_CLARIFICATION` or `RESOURCE_SIZE_LIMIT`) or
-`diagrams.required_omitted`, at most once an hour. Create or update it with:
+`RESOURCE_SCOPE_CLARIFICATION` or `RESOURCE_SIZE_LIMIT`),
+`diagrams.required_omitted` or `document.question_isolated` (RES-134), at most
+once an hour. The email's subject carries the event and the failure's code,
+and its body the code, reason, stage, question and job, read from the log
+entry. Create or update it with:
 
 ```bash
 cd backend/firebase/functions
@@ -465,3 +469,74 @@ When it fires, fix the cause and add the request to
 `test/unit/resourceFailureCases.test.js` (content under
 `test/fixtures/resourceFailures/`, no student names). Each case there is a
 production request that once failed, run through the same code the job runs.
+
+## RES-131: a question that needs a missing diagram is replaced
+
+When a diagram cannot be made, `settleMissingDiagrams` (generation, revision
+and repair alike) decides what that means for the resource, in this order:
+
+1. The question works without it, or is reworded to (`omittedDiagrams.js`):
+   a note under **Diagrams left out**, no warning.
+2. The question cannot work without it: it is replaced
+   (`questionReplacement.js`) by a question on the same skill, difficulty and
+   marks. The question bank is asked first, for a textbook question with its
+   own diagram, unless the bank already reached a verdict on that question in
+   this run (`none_suitable`, `check_disagreed`, `tutor_specified` and the
+   like: it would be shown the same diagrams again). A revision never asks the
+   bank before this, so its first look is here. Otherwise a new question is
+   written to need no diagram, and kept only when an independent solve reaches
+   the same answer. Two attempts; the second is told why the first was not
+   used (it referred to a diagram, repeated the question, or failed the check).
+3. The replacement fails too: the warning naming the question, as before.
+
+The question keeps its number, marks, skill and difficulty. A question with
+parts is replaced whole, worth the sum of its parts, and its answer rows are
+merged into one. A textbook replacement's answer row is left alone by the
+answer check (it cannot see the diagram); a written one goes through the usual
+answer check. The job records `replacedQuestions` (`label`, `with`: `textbook`
+or `written`, `cause`, `reason`, `note`), shown as **Questions replaced** in
+the job's details, and logs `questions.replaced`. A textbook replacement is
+added to `questionBankUsage.used` with `replacement: true`.
+
+Replacement calls are best-effort stages: a failed one is recorded and not
+sent again, and can never fail the resource.
+
+## RES-134: every failure is named, and one bad question is isolated
+
+Every `stage.failed` and `job.failed` event carries a specific `errorCode`,
+never `UNCLASSIFIED` (`failureName.js`). An error that names itself keeps its
+name. Others are named from what they are:
+
+| Code | Meaning |
+| --- | --- |
+| `SCHEMA_INVALID` | A document check refused the resource. `reason` is the rule (`must_not_be_empty`) and `fieldPath` the field (`worksheet.questions[3].stem`). |
+| `MALFORMED_OUTPUT`, `TOKEN_TRUNCATION`, `REFUSAL`, `MODEL_FAILURE` | The model's answer could not be used. |
+| `PROVIDER_BUSY`, `PROVIDER_ACCESS`, `PROVIDER_SERVER`, `PROVIDER_REJECTED`, `PROVIDER_NETWORK` | The model provider. |
+| `STORAGE_*`, `FIRESTORE_*` | Google Cloud Storage or Firestore (`STORAGE_NOT_FOUND`, `FIRESTORE_ABORTED`). |
+| `STORAGE_LIMIT` | A field over Firestore's 1 MiB limit. |
+| `DOCUMENT_BUILD_FAILED`, `INTERNAL_ERROR` | A bug in our own code. `reason` says what kind and where it was thrown: `TypeError at resources/builder/worksheet.js:142 (questionBlock)`. |
+| `UNEXPECTED_ERROR` | Anything else, with the same kind of `reason`. |
+
+`reason`, `fieldPath` and `questionLabel` are positions and fixed wording,
+never content: a check's message can quote the text it refused, so the message
+itself is not logged. `job.failed` adds `failedStage`, the innermost stage that
+failed. The job document's `errorCode` is now always set on a failure (it was
+empty for any error without a code of its own), with `errorStage` beside it.
+
+A build failure caused by one question names the question
+(`questionLabel`) and no longer fails the resource (`questionIsolation.js`):
+
+- For maths, the question is replaced by a new one on the same skill and
+  marks, as in RES-131.
+- Otherwise it is left out with its answers, the marks total is reduced, and
+  the job warns: "Question N couldn't be set out and was left out. Check the
+  numbering and the marks total, or use Revise to add a question in its
+  place." The other questions keep their numbers.
+
+Leaving a question out is the last resort. A resource written in one call
+still has the whole-document repair behind it, which can put the question
+right, so its first build passes the error on (replacing is still tried); a
+planned resource, and the repair's own build, leave it out. At most three
+questions are isolated in one build, and never the only question in its list;
+past that the build fails with its code. Each isolation logs
+`document.question_isolated`, which raises the alert.

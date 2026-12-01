@@ -3343,7 +3343,6 @@ GENERATORS["function-plot"] = (spec) => {
     svg += `<circle cx="${px}" cy="${py}" r="4.5" fill="${S.angle}"/>`;
     if (!p.label) return;
 
-    const labelW = epEstW(p.label);
     const candidates = [
       { dx:  16, dy: -18, anchor: "start"  }, // upper-right (default, keeps legacy look when nothing conflicts)
       { dx:  16, dy:  18, anchor: "start"  }, // lower-right
@@ -3354,10 +3353,40 @@ GENERATORS["function-plot"] = (spec) => {
       { dx:  26, dy:   0, anchor: "start"  }, // right
       { dx: -26, dy:   0, anchor: "end"    }, // left
     ];
+    // RES-129. A label with no clear place beside its point is tried a little
+    // further out, in the same eight directions, before anything else gives.
+    // A label that far from its point must still be in plain sight of it: with
+    // a curve between the two, it reads as naming a point on that curve.
+    const farCandidates = candidates.map((c) => ({ ...c, dx: c.dx * 2, dy: c.dy * 2, far: true }));
+    const curveBetween = (box) => {
+      const nx = Math.min(Math.max(px, box.left), box.right);
+      const ny = Math.min(Math.max(py, box.top), box.bottom);
+      const reach = Math.hypot(nx - px, ny - py);
+      if (reach <= 6) return false;
+      // From just outside the dot: the curve a point sits on passes through
+      // the point itself, and that is not a curve in the way.
+      const sx = px + ((nx - px) / reach) * 6, sy = py + ((ny - py) / reach) * 6;
+      const side = (ax, ay, bx, by2, cx, cy) => (bx - ax) * (cy - ay) - (by2 - ay) * (cx - ax);
+      for (const seg of allCurveSegments) {
+        for (let i = 0; i < seg.length - 1; i++) {
+          const [x0, y0] = seg[i];
+          const [x1, y1] = seg[i + 1];
+          // Half-open, so a curve sampled exactly on the line still counts once.
+          const acrossLine = (side(sx, sy, nx, ny, x0, y0) > 0) !== (side(sx, sy, nx, ny, x1, y1) > 0);
+          const acrossCurve = (side(x0, y0, x1, y1, sx, sy) > 0) !== (side(x0, y0, x1, y1, nx, ny) > 0);
+          if (acrossLine && acrossCurve) return true;
+        }
+      }
+      return false;
+    };
 
+    // The best clear place for `labelText` among `options`; penalty 0 means
+    // it crosses no curve or axis and sits on no tick label or arrow.
+    const placeLabel = (labelText, options) => {
+    const labelW = epEstW(labelText);
     let best = null;
-    for (let ci = 0; ci < candidates.length; ci++) {
-      const c = candidates[ci];
+    for (let ci = 0; ci < options.length; ci++) {
+      const c = options[ci];
       const anchorX = px + c.dx, anchorY = py + c.dy;
       let lL, lR;
       if (c.anchor === "end")         { lR = anchorX + EP_BOX_PAD;  lL = anchorX - labelW - EP_BOX_PAD; }
@@ -3427,33 +3456,72 @@ GENERATORS["function-plot"] = (spec) => {
 
       // Prefer lower-indexed candidates (upper-right first) when scores tie,
       // by a tiny bias so the visual is stable across runs.
-      const penalty = (crosses ? 1 : 0) + (overlapsStatic ? 1 : 0);
+      const cutOff = c.far === true && curveBetween({ left: lL, right: lR, top: lT, bottom: lB });
+      const penalty = (crosses ? 1 : 0) + (overlapsStatic ? 1 : 0) + (cutOff ? 1 : 0);
       const score = -penalty * 1000 + minNeighbour - ci * 0.1;
       if (!best || score > best.score) {
         best = { score, penalty, anchorX, anchorY, anchor: c.anchor, box: { left: lL, right: lR, top: lT, bottom: lB } };
       }
     }
 
+    return best;
+    };
+
+    // RES-129. An unplaceable label used to fail the whole diagram, and the
+    // repair then swapped one unplaceable label for another until the diagram
+    // was dropped. Now: the full label near the point, then further out; then
+    // the point's name alone ("P(4, 14)" becomes "P"); and a label that is
+    // only coordinates, which the axes already give, is left off. Anything
+    // else still goes to repair, because a point that needs its name to be
+    // told apart from another must not print without it.
+    const shorter = shorterPointLabel(p.label);
+    const attempts = [[p.label, candidates], [p.label, farCandidates]];
+    if (shorter) attempts.push([shorter, candidates], [shorter, farCandidates]);
+    let best = null;
+    let shown = p.label;
+    for (const [labelText, options] of attempts) {
+      const found = placeLabel(labelText, options);
+      if (found && found.penalty === 0) { best = found; shown = labelText; break; }
+      if (found && (!best || found.penalty < best.penalty)) best = found;
+    }
+
     if (!best || best.penalty > 0) {
+      if (isCoordinateLabel(p.label)) return;
       throw new DiagramLayoutError(
         `function-plot point label cannot be placed safely: ${p.label}`,
         {
           diagramType: "function-plot",
           label: String(p.label),
           point: { x: p.x, y: p.y },
-          candidateCount: candidates.length,
+          candidateCount: candidates.length + farCandidates.length,
           bestPenalty: best?.penalty ?? null,
         }
       );
     }
 
-    svg += text(best.anchorX, best.anchorY, p.label, { size: 15, color: S.angle, anchor: best.anchor });
+    svg += text(best.anchorX, best.anchorY, shown, { size: 15, color: S.angle, anchor: best.anchor });
     placedPointBoxes.push(best.box);
   });
 
   svg += svgClose;
   return svg;
 };
+
+/**
+ * RES-129. The point's name on its own, when a label says more than that:
+ * "P(4, 14)", "A = (2, 3)" and "P: maximum" all become the letter. Null when
+ * the label is already just a name, or has no name to keep.
+ */
+function shorterPointLabel(label) {
+  const text = String(label ?? "").trim();
+  const named = /^([A-Za-z](?:['′]|_?\d)?)\s*(?=[(=:,])/.exec(text);
+  return named && named[1].length < text.length ? named[1] : null;
+}
+
+/** A label that only repeats where the point is: "(4, 14)" or "4, 14". */
+function isCoordinateLabel(label) {
+  return /^\(?\s*[-−]?\d+(?:\.\d+)?\s*,\s*[-−]?\d+(?:\.\d+)?\s*\)?$/.test(String(label ?? "").trim());
+}
 
 // ─── 22. BAR GRAPH (column chart) ───────────────────────────────────────────
 

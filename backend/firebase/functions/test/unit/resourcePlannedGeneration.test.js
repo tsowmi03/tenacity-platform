@@ -820,7 +820,7 @@ describe("omitted diagrams and review reports (RES-106)", () => {
     let called = false;
     const out = await run([], { questions: [] }, async () => { called = true; return { parsed: { items: [] } }; });
     assert.equal(called, false);
-    assert.deepEqual(out, { warnings: [], notes: [] });
+    assert.deepEqual(out, { warnings: [], notes: [], unresolved: [] });
   });
 });
 

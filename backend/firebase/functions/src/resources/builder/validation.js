@@ -10,10 +10,34 @@ const {
 } = require("../diagramRegistry");
 const { plottable } = require("../diagramNormalise");
 
+/**
+ * RES-134. What a check refused, in a form that is safe to log: the field
+ * ("worksheet.questions[3].marks") and the rule ("must_be_an_integer"). The
+ * message itself can quote the text it refused, so it never goes to the logs.
+ */
+function describeCheck(message) {
+  const text = String(message || "");
+  const whole = (/^[A-Za-z_]\w*(?:\.\w+|\[\d+\])*/.exec(text) || [""])[0];
+  // A Venn diagram's counts are keyed by the set names the model wrote.
+  const fieldPath = whole.replace(/(\.counts)\..*$/, "$1");
+  const rule = text
+    .slice(whole.length)
+    // Quoted and bracketed text is what the model wrote; a named type is too.
+    .replace(/"[^"]*"/g, " ")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/^\s+\S+\s+is (not supported|temporarily disabled|not allowed)/, " is $1")
+    .replace(/[A-Za-z_]\w*(?:\.\w+|\[\d+\])*(?:\.|\[\d+\])(\w+)/g, "$1")
+    // The rule is the first sentence; what follows is advice to the model.
+    .split(/[;:]|\.\s/)[0];
+  const safeReason = rule.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 80);
+  return { fieldPath: fieldPath.slice(0, 160), safeReason: safeReason || "invalid" };
+}
+
 class ResourceValidationError extends TypeError {
   constructor(message) {
     super(`Invalid resource JSON: ${message}`);
     this.name = "ResourceValidationError";
+    Object.assign(this, describeCheck(message));
   }
 }
 
@@ -1321,7 +1345,37 @@ function validateQuestionPart(part, path, questionLabel) {
   validateOwnedDiagram(part, path, `${questionLabel || "a question"} part ${part.label}`);
 }
 
+/**
+ * RES-134. A check that fails inside one question says which question, and
+ * carries the question itself so the build can replace or leave out that one
+ * question instead of refusing the whole document. Diagram faults keep their
+ * own handling (the diagram is left out); this is for everything else.
+ */
+function blameQuestion(err, question, number = question?.number) {
+  if (!(err instanceof ResourceValidationError) || err.question || err.answerRow) return err;
+  if (Number.isInteger(number) && number > 0) err.questionLabel = `Question ${number}`;
+  // Not enumerable: the question is content, and must never be logged with the error.
+  if (question && typeof question === "object") Object.defineProperty(err, "question", { value: question, enumerable: false, configurable: true });
+  return err;
+}
+
+function blameAnswerRow(err, row) {
+  if (!(err instanceof ResourceValidationError) || err.question || err.answerRow) return err;
+  const number = row?.questionNumber ?? row?.taskNumber;
+  if (Number.isInteger(number) && number > 0) err.questionLabel = `Question ${number}`;
+  if (row && typeof row === "object") Object.defineProperty(err, "answerRow", { value: row, enumerable: false, configurable: true });
+  return err;
+}
+
 function validateQuestion(question, path, opts = {}) {
+  try {
+    validateQuestionChecked(question, path, opts);
+  } catch (err) {
+    throw blameQuestion(err, question);
+  }
+}
+
+function validateQuestionChecked(question, path, opts = {}) {
   assertObject(question, path);
   assertNumber(question.number, `${path}.number`, { integer: true, min: 1 });
   assertText(question.stem || question.text || question.instruction, `${path}.stem`);
@@ -1350,6 +1404,14 @@ function validateQuestionArray(questions, path, opts = {}) {
 }
 
 function validateAnswerRow(answer, path, opts = {}) {
+  try {
+    validateAnswerRowChecked(answer, path, opts);
+  } catch (err) {
+    throw blameAnswerRow(err, answer);
+  }
+}
+
+function validateAnswerRowChecked(answer, path, opts = {}) {
   assertObject(answer, path);
   assertNumber(answer.questionNumber, `${path}.questionNumber`, { integer: true, min: 1 });
   optionalText(answer.partLabel, `${path}.partLabel`);
@@ -1399,6 +1461,14 @@ function describesInsteadOfAnswers(response) {
 }
 
 function validateMarkingGuideRow(row, path, opts = {}) {
+  try {
+    validateMarkingGuideRowChecked(row, path, opts);
+  } catch (err) {
+    throw blameAnswerRow(err, row);
+  }
+}
+
+function validateMarkingGuideRowChecked(row, path, opts = {}) {
   assertObject(row, path);
   if (opts.taskNumber) assertNumber(row.taskNumber, `${path}.taskNumber`, { integer: true, min: 1 });
   else assertNumber(row.questionNumber, `${path}.questionNumber`, { integer: true, min: 1 });

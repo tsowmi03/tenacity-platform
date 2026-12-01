@@ -547,7 +547,25 @@ function answerLineItems(question, makeLines) {
   return items;
 }
 
+/**
+ * RES-134. An error while one question is being set out names that question,
+ * so the build can replace or leave out that question instead of failing. A
+ * diagram that will not draw already has its own handling and keeps it.
+ */
 async function renderQuestion(question, opts = {}) {
+  try {
+    return await renderQuestionChecked(question, opts);
+  } catch (err) {
+    if (err && typeof err === "object" && !err.question && !err.diagramSpec && question && typeof question === "object") {
+      const number = question.number ?? opts.number;
+      if (Number.isInteger(number) && number > 0) err.questionLabel = `Question ${number}`;
+      try { Object.defineProperty(err, "question", { value: question, enumerable: false, configurable: true }); } catch { /* a frozen error is left as it is */ }
+    }
+    throw err;
+  }
+}
+
+async function renderQuestionChecked(question, opts = {}) {
   const elements = [];
   const number = question?.number ?? opts.number ?? "";
   const parts = hasParts(question) ? question.parts : [];
