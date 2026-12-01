@@ -6,13 +6,18 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
 const { DEFAULT_REQUESTS, describeJob, healthCheckJob, isFault, loadRequests, parseArgs, verdict } = require("../../scripts/resourceHealthCheck");
-const { buildResourceJobDoc } = require("../../src/resources");
+const { buildResourceJobDoc, validateSubmitResourceJobPayload } = require("../../src/resources");
+const { defaultSubmissionChoice } = require("../../src/resources/modelRegistry");
 const { resourceEvent } = require("../../src/resources/resourceLog");
 
 describe("resource health check", () => {
   it("submits each fixed request as a tutor would, flagged and naming no real student", () => {
     for (const request of loadRequests(DEFAULT_REQUESTS)) {
-      const doc = healthCheckJob({ request, jobId: "job-1", runId: "run-1", buildResourceJobDoc, now: new Date("2026-12-07T00:00:00Z") });
+      const doc = healthCheckJob({ request, jobId: "job-1", runId: "run-1", buildResourceJobDoc, validateSubmitResourceJobPayload, now: new Date("2026-12-07T00:00:00Z") });
+      // Review on #425: Firestore refuses undefined fields, and a tutor who
+      // chooses no model gets the submission default, so the check must too.
+      assert.deepEqual(Object.entries(doc).filter(([, value]) => value === undefined).map(([key]) => key), []);
+      assert.equal(doc.modelChoice, defaultSubmissionChoice());
       assert.equal(doc.status, "pending", "the production trigger picks it up");
       assert.equal(doc.healthCheck, true);
       assert.equal(doc.healthCheckRun, "run-1");

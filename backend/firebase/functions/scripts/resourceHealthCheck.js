@@ -91,21 +91,23 @@ function loadRequests(ids) {
   });
 }
 
-/** The job document a tutor's submission of `request` would create, flagged as a health check. */
-function healthCheckJob({ request, jobId, runId, buildResourceJobDoc, now }) {
-  const payload = {
+/**
+ * The job document a tutor's submission of `request` would create, flagged as
+ * a health check. The request goes through the same validator as the portal's
+ * submission, so it gets the same defaults (the model a tutor gets when they
+ * choose none, no attachment fields left undefined for Firestore to refuse).
+ */
+function healthCheckJob({ request, jobId, runId, buildResourceJobDoc, validateSubmitResourceJobPayload, now }) {
+  const payload = validateSubmitResourceJobPayload({
     studentId: STUDENT_ID,
     subject: request.subject,
     year: request.year,
     resourceType: request.resourceType,
-    modelChoice: request.modelChoice || null,
-    answerMode: request.answerMode || null,
-    showMarks: typeof request.showMarks === "boolean" ? request.showMarks : null,
-    questionBank: "none",
-    includeWorking: request.answerMode === "worked",
+    ...(request.modelChoice ? { modelChoice: request.modelChoice } : {}),
+    ...(request.answerMode ? { answerMode: request.answerMode } : {}),
+    ...(typeof request.showMarks === "boolean" ? { showMarks: request.showMarks } : {}),
     customPrompt: request.customPrompt || "",
-    uploadedFiles: [],
-  };
+  });
   const doc = buildResourceJobDoc({ jobId, payload, actor: ACTOR, actorUserData: { firstName: "Health", lastName: "check" }, studentData: STUDENT, clock: () => now });
   return { ...doc, healthCheck: true, healthCheckRun: runId, healthCheckRequest: request.id };
 }
@@ -211,13 +213,13 @@ async function main() {
     jobIds = last.jobs.map((job) => job.jobId);
     startedAt = new Date(last.startedAt).toISOString();
   } else {
-    const { buildResourceJobDoc } = require("../src/resources");
+    const { buildResourceJobDoc, validateSubmitResourceJobPayload } = require("../src/resources");
     runId = `health-${new Date().toISOString().slice(0, 10)}-${randomUUID().slice(0, 6)}`;
     startedAt = new Date().toISOString();
     const now = new Date();
     const planned = requests.map((request) => {
       const ref = db.collection("resourceJobs").doc();
-      return { ref, doc: healthCheckJob({ request, jobId: ref.id, runId, buildResourceJobDoc, now }) };
+      return { ref, doc: healthCheckJob({ request, jobId: ref.id, runId, buildResourceJobDoc, validateSubmitResourceJobPayload, now }) };
     });
     console.log(`Project:  ${args.projectId}`);
     console.log(`Run:      ${runId}`);
