@@ -147,6 +147,33 @@ describe("a question that cannot work without its diagram is replaced (RES-131)"
     assert.match(lettered.calls[0].userMessage, /write only that part, without its letter/);
   });
 
+  // Review on #422: the schema allows empty working, the check sees only the
+  // answer, and the old question's working was kept under the new question.
+  it("refuses a replacement with no working when the resource prints working", async () => {
+    const parsed = worksheet();
+    const bare = { ...GOOD, workingOut: "" };
+    const { callAi, calls } = writer((all) => (all.filter((c) => !/Proposed answer:/.test(c.userMessage)).length === 1 ? bare : GOOD));
+    const out = await replaceQuestions({ job, parsed, targets: [target(parsed, 2)], callAi, model: "main-model" });
+
+    assert.equal(out.replaced.length, 1);
+    assert.equal(parsed.answers[1].workingOut, GOOD.workingOut);
+    assert.match(calls[1].userMessage, /An earlier attempt was not used: it gave no working, and this resource prints the working/);
+    assert.equal(calls.filter((c) => /Proposed answer:/.test(c.userMessage)).length, 1, "a question with no working is not sent to the check");
+
+    // If it never gives working, the question is not replaced and the old working is untouched.
+    const never = worksheet();
+    const failed = await replaceQuestions({ job, parsed: never, targets: [target(never, 2)], callAi: writer(bare).callAi, model: "main-model" });
+    assert.equal(failed.replaced.length, 0);
+    assert.deepEqual(never.answers[1], { questionNumber: 2, partLabel: null, answer: "old", workingOut: "old working" });
+
+    // A resource made with answers only has no working to print, so none is asked for.
+    const answersOnly = worksheet();
+    answersOnly.answers.forEach((row) => { row.workingOut = null; });
+    const plain = await replaceQuestions({ job, parsed: answersOnly, targets: [target(answersOnly, 2)], callAi: writer(bare).callAi, model: "main-model" });
+    assert.equal(plain.replaced.length, 1);
+    assert.deepEqual(answersOnly.answers[1], { questionNumber: 2, partLabel: null, answer: "7", workingOut: null });
+  });
+
   it("tells a printed figure from a drawing the student makes", () => {
     for (const text of ["Use the diagram to find x.", "The graph below shows a parabola.", "Find the shaded area, as shown.", "In the figure, AB is a diameter.", "The triangle shown above has sides 3 and 4."]) {
       assert.equal(refersToFigure(text), true, text);

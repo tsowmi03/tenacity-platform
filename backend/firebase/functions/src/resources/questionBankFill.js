@@ -556,6 +556,13 @@ function searchStore({ bucket, job, slots, topic }) {
   };
 }
 
+// A textbook question with no working of its own keeps the row's, as it
+// always has. A question written afresh (RES-131, no diagram) never does: the
+// old working belongs to the question it replaced.
+function workingFor(out, row) {
+  return out.png ? (out.workingOut || row.workingOut) : (out.workingOut || "");
+}
+
 function applySwap(slot, out) {
   const { width, height } = out.png ? pngSize(out.png) : {};
   const owner = slot.owner;
@@ -584,12 +591,12 @@ function applySwap(slot, out) {
       // The merged row stands for every part, so it carries the question's
       // total marks; a mark scheme prints them (practice papers do).
       if ("marks" in first) merged.marks = owner.marks;
-      if (typeof first.workingOut === "string") merged.workingOut = out.workingOut || first.workingOut;
+      if (typeof first.workingOut === "string") merged.workingOut = workingFor(out, first);
       slot.answers[index] = merged;
       rows.push(merged);
     } else {
       first.answer = out.answer;
-      if (typeof first.workingOut === "string") first.workingOut = out.workingOut || first.workingOut;
+      if (typeof first.workingOut === "string") first.workingOut = workingFor(out, first);
       rows.push(first);
     }
   }

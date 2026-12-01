@@ -177,9 +177,17 @@ Question: ${stem}${options?.length ? `\nOptions: ${options.join(" | ")}` : ""}
 Proposed answer: ${answer}`;
 }
 
+/** Whether the answers this question's rows sit in carry worked solutions. */
+function printsWorking(slot) {
+  return (slot.answerRows || []).some((row) => typeof row?.workingOut === "string");
+}
+
 /** Why a written question cannot be used, or null. */
-function unusable({ stem, answer, options, slot }) {
+function unusable({ stem, answer, workingOut, options, slot }) {
   if (!stem || !answer) return "it came back without a question or an answer";
+  // A resource that prints working needs this question's own: with none, the
+  // old question's working would be left under the new question and answer.
+  if (printsWorking(slot) && !workingOut) return "it gave no working, and this resource prints the working";
   if (refersToFigure(stem) || options.some(refersToFigure)) return "it referred to a diagram, and none is printed";
   // The live model wrote "(a) ... (4 marks) (b) ... (2 marks)" into one stem
   // (1 December 2026): the page sets out parts and marks itself.
@@ -229,10 +237,11 @@ async function writeTextQuestion({ job, parsed, slot, why, brief, callAi, model,
     const stem = slot.kind === "part" ? withoutPartLetter(tidy(written.stem), slot.partLabel) : tidy(written.stem);
     const answer = tidy(written.answer);
     const options = Array.isArray(written.options) ? written.options.map(tidy).filter(Boolean) : [];
-    const problem = unusable({ stem, answer, options, slot });
+    const workingOut = tidy(written.workingOut);
+    const problem = unusable({ stem, answer, workingOut, options, slot });
     if (problem) { rejected = problem; continue; }
     const check = await ask(checkPrompt({ stem, options, answer }), CHECK_SCHEMA, `Checking the new ${label}`);
-    if (check?.agrees === true) return { stem, options, answer, workingOut: tidy(written.workingOut) };
+    if (check?.agrees === true) return { stem, options, answer, workingOut };
     rejected = "an independent solve did not reach its answer";
   }
   return null;
