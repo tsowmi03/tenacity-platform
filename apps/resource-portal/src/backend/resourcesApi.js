@@ -41,6 +41,14 @@ export function normalizeResourceJob(id, data = {}) {
   };
 }
 
+// Weekly health-check jobs (submitted by a script, flagged healthCheck) are
+// for admins' logs and reports, never a tutor's queue, history or suggestions.
+function tutorJobs(snap) {
+  return snap.docs
+    .filter((docSnap) => docSnap.data()?.healthCheck !== true)
+    .map((docSnap) => normalizeResourceJob(docSnap.id, docSnap.data() || {}));
+}
+
 export function subscribeResourceJobs({ user }, onNext, onError) {
   assertFirestoreConfigured();
   if (!user?.uid) {
@@ -54,7 +62,7 @@ export function subscribeResourceJobs({ user }, onNext, onError) {
   return onSnapshot(
     query(collection(db, "resourceJobs"), ...constraints),
     (snap) => {
-      const jobs = snap.docs.map((docSnap) => normalizeResourceJob(docSnap.id, docSnap.data() || {}));
+      const jobs = tutorJobs(snap);
       reportOutcomes(jobs);
       onNext(jobs);
     },
@@ -79,7 +87,7 @@ export function subscribeResourceJobHistory({ user, studentId }, onNext, onError
 
   return onSnapshot(
     query(collection(db, "resourceJobs"), ...constraints),
-    (snap) => onNext(snap.docs.map((docSnap) => normalizeResourceJob(docSnap.id, docSnap.data() || {}))),
+    (snap) => onNext(tutorJobs(snap)),
     onError
   );
 }
@@ -123,8 +131,7 @@ export async function findSimilarResources({
 
   const wanted = new Set(terms);
   const targetYear = Number(year) || null;
-  const rows = snap.docs
-    .map((docSnap) => normalizeResourceJob(docSnap.id, docSnap.data() || {}))
+  const rows = tutorJobs(snap)
     .filter((job) => job.outputPath)
     .map((job) => {
       const jobTopics = Array.isArray(job.extractedTopics) ? job.extractedTopics : [];

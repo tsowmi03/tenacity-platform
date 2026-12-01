@@ -540,3 +540,36 @@ planned resource, and the repair's own build, leave it out. At most three
 questions are isolated in one build, and never the only question in its list;
 past that the build fails with its code. Each isolation logs
 `document.question_isolated`, which raises the alert.
+
+## Weekly health check of the live generator
+
+In a quiet week (school holidays) no tutor generates anything, so a deploy,
+provider or settings change that broke the generator would go unseen until
+term. `scripts/resourceHealthCheck.js` submits five fixed requests to
+production as if a tutor had, waits for them and reports how each went:
+
+```bash
+cd backend/firebase/functions
+node scripts/resourceHealthCheck.js --projectId=tenacity-tutoring-b8eb2                 # dry run
+node scripts/resourceHealthCheck.js --projectId=tenacity-tutoring-b8eb2 --commit --yes  # submit and wait
+node scripts/resourceHealthCheck.js --projectId=tenacity-tutoring-b8eb2 --report-only   # last run again
+```
+
+The requests come from the quality benchmark by id: a Year 7 diagram
+worksheet, a Year 9 trigonometry paper (planned), a Year 10 quadratics booklet,
+a Year 9 English reading paper (sourced texts) and a Year 9 visual-text
+worksheet (a sourced image). They run through the deployed queue, Functions,
+models, question bank and PDF converter, so a failure raises the usual alert.
+
+The jobs are flagged `healthCheck: true` and name a placeholder student
+(`resource-health-check`) that has no record. The resource portal never shows
+them (queue, history, suggestions); the ETA, the bank Gaps tab and print health
+leave them out; their lifecycle events carry `healthCheck: true`, so reports
+can count tutors' resources on their own. They stay in Firestore so each run
+can be compared with the last.
+
+A run is **Holding** when every job finishes with its DOCX and PDF, and **Not
+holding** when any fails, times out or comes back without a file. It writes
+`summary.json` and `summary.md`, and exits 1 on a fault. A scheduled task on
+Tom's Mac runs it every Monday and reports with the week's tutor numbers.
+

@@ -199,7 +199,8 @@ async function runPrintHealthCheck({ db, storage, pdfConverter, now = new Date()
   problems.push(...canary.problems);
 
   const snap = await db.collection("resourceJobs").orderBy("createdAt", "desc").limit(RECENT_JOBS_READ).get();
-  const jobs = snap.docs.map((doc) => ({ ...doc.data(), jobId: doc.id }));
+  // Weekly health-check jobs are reported by their own script.
+  const jobs = snap.docs.map((doc) => ({ ...doc.data(), jobId: doc.id })).filter((job) => job.healthCheck !== true);
   const { week, problems: weekProblems } = weekSummary(jobs, now.getTime());
   problems.push(...weekProblems);
 

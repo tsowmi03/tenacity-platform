@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-01 | [Weekly health check of the live resource generator](#2026-12-01--weekly-health-check-of-the-live-resource-generator) |
 | 2026-12-01 | [Every resource failure is named, and one bad question no longer fails a booklet (RES-134)](#2026-12-01--every-resource-failure-is-named-and-one-bad-question-no-longer-fails-a-booklet-res-134) |
 | 2026-12-01 | [A question that needs a diagram that can't be made is replaced (RES-131)](#2026-12-01--a-question-that-needs-a-diagram-that-cant-be-made-is-replaced-res-131) |
 | 2026-12-01 | [Graph point labels find a place instead of failing the diagram (RES-129)](#2026-12-01--graph-point-labels-find-a-place-instead-of-failing-the-diagram-res-129) |
@@ -282,6 +283,32 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-01 — Weekly health check of the live resource generator
+
+**What changed**
+- New `scripts/resourceHealthCheck.js` submits five fixed requests to the
+  production resource generator, as a tutor would, waits for them and reports
+  how each went: finished or failed (with the code and stage), warnings,
+  replaced questions, bank use, time, and whether the DOCX and PDF exist.
+- The five cover both subjects and the main kinds of work: a Year 7 diagram
+  worksheet, a Year 9 trigonometry paper, a Year 10 quadratics booklet, a
+  Year 9 English reading paper and a Year 9 visual-text worksheet.
+- These jobs are flagged `healthCheck: true` and name a placeholder student
+  with no record. The resource portal never shows them (queue, history,
+  suggestions), and the ETA, the Gaps tab and print health leave them out.
+  Their log events carry the flag, so reports count tutors' work on its own.
+- A scheduled task on Tom's Mac runs it every Monday and reports with the
+  week's tutor numbers.
+
+**Why:** Over the school holidays no resources are generated, so a deploy,
+provider or settings change that broke the generator would go unnoticed until
+term starts.
+
+**Status:** Live. Merged; the resource portal and Functions deployed, and the
+first run was made on 1 December.
 
 ---
 
