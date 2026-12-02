@@ -88,6 +88,8 @@ export default function ResourceProgress({ job }) {
   shown.current.fraction = live.fraction;
   const steps = STEPS.filter((s) => !s.mathsOnly || job.subject !== "english");
   const current = ORDER.indexOf(progress.phase);
+  // RES-145. A long booklet is written a section at a time, and counts those.
+  const sections = progress.countUnit === "sections";
   const percent = Math.round(live.fraction * 100);
   const status = progress.retrying
     ? "Taking a little longer — retrying a step"
@@ -123,7 +125,7 @@ export default function ResourceProgress({ job }) {
               <span aria-hidden="true" className="rg-gen-step-mark">
                 {state === "done" ? <Icon name="check" size={12} /> : null}
               </span>
-              <span>{step.label}</span>
+              <span>{step.key === "write" && sections ? "Writing sections" : step.label}</span>
               {detail ? <span className="muted">· {detail}</span> : null}
               <span className="sr-only">{state === "done" ? " (done)" : state === "active" ? " (in progress)" : ""}</span>
             </li>

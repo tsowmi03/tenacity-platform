@@ -17,13 +17,13 @@ const { createMemoryDb, createSmokeJob, loadLocalSecrets, loadFirebaseSecrets } 
 const { modelForChoice } = require("../src/resources/modelRegistry");
 
 function parseArgs(argv) {
-  const options = { maxCalls: 60, firebaseSecrets: false, questionBank: false, pdSourcing: false };
+  const options = { maxCalls: 60, maxMinutes: 45, firebaseSecrets: false, questionBank: false, pdSourcing: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--firebase-secrets") options.firebaseSecrets = true;
     else if (argv[i] === "--pd-sourcing") options.pdSourcing = true;
     else if (argv[i] === "--question-bank") options.questionBank = true;
-    else if (["--input", "--reference", "--output", "--max-calls"].includes(argv[i])) {
-      const key = { "--input": "input", "--reference": "reference", "--output": "output", "--max-calls": "maxCalls" }[argv[i]];
+    else if (["--input", "--reference", "--output", "--max-calls", "--max-minutes"].includes(argv[i])) {
+      const key = { "--input": "input", "--reference": "reference", "--output": "output", "--max-calls": "maxCalls", "--max-minutes": "maxMinutes" }[argv[i]];
       options[key] = argv[++i];
     } else throw new Error(`Unknown option: ${argv[i]}`);
   }
@@ -31,6 +31,9 @@ function parseArgs(argv) {
   options.maxCalls = Number(options.maxCalls);
   // A topic booklet with ~30 diagram questions makes 100+ bank calls (RES-80).
   if (!Number.isInteger(options.maxCalls) || options.maxCalls < 1 || options.maxCalls > 300) throw new Error("--max-calls must be 1–300");
+  // RES-145. A long booklet written in sections can run past 45 minutes.
+  options.maxMinutes = Number(options.maxMinutes);
+  if (!Number.isInteger(options.maxMinutes) || options.maxMinutes < 1 || options.maxMinutes > 180) throw new Error("--max-minutes must be 1–180");
   return options;
 }
 
@@ -100,7 +103,7 @@ async function runReplay(options) {
     // RES-49: the benchmark's --visual-check passes a local converter.
     ...(options.pdfConverter ? { pdfConverter: options.pdfConverter } : {}),
     callAi: async (request) => {
-      if (calls >= options.maxCalls || Date.now() - started > 45 * 60_000) throw Object.assign(new Error("Local replay budget reached"), { code: "RESOURCE_LOCAL_BUDGET", resourceControl: true });
+      if (calls >= options.maxCalls || Date.now() - started > (options.maxMinutes || 45) * 60_000) throw Object.assign(new Error("Local replay budget reached"), { code: "RESOURCE_LOCAL_BUDGET", resourceControl: true });
       calls++;
       flushState();
       const result = await callAiForResource(request);

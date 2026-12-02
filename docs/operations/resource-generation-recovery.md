@@ -643,6 +643,69 @@ To see why an email did not arrive, read the job's `delivery` and
 `deliverySends`, then the `[resourceDelivery]` and `[deliverResourceOnChange]`
 log lines for that `jobId`, then SendGrid's activity feed for the address.
 
+## RES-145: long content resources are written in sections
+
+On 2 December 2026 a Year 10 English Custom booklet asking for "roughly six
+weeks of work" failed with `RESOURCE_RECOVERY_EXHAUSTED` after 18 minutes
+(job `QPb969QzYGlXNU2C2Gld`). RES-140 had moved mixed reviews to batches of
+questions; Custom was still one call, and the size check read amounts given in
+hours only.
+
+Four types can now be written a section at a time
+(`src/resources/sectionedGeneration.js`): Custom, topic booklet, study guide
+and diagnostic test. Version 1 jobs only.
+
+| Stage | What it writes |
+| --- | --- |
+| `outline.v1` | The title and, for each section, a heading and its items (one line per explanation, exemplar or task). At most 40 sections. Counts as planning. |
+| `sections.N` | One section: a Custom section's blocks, one booklet sub-topic or one study-guide section, with the type's own prompt and schema. Told the whole outline and what earlier sections hold. |
+| `sections.N.a`, `.b` | A Custom section that ran out of time, its items shared between two calls. |
+| `questions.N` | Diagnostic test only: batches of ten planned questions (five with worked answers), numbered through the test, splitting on a timeout. |
+| `closing.reference` | The quick reference of a booklet or study guide. |
+| `solutions.subtopic.N` | Booklet: the tutor copy for one sub-topic's practice questions. Splits on a timeout. |
+| `closing.quiz.N` | Booklet: the end-of-topic quiz and its own tutor copy. Split between sub-topics on a timeout. |
+
+The sections are joined into the document shape a single call returns, so
+diagrams, sourced texts, the checks and the build are unchanged. A Custom
+resource's questions are renumbered through the whole document and its tutor
+copy is gathered into one block at the end. The portal shows "Writing sections
+· 3 of 20"; such a run does not feed the time-per-question history.
+
+**When sections are used**
+
+- Up front, when the request reads as long (`longRequestReason`): a stated
+  workload over three hours, work given in weeks, days or sessions ("six weeks
+  of work"), more than 30 questions, or wording such as "holiday booklet" or
+  "for two weeks". `outline.resolved` logs the reason and `sectionCount`.
+- As a fallback, when a single call for one of these types runs out of time.
+  The call is a stage that may split, so the first timeout records
+  `stageRecovery[...].split` and the next worker writes sections instead of
+  sending the same call again (`sections.fallback`, reason
+  `one_call_timed_out`). A booklet whose content finished but whose quiz and
+  tutor copy timed out keeps the content (`assessment_timed_out`).
+
+**Checks on each section**
+
+Each section is run through the document build's own validation as it is
+written (diagram fields aside, which are filled later). One the build would
+refuse is written again with the rule and the field as the reason
+(`section_not_printable: must_be_a_string at custom.content[2].text`). On the
+last attempt a Custom section drops the refused block
+(`sections.blocks_left_out`) rather than fail, and the job warns the tutor
+which section lost content (`RESOURCE_SECTION_CONTENT_LEFT_OUT`). A booklet's
+quiz is checked the same way before it is saved. A resource written in sections
+is never sent to the one-call whole-document repair, and one question the
+build refuses is left out with a warning, as for a planned resource.
+
+**Still one call**
+
+An essay scaffold is one essay and an annotation task is one passage, so
+neither has sections. They keep the RES-140 refusal, which now also reads
+weeks, days and sessions (`longWorkRequested`) and points to Custom, Topic
+booklet and Mixed review for a longer booklet.
+
+The failed job can be retried: Retry runs it in sections.
+
 ## Weekly health check of the live generator
 
 In a quiet week (school holidays) no tutor generates anything, so a deploy,

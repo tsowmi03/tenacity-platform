@@ -56,6 +56,41 @@ function requestedWorkloadMinutes(prompt = "") {
   return amounts.length ? Math.max(...amounts) : null;
 }
 
+// RES-145. A workload given as a span of time rather than in hours: "six
+// weeks of work", "two weeks' worth", "10 sessions of homework", "enough for
+// 3 weeks". On 2 December 2026 a Custom booklet asking for "roughly six weeks
+// of work" passed the hours-only check above and ran out the stage timer on
+// every attempt. As above, the words must mean a workload: "8 weeks, 4-5 a
+// week" is a schedule. The largest of each unit is returned, or null.
+const SPAN_WORDS = { a: 1, an: 1, one: 1, two: 2, couple: 2, three: 3, few: 3, four: 4, several: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+const SPAN_PHRASE = new RegExp(String.raw`\b(\d+(?:\.\d+)?|${Object.keys(SPAN_WORDS).join("|")})\s*-?\s*(?:of\s+)?(weeks?|days?|sessions?|lessons?)(?![\w-])`, "gi");
+const SPAN_AFTER = /^['’]?s?\s*(?:worth\b|of\s+(?:holiday\s+|daily\s+)?(?:work|homework|practice|questions|problems|revision|exercises|study|tasks|activities)\b)/i;
+function requestedWorkSpan(prompt = "") {
+  const text = String(prompt);
+  const span = {};
+  for (const m of text.matchAll(SPAN_PHRASE)) {
+    if (!SPAN_AFTER.test(text.slice(m.index + m[0].length)) && !WORK_BEFORE.test(text.slice(0, m.index))) continue;
+    const count = Number(m[1]) || SPAN_WORDS[m[1].toLowerCase()];
+    const unit = /^week/i.test(m[2]) ? "weeks" : /^day/i.test(m[2]) ? "days" : "sessions";
+    span[unit] = Math.max(span[unit] || 0, count);
+  }
+  return Object.keys(span).length ? span : null;
+}
+
+// More than one model call can write (about three hours of work), in the
+// tutor's own terms ("8 hours", "6 weeks"), or null when the request is not
+// that long or does not say.
+const ONE_CALL_MAX_WORK_MINUTES = 180;
+function longWorkRequested(prompt = "") {
+  const minutes = requestedWorkloadMinutes(prompt);
+  if (minutes > ONE_CALL_MAX_WORK_MINUTES) return `${Math.round((minutes / 60) * 10) / 10} hours`;
+  const span = requestedWorkSpan(prompt) || {};
+  if (span.weeks >= 2) return `${span.weeks} weeks`;
+  if (span.days >= 7) return `${span.days} days`;
+  if (span.sessions >= 8) return `${span.sessions} sessions`;
+  return null;
+}
+
 function separateReadingMinutes(prompt = "") {
   const match = [...String(prompt).matchAll(TIME_PHRASE)].find((m) => isReadingTime(prompt, m));
   return match ? toMinutes(match) : null;
@@ -260,5 +295,5 @@ async function verifyPlannedContentLogged({ job, request, callAi, plan, parsed, 
     ? { overrun, estimatedMinutes, requestedMinutes: scope.minutes || null, minutesByQuestion, issues: repairableIssues } : null };
 }
 
-module.exports = { requestedWorkloadMinutes, reportsPlannedDiagramMissing, TIMING_OVER_TOLERANCE, TIMING_UNDER_TOLERANCE, separateReadingMinutes, timingFits, sourceScope, requestedMinutes, validatePlannedCoverage, verifyPlannedContent, validateReview,
+module.exports = { requestedWorkloadMinutes, requestedWorkSpan, longWorkRequested, ONE_CALL_MAX_WORK_MINUTES,reportsPlannedDiagramMissing, TIMING_OVER_TOLERANCE, TIMING_UNDER_TOLERANCE, separateReadingMinutes, timingFits, sourceScope, requestedMinutes, validatePlannedCoverage, verifyPlannedContent, validateReview,
   coverageCounts, canKeepDraftAfterReview, unavailableReviewWarning };

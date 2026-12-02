@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-02 | [Long Custom resources, topic booklets, study guides and diagnostic tests finish: written in sections (RES-145)](#2026-12-02--long-custom-resources-topic-booklets-study-guides-and-diagnostic-tests-finish-written-in-sections-res-145) |
 | 2026-12-02 | [A general AI repair behind the document build and the print check (RES-144)](#2026-12-02--a-general-ai-repair-behind-the-document-build-and-the-print-check-res-144) |
 | 2026-12-02 | [Valid maths no longer holds a booklet back; one unfixable question is replaced (RES-143)](#2026-12-02--valid-maths-no-longer-holds-a-booklet-back-one-unfixable-question-is-replaced-res-143) |
 | 2026-12-02 | [Finished resources can be emailed (RES-141)](#2026-12-02--finished-resources-can-be-emailed-res-141) |
@@ -287,6 +288,46 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-02 — Long Custom resources, topic booklets, study guides and diagnostic tests finish: written in sections (RES-145)
+
+**What changed**
+- A long Custom resource, topic booklet, study guide or diagnostic test is
+  now outlined first and then written one section at a time. Each section is
+  saved as it finishes and is never written again. A section that runs out of
+  time is written as two halves.
+- A request counts as long when it states more than three hours of work,
+  gives its size in weeks, days or sessions ("six weeks of work"), asks for
+  more than 30 questions, or is worded as a holiday booklet.
+- A normal-sized request for one of these types is still written in one go.
+  If that runs out of time, it moves to sections after the first timeout
+  instead of being sent twice more, so a size worded in a way the check does
+  not read still finishes.
+- Each section is checked with the document build's own rules as it is
+  written. One with an empty block or question is written again by itself,
+  told what was wrong; it used to surface only at the build, after everything
+  else was done.
+- A long topic booklet's answers are written per sub-topic and its quiz
+  separately, so neither has to fit one call.
+- The portal shows "Writing sections · 3 of 20" while such a resource is
+  written.
+- Essay scaffolds and annotation tasks hold one essay or one passage, so they
+  are still written in one call. Their size refusal now reads weeks, days and
+  sessions as well as hours, and points to Custom, Topic booklet or Mixed
+  review for a longer booklet.
+
+**Why:** On 2 December a tutor's Year 10 English Custom booklet asking for
+"roughly six weeks of work" failed after 18 minutes with nothing saved.
+RES-140 had moved mixed reviews to batches; the other types were still one
+call, and its size check read amounts given in hours only.
+
+**Status:** Live. Merged, with Functions and the resource portal deployed on
+2 December 2026. The request that failed was run against the live models
+before release and completed with no retries: 36 sections and 110 tasks, a
+163-page booklet, written in 41 minutes. The production PDF converter printed
+it in 16 seconds.
 
 ---
 
