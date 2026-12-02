@@ -305,6 +305,12 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
           // goes into a new attempt.
           const ask = planDeadEnd(request.stageId, err?.code);
           if (ask) throw Object.assign(ask, { reason: err.reason });
+          // RES-140. A stage that cannot be split and ran out of time on every
+          // attempt was asked for more than one call can write. Say so: "reduce
+          // the request" did not tell the tutor what was wrong.
+          if (err?.code === "RESOURCE_STAGE_TIMEOUT" && !request.splitAllowed) {
+            throw controlError("RESOURCE_RECOVERY_EXHAUSTED", "This request was too large to write in one go: it ran out of time on every attempt. Ask for less in this resource (fewer topics, questions or hours of work), or split it into smaller resources.");
+          }
           throw controlError("RESOURCE_RECOVERY_EXHAUSTED", "Generation reached its recovery limit. Completed stages are retained; reduce the request before retrying.");
         }
         throw controlError("RESOURCE_STAGE_YIELD", next.split ? "Continuing in smaller batches" : next.fallback ? "Retrying this stage with the backup model" : "Retrying this stage from saved progress");

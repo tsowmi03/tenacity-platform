@@ -42,6 +42,20 @@ function requestedMinutes(prompt = "") {
   return match ? toMinutes(match) : null;
 }
 
+// RES-140. The amount of work a request asks for, when it says so in words
+// that can only mean a workload: "8 hours worth", "5 hours of homework",
+// "enough for 6 hours". A bare time ("a 3 hour exam", "for a 90-minute lesson")
+// is not one. The largest such amount is returned, or null.
+const WORK_AFTER = /^\s*(?:'s\s+)?(?:worth\b|of\s+(?:work|homework|practice|questions|problems|revision|exercises)\b)/i;
+const WORK_BEFORE = /\b(?:enough|sufficient)\s+(?:work\s+|questions\s+|content\s+|material\s+)?(?:for|to\s+(?:last|fill|cover))\s+(?:about\s+|around\s+|at\s+least\s+|roughly\s+)?$/i;
+function requestedWorkloadMinutes(prompt = "") {
+  const text = String(prompt);
+  const amounts = [...text.matchAll(TIME_PHRASE)]
+    .filter((m) => WORK_AFTER.test(text.slice(m.index + m[0].length)) || WORK_BEFORE.test(text.slice(0, m.index)))
+    .map(toMinutes);
+  return amounts.length ? Math.max(...amounts) : null;
+}
+
 function separateReadingMinutes(prompt = "") {
   const match = [...String(prompt).matchAll(TIME_PHRASE)].find((m) => isReadingTime(prompt, m));
   return match ? toMinutes(match) : null;
@@ -96,7 +110,9 @@ function validatePlannedCoverage(plan, scope) {
   if (scope.minutes) {
     const minutes = plan.questions.reduce((n, q) => n + (Number(q.estimatedMinutes) || 0), 0);
     if (requestedMinutes(plan.timeAllowed || "") !== scope.minutes || !timingFits(minutes, scope.minutes)) {
-      warnings.push({ code: "RESOURCE_PLAN_TIMING_WARNING", message: `This paper may not fit the ${scope.minutes}-minute sitting. Check its length before printing.` });
+      warnings.push({ code: "RESOURCE_PLAN_TIMING_WARNING", message: scope.booklet
+        ? `This booklet may not hold the ${scope.minutes} minutes of work you asked for. Check its length before printing.`
+        : `This paper may not fit the ${scope.minutes}-minute sitting. Check its length before printing.` });
     }
   }
   return warnings;
@@ -173,6 +189,10 @@ function reviewContext({ job, images = [], scope, trimmedForTime = false }) {
   if (trimmedForTime) {
     lines.push("This paper was too long for the sitting, so tasks in it were deliberately shortened. Do not report a task as too short or ask for it to be longer.");
   }
+  // RES-140. A mixed review is sized by its total work and grouped by topic.
+  if (scope?.booklet) {
+    lines.push(`This is a mixed review booklet grouped by topic. Difficulty should rise within each topic group, not across the whole booklet.${scope.minutes ? ` The tutor asked for about ${scope.minutes} minutes of work in total, spread over many sessions; it is not one sitting.` : ""}`);
+  }
   if (job.subject !== "english") {
     lines.push('Diagrams are added after this check, so you cannot see them. A question or part whose diagramType is not "none" will have its diagram, graph or grid when printed: never report one as missing or unsupplied. Its diagramBrief lists what that diagram will show, so the stem does not repeat those values: treat them as given, and never report them as missing from the question. Do report a question that depends on a diagram when its diagramType is "none".');
   }
@@ -190,7 +210,7 @@ function reviewContext({ job, images = [], scope, trimmedForTime = false }) {
 }
 
 async function verifyPlannedContentLogged({ job, request, callAi, plan, parsed, scope, images = [], attempt = 0, trimmedForTime = false }) {
-  const questions = job.resourceType === "practice-paper" ? parsed.sections.flatMap((s) => s.questions) : parsed.questions;
+  const questions = ["practice-paper", "mixed-review"].includes(job.resourceType) ? parsed.sections.flatMap((s) => s.questions) : parsed.questions;
   const result = await callAi({ ...request, optionalReview: true,
     checkpointContract: { version: 1, inputs: [request.userMessage, scope, plan, parsed, job.subject, job.year, job.resourceType, images, trimmedForTime] },
     stageId: attempt ? `content.review.v1.r${attempt}` : "content.review.v1", stageLabel: attempt ? "Re-checking after repairs" : "Checking topic coverage, exclusions and sitting time",
@@ -206,13 +226,19 @@ async function verifyPlannedContentLogged({ job, request, callAi, plan, parsed, 
   const coverage = coverageCounts(scope, covered);
   const estimatedMinutes = review.questions.reduce((n, q) => n + q.estimatedMinutes, 0);
   const timingMatches = timingFits(estimatedMinutes, scope.minutes);
-  const overrun = Boolean(scope.minutes) && estimatedMinutes > scope.minutes * TIMING_OVER_TOLERANCE;
+  const over = Boolean(scope.minutes) && estimatedMinutes > scope.minutes * TIMING_OVER_TOLERANCE;
+  // Only a sitting is cut back to its time. Extra holiday work is reported, not
+  // removed (RES-140).
+  const overrun = over && !scope.booklet;
   const longest = [...review.questions].sort((a, b) => b.estimatedMinutes - a.estimatedMinutes).slice(0, 3)
     .map((q) => `Question ${q.number} (${Math.round(q.estimatedMinutes)} min)`).join(", ");
   const warnings = [];
   if (coverage.missing) warnings.push({ code: "RESOURCE_COVERAGE_WARNING", message: `This resource covers ${coverage.covered} of the ${coverage.required} requested ${scope.coverageMode === "chapter" ? "chapters" : "topics"}. Check it before printing.` });
   if (coverage.excluded) warnings.push({ code: "RESOURCE_EXCLUSIONS_WARNING", message: "The review identified content outside the requested scope. Check the exclusions before use." });
-  if (!timingMatches) warnings.push({ code: "RESOURCE_TIMING_WARNING", message: overrun
+  if (!timingMatches && scope.booklet) warnings.push({ code: "RESOURCE_TIMING_WARNING", message: over
+    ? `This booklet holds about ${Math.round(estimatedMinutes)} minutes of work, more than the ${scope.minutes} minutes you asked for.`
+    : `This booklet may run short: about ${Math.round(estimatedMinutes)} minutes of work for the ${scope.minutes} minutes you asked for.` });
+  else if (!timingMatches) warnings.push({ code: "RESOURCE_TIMING_WARNING", message: overrun
     ? `This paper will take about ${Math.round(estimatedMinutes)} minutes for the requested ${scope.minutes}-minute sitting. The longest questions are ${longest}.`
     : `This paper may run short: about ${Math.round(estimatedMinutes)} minutes of work for the requested ${scope.minutes}-minute sitting.` });
   if (!review.difficultyPass && !issues.length) warnings.push({ code: "RESOURCE_DIFFICULTY_WARNING", message: "Check the difficulty progression before using this resource." });
@@ -234,5 +260,5 @@ async function verifyPlannedContentLogged({ job, request, callAi, plan, parsed, 
     ? { overrun, estimatedMinutes, requestedMinutes: scope.minutes || null, minutesByQuestion, issues: repairableIssues } : null };
 }
 
-module.exports = { reportsPlannedDiagramMissing, TIMING_OVER_TOLERANCE, TIMING_UNDER_TOLERANCE, separateReadingMinutes, timingFits, sourceScope, requestedMinutes, validatePlannedCoverage, verifyPlannedContent, validateReview,
+module.exports = { requestedWorkloadMinutes, reportsPlannedDiagramMissing, TIMING_OVER_TOLERANCE, TIMING_UNDER_TOLERANCE, separateReadingMinutes, timingFits, sourceScope, requestedMinutes, validatePlannedCoverage, verifyPlannedContent, validateReview,
   coverageCounts, canKeepDraftAfterReview, unavailableReviewWarning };

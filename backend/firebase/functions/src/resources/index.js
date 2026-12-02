@@ -11,7 +11,7 @@ const admin = require("firebase-admin");
 
 const { createDurableCaller, assertRequestSize, generateWorksheetBatches, WORKSHEET_BATCH_SIZE, MAX_RECOVERIES, controlError } = require("./durableStages");
 const { resourceEvent, resourceStage, terminalFields, timestampMs } = require("./resourceLog");
-const { canKeepDraftAfterReview, requestedMinutes, unavailableReviewWarning } = require("./contentVerification");
+const { canKeepDraftAfterReview, requestedMinutes, requestedWorkloadMinutes, unavailableReviewWarning } = require("./contentVerification");
 const { generatePlannedResource, usesPlannedGeneration } = require("./plannedGeneration");
 const { PUBLIC_DOMAIN, hoistPartReferences, normaliseStimulusAttribution, removeUnusedStimulusTexts } = require("./stimulusIntegrity");
 const { stripStructureGuidance } = require("./englishGuidance");
@@ -1698,6 +1698,20 @@ async function buildDocxWithDiagramReliability({
   }
 }
 
+// RES-140. A resource written in one model call holds about this much work.
+// Asked for more, the call ran to the six-minute stage limit on both models
+// and the job failed 18 minutes later with nothing saved. The tutor is told
+// straight away instead. Worksheets, practice papers and mixed reviews are
+// written in batches and have no such limit.
+const ONE_CALL_MAX_WORK_MINUTES = 180;
+function assertOneCallWorkload(job) {
+  if (usesPlannedGeneration(job) || job.resourceType === "worksheet") return;
+  const minutes = requestedWorkloadMinutes(job.customPrompt || "");
+  if (!minutes || minutes <= ONE_CALL_MAX_WORK_MINUTES) return;
+  const hours = Math.round((minutes / 60) * 10) / 10;
+  throw controlError("RESOURCE_SIZE_LIMIT", `This asks for about ${hours} hours of work, more than this resource type can hold in one resource (about ${ONE_CALL_MAX_WORK_MINUTES / 60} hours). Ask for up to ${ONE_CALL_MAX_WORK_MINUTES / 60} hours here, or use a Mixed review, Worksheet or Practice paper for a longer booklet.`);
+}
+
 /**
  * Pull search topics out of a generated resource for the suggestion system.
  * Handles both schema shapes: `topics: string[]` (practice-paper, study-guide,
@@ -3355,6 +3369,9 @@ async function runGenerationPipelineLogged(job, deps) {
   const sourcingCallAi = createAnalyticsAiCaller({ job, callAi });
 
   throwIfCancelled(deps);
+  // Before any reference is read or text sourced: both make model calls, and
+  // an oversized one-call request is refused whatever they return.
+  assertOneCallWorkload(job);
   const uploadedContent = await downloadUploadedContent({
     job, storage, extractText, callAi: trackedCallAi, visionModel: referenceVisionModel(generationModel), signal: deps.signal,
     pdfConverter: deps.pdfConverter || null,

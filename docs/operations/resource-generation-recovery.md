@@ -541,6 +541,53 @@ questions are isolated in one build, and never the only question in its list;
 past that the build fails with its code. Each isolation logs
 `document.question_isolated`, which raises the alert.
 
+## RES-140: mixed reviews are planned; one-call types refuse an oversized request
+
+On 1 December 2026 two maths mixed reviews asking for "8 hours worth" of
+holiday work failed with `RESOURCE_RECOVERY_EXHAUSTED` after 18 and 36
+minutes. A mixed review was written in one call, which ran to the six-minute
+stage limit on GPT twice and then on the Opus fallback. A stage that cannot be
+split can only be sent again.
+
+Every version 1 mixed review now uses planned generation, like practice
+papers: `plan.v2`, then `questions.N` and `solutions.N` batches of five (worked
+answers) or ten that split on a timeout, then the content review. The
+assembled document keeps the mixed-review shape (`sections[].topic`), one
+group per planned section.
+
+A mixed review is a booklet, not a sitting, so its timing rules differ:
+
+- The planner works out the total work the tutor asked for ("8 hours worth",
+  "30 minutes a day for two weeks") and returns it as `timeAllowed` in minutes.
+  The regex reading of the prompt is not used: its first time phrase is often
+  a daily rate. `scope.booklet` is `true` and `scope.minutes` is filled from
+  the plan.
+- A plan whose `estimatedMinutes` are outside 75–115% of that total is sent
+  back with `booklet_work_not_requested_total`. One that is still off on the
+  last attempt is kept (`plan.work_accepted`, `plan.workAccepted` on the saved
+  plan).
+- The review reports a booklet that runs long or short as a
+  `RESOURCE_TIMING_WARNING`. It never triggers the timing repair: extra
+  holiday work is not cut.
+- With no stated amount of work the planner uses the usual 3–5 topic groups of
+  4–6 questions.
+
+The other types (topic booklet, study guide, diagnostic test, essay scaffold,
+annotation task, custom, and a worksheet with a small explicit count) are
+still one call. Two things changed for them:
+
+- A request that states more than three hours of work in words that can only
+  mean a workload ("8 hours worth", "5 hours of homework", "enough for 6
+  hours") is refused before any model call with `RESOURCE_SIZE_LIMIT`
+  (`requestedWorkloadMinutes`, `ONE_CALL_MAX_WORK_MINUTES`). A time that
+  describes an exam or a lesson ("the 3 hour HSC exam") is not a workload.
+- When a stage that cannot split times out on every attempt, the
+  `RESOURCE_RECOVERY_EXHAUSTED` message says the request was too large to
+  write in one go and to ask for less, instead of "reduce the request".
+
+A mixed review that failed before this release can be retried: Retry runs it
+on the planned path.
+
 ## Weekly health check of the live generator
 
 In a quiet week (school holidays) no tutor generates anything, so a deploy,
