@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-02 | [Valid maths no longer holds a booklet back; one unfixable question is replaced (RES-143)](#2026-12-02--valid-maths-no-longer-holds-a-booklet-back-one-unfixable-question-is-replaced-res-143) |
 | 2026-12-02 | [Finished resources can be emailed (RES-141)](#2026-12-02--finished-resources-can-be-emailed-res-141) |
 | 2026-12-02 | [Long mixed reviews finish: written in batches, not one call (RES-140)](#2026-12-02--long-mixed-reviews-finish-written-in-batches-not-one-call-res-140) |
 | 2026-12-01 | [Weekly health check of the live resource generator](#2026-12-01--weekly-health-check-of-the-live-resource-generator) |
@@ -285,6 +286,37 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-02 — Valid maths no longer holds a booklet back; one unfixable question is replaced (RES-143)
+
+**What changed**
+- A maths command written straight before `\text{}` stays a command. The
+  document builder used to join the words onto it:
+  `\mid\text{at least one black}` became `\midat least one black`, which it
+  then refused as notation it did not know. The same held for
+  `\times\text{cm}` and the other font wrappers.
+- The AI maths repair now runs when it cannot find the reported text in the
+  booklet: it rewrites the question or answer the fault names. Before, it gave
+  up without calling the model.
+- Maths in a numbered question or answer that still cannot be typeset after
+  the repair no longer fails the booklet. The question is replaced by a new
+  one on the same skill and marks, and failing that it is left out with a
+  warning. This is the RES-134 safety net, which had left maths faults out.
+- Maths that names no question (a section heading) still holds the booklet
+  back.
+
+**Why:** A Year 10 topic booklet failed on 2 December on one answer, reported
+as "Answer Q12 black\midat". The answer was valid. Our own builder broke it,
+and the repair searched the booklet for text that existed only in the
+builder's output, so it found nothing to fix.
+
+**Status:** Live. Functions deployed after the merge.
+
+**Next steps**
+- RES-142: Retry after a maths failure replays the saved content, so it fails
+  the same way.
 
 ---
 

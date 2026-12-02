@@ -184,6 +184,78 @@ describe("maths repair before Ready", () => {
     assert.equal(rounds, 2);
   });
 
+  // Production job PpDPTbQkPRrJ4fuKUHov: a Year 10 booklet was held back on
+  // Answer Q12 "black\midat". The answer was valid LaTeX; unwrapping \text{}
+  // joined its words onto \mid.
+  const CONDITIONAL = String.raw`$P(\text{both black}\mid\text{at least one black})=\frac{1/6}{5/6}=\frac{1}{5}$`;
+
+  it("keeps a command apart from the \\text{} that follows it", () => {
+    assert.equal(
+      normaliseLaTeXCommands(String.raw`P(\text{both black}\mid\text{at least one black})`),
+      "P(both black| at least one black)"
+    );
+    assert.equal(normaliseLaTeXCommands(String.raw`5\times\text{cm}`), "5× cm");
+    assert.equal(normaliseLaTeXCommands(String.raw`\text{a}\text{b} \mathrm{cm}^2`), "ab cm^2");
+  });
+
+  it("builds a conditional probability answer with no fallback", async () => {
+    const mathIssues = [];
+    const buffer = await buildResourceDocx("worksheet", worksheet(["Find the probability."], [CONDITIONAL]), { ...OPTIONS, mathIssues });
+    assert.deepEqual(mathIssues, []);
+    assert.doesNotMatch(plainText(documentXml(buffer)), /\\mid|midat/);
+  });
+
+  it("rewrites the named question when no field holds the reported expression", async () => {
+    const { resolveQuestion, parseQuestionRef } = require("../../src/resources/visualCheck");
+    const resource = worksheet(["Fine.", "Find the probability."], ["See working", CONDITIONAL]);
+    const issues = [{ location: "Answer Q2", source: String.raw`black\midat`, shownAs: "" }];
+    assert.equal(affectedFields(resource, issues).length, 0);
+    const calls = [];
+    const fixed = CONDITIONAL.replace(String.raw`\mid`, " | ");
+    const changed = await repairMathFallbacks({
+      resource, issues, round: 1, attempt: 1, resolveQuestion, parseQuestionRef,
+      callAi: async (request) => { calls.push(request); return { parsed: { fixes: [{ index: 1, text: fixed }] } }; },
+    });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].userMessage, /\(Answer Q2\) could not typeset: black\\midat/);
+    assert.doesNotMatch(calls[0].userMessage, /Fine\./);
+    assert.equal(changed, 1);
+    assert.equal(resource.answers[1].answer, fixed);
+  });
+
+  it("has the one question replaced when its maths can't be repaired", async () => {
+    const replacedWith = [];
+    const built = await buildDocxWithDiagramReliability({
+      resourceType: "worksheet",
+      parsed: worksheet(["Fine x^2.", BROKEN, "Also fine."]),
+      options: OPTIONS,
+      buildDocx: buildResourceDocx,
+      repairMath: async () => 0,
+      replaceQuestion: async ({ question, label }) => {
+        replacedWith.push(label);
+        question.stem = "Simplify x^{2} \\times x^{3}.";
+        return { label };
+      },
+    });
+    assert.deepEqual(replacedWith, ["Question 2"]);
+    assert.equal(built.resource.questions.length, 3);
+    assert.equal(built.replaced.length, 1);
+    assert.doesNotMatch(plainText(documentXml(built.buffer)), /x\^\{/);
+  });
+
+  it("leaves the one question out, with a warning, when it can't be replaced either", async () => {
+    const built = await buildDocxWithDiagramReliability({
+      resourceType: "worksheet",
+      parsed: worksheet(["Fine x^2.", BROKEN, "Also fine."]),
+      options: OPTIONS,
+      buildDocx: buildResourceDocx,
+      repairMath: async () => 0,
+    });
+    assert.deepEqual(built.resource.questions.map((q) => q.number), [1, 3]);
+    assert.equal(built.warnings[0].code, "QUESTION_LEFT_OUT");
+    assert.match(built.warnings[0].message, /^Question 2 couldn't be set out and was left out/);
+  });
+
   it("fails at once when the repair changes nothing", async () => {
     await assert.rejects(
       buildDocxWithDiagramReliability({

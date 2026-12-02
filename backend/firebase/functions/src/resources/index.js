@@ -1695,6 +1695,8 @@ async function buildDocxWithDiagramReliability({
         if (isolated.warning) warnings.push(isolated.warning);
         logger.warn("One question failed the build and was isolated", { questionLabel: isolated.label, action: isolated.action, ...isolated.fields });
         onQuestionIsolated?.(isolated);
+        // A question written afresh gets the maths repair afresh.
+        if (err.code === "RESOURCE_MATH_UNRESOLVED") mathRepairRounds = 0;
         continue;
       }
       // RES-129. A required diagram that will not draw is left out with a
@@ -1788,6 +1790,8 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
       callAi,
       model,
       signal,
+      resolveQuestion,
+      parseQuestionRef,
       attempt: Number(job.attemptCount) || 1,
     })); }
     : null;

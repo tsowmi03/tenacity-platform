@@ -44,13 +44,15 @@ function questionEntries(resource) {
 
 /**
  * Whether a build error is one question's fault. Signals that stop or hand on
- * the job are not; nor is a diagram (left out by its own path), nor maths the
- * repair could not settle (that names expressions, and has its own handling).
+ * the job are not; nor is a diagram (left out by its own path). Maths the
+ * repair could not settle is, when it is in a numbered question: production
+ * job PpDPTbQkPRrJ4fuKUHov lost a 14-question booklet to one answer.
  */
 function namesOneQuestion(err) {
   if (!err || typeof err !== "object") return false;
-  if (isCancellationError(err) || err.resourceControl || err.name === "AbortError") return false;
-  if (err.diagramSpec || err.code === "RESOURCE_MATH_UNRESOLVED") return false;
+  if (isCancellationError(err) || err.name === "AbortError" || err.diagramSpec) return false;
+  if (err.code === "RESOURCE_MATH_UNRESOLVED") return Boolean(err.question);
+  if (err.resourceControl) return false;
   return Boolean(err.question || err.answerRow);
 }
 
