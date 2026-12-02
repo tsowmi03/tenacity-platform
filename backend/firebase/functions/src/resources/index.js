@@ -13,6 +13,7 @@ const { createDurableCaller, assertRequestSize, generateWorksheetBatches, WORKSH
 const { resourceEvent, resourceStage, terminalFields, timestampMs } = require("./resourceLog");
 const { canKeepDraftAfterReview, requestedMinutes, requestedWorkloadMinutes, unavailableReviewWarning } = require("./contentVerification");
 const { generatePlannedResource, usesPlannedGeneration } = require("./plannedGeneration");
+const { prepareDelivery, validateDeliveryRequest } = require("./delivery");
 const { PUBLIC_DOMAIN, hoistPartReferences, normaliseStimulusAttribution, removeUnusedStimulusTexts } = require("./stimulusIntegrity");
 const { stripStructureGuidance } = require("./englishGuidance");
 const { judgeStimulusImages } = require("./imageJudge");
@@ -342,6 +343,10 @@ function validateSubmitResourceJobPayload(input) {
     uploadedFileName: (value) =>
       nullableString(value, "uploadedFileName", { max: 240 }),
     uploadedFiles: validateUploadedFilesField,
+    // RES-141. Who the finished resource is emailed to, and whether the tutor
+    // is told when it is ready. Absent from older portals: undefined, so the
+    // payload and the job are exactly as before.
+    delivery: (value) => validateDeliveryRequest(value) || undefined,
   });
 
   try {
@@ -567,6 +572,7 @@ function buildResourceJobDoc({
   studentData,
   clock,
   lineage = null,
+  delivery = null,
 }) {
   const requestedModel = configuredModelForResourceType(
     payload.resourceType,
@@ -646,6 +652,8 @@ function buildResourceJobDoc({
     leaseExpiresAt: null,
     startedAt: null,
     completedAt: null,
+    // RES-141. Only on a job that asked for an email or a notice.
+    ...(delivery ? { delivery, deliverySends: [] } : {}),
   };
 }
 
@@ -1018,14 +1026,23 @@ async function createResourceJobImpl({ payload, actor, deps }) {
     throw new HttpsError("not-found", `Student not found: ${payload.studentId}`);
   }
 
+  const actorUserData = userSnap?.exists ? userSnap.data() : null;
+  // RES-141. Resolved before the job exists, so a recipient that cannot be
+  // used refuses the submission rather than failing 40 minutes later.
+  const delivery = await prepareDelivery({
+    db, request: payload.delivery, actor, actorUserData,
+    studentId: payload.studentId, studentData: studentSnap.data() || {}, ...(clock ? { clock } : {}),
+  });
+
   const jobRef = db.collection("resourceJobs").doc();
   const doc = buildResourceJobDoc({
     jobId: jobRef.id,
     payload,
     actor,
-    actorUserData: userSnap?.exists ? userSnap.data() : null,
+    actorUserData,
     studentData: studentSnap.data() || {},
     clock,
+    delivery,
     lineage: sourceJob
       ? {
           rootId: lineageRootFor(sourceJob, payload.sourceJobId),

@@ -203,9 +203,17 @@
     "./timetable_functions",
     "deleteUserByUidV2"
   ],
+  "deliverResourceOnChange": [
+    "../src/resources/deliveryFunctions",
+    "deliverResourceOnChange"
+  ],
   "dryRunCurrentTermInvoices": [
     "./timetable_functions",
     "dryRunCurrentTermInvoices"
+  ],
+  "emailResource": [
+    "../src/resources/deliveryFunctions",
+    "emailResource"
   ],
   "enrollStudentOneOff": [
     "./notifications/attendance",
@@ -250,6 +258,10 @@
   "linkUsers": [
     "./uidLink",
     "linkUsers"
+  ],
+  "listResourceRecipients": [
+    "../src/resources/deliveryFunctions",
+    "listResourceRecipients"
   ],
   "manageQuestionBank": [
     "../src/questionBank/review",
@@ -402,6 +414,10 @@
   "submitResourceRevision": [
     "../src/resources/index",
     "submitResourceRevision"
+  ],
+  "sweepResourceDeliveries": [
+    "../src/resources/deliveryFunctions",
+    "sweepResourceDeliveries"
   ],
   "syncGoogleCalendar": [
     "../src/calendar/syncGoogleCalendar",

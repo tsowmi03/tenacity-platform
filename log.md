@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-02 | [Finished resources can be emailed: the sending side (RES-141)](#2026-12-02--finished-resources-can-be-emailed-the-sending-side-res-141) |
 | 2026-12-02 | [Long mixed reviews finish: written in batches, not one call (RES-140)](#2026-12-02--long-mixed-reviews-finish-written-in-batches-not-one-call-res-140) |
 | 2026-12-01 | [Weekly health check of the live resource generator](#2026-12-01--weekly-health-check-of-the-live-resource-generator) |
 | 2026-12-01 | [Every resource failure is named, and one bad question no longer fails a booklet (RES-134)](#2026-12-01--every-resource-failure-is-named-and-one-bad-question-no-longer-fails-a-booklet-res-134) |
@@ -284,6 +285,39 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-02 — Finished resources can be emailed: the sending side (RES-141)
+
+**What changed**
+- The resource generator can email a finished booklet as a PDF to a student,
+  a parent, a tutor or an admin. It is sent from
+  `resources@tenacitytutoring.com` in the tutor's name, and replies go to the
+  tutor. The tutor can add a short note.
+- A request can name who the booklet goes to. It is sent as soon as the
+  resource finishes, warnings or not, and the tutor gets an email saying it
+  went, with any warnings listed. A tutor can also ask only to be told when
+  it is ready.
+- If the resource fails, or stops to ask a question, the tutor is emailed the
+  reason. A Retry that finishes still sends the booklet.
+- Any finished resource can be emailed by any tutor or admin, up to 30 a day
+  each. Every send is recorded on the resource.
+- A parent or staff member is looked up from their record, and a parent must
+  belong to that student. A typed address is remembered for the student and
+  offered next time.
+- This is the sending side only. Nothing in the portal uses it yet.
+
+**Why:** A long booklet can take 45 minutes to generate (RES-140). Tutors
+should not have to keep the portal open, and the booklet usually needs to
+reach the student.
+
+**Status:** Live. Merged and Functions deployed on 2 December 2026. No tutor
+can reach it until the portal screens ship.
+
+**Next steps**
+- Portal: "Email this" on a finished resource, then the recipient choice on
+  the request form (the rest of RES-141).
 
 ---
 

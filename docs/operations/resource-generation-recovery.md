@@ -588,6 +588,55 @@ still one call. Two things changed for them:
 A mixed review that failed before this release can be retried: Retry runs it
 on the planned path.
 
+## RES-141: emailing a finished resource
+
+A job may carry a `delivery` block, written by `submitResourceJob` when the
+request names a recipient or asks for the tutor to be told. A job without one
+is never touched. The code is in `src/resources/delivery.js`; the Functions
+are in `src/resources/deliveryFunctions.js`.
+
+| Field | Meaning |
+| --- | --- |
+| `delivery.recipient` | `{kind: parent, staff or custom, uid, email, name}`, or null for a notice to the tutor only. A parent or staff member is sent by the portal as a uid and looked up on the server; a parent must be linked to the job's student. |
+| `delivery.note` | The tutor's optional note, up to 600 characters. |
+| `delivery.notifyTutor`, `delivery.tutorEmail` | Whether, and where, the tutor is told. |
+| `delivery.status` | `pending`, `sending`, `sent`, `notified` (no recipient; tutor told) or `failed`. |
+| `delivery.error` | What the tutor is told when a send fails. Never the email provider's own text. |
+| `deliverySends[]` | The last 20 sends: who to, by whom, when, `sent` or `failed`, PDF or Word, automatic or by hand. |
+
+- **`deliverResourceOnChange`** runs on every job update and returns at once
+  unless the job has a pending delivery. A complete job with its PDF
+  (`previewPath`) is claimed in a transaction (`pending` to `sending`), so a
+  repeated trigger cannot send twice, then emailed with the PDF attached. The
+  tutor gets a notice listing any warnings. Warnings never hold a send back.
+- A job that fails emails the tutor the reason once for each run
+  (`delivery.failureNoticeRunId`); one that stops to ask
+  (`RESOURCE_SCOPE_CLARIFICATION`) says it needs an answer. The delivery stays
+  `pending`, so a Retry that finishes still sends.
+- **`sweepResourceDeliveries`** runs every five minutes. A complete job still
+  `pending` 15 minutes after it finished (the PDF never arrived) is sent with
+  the Word file. A send left in `sending` for ten minutes is marked `failed`
+  ("The send was interrupted, so it may not have gone") and the tutor is told.
+  It is never sent again automatically.
+- **`emailResource`** is "Email this" on a finished resource: any tutor or
+  admin, any finished resource, 30 sends a day each
+  (`resourceEmailCounters/{uid}`). It also settles an automatic send that
+  failed.
+- **`listResourceRecipients`** returns the student's parents, the staff and
+  the addresses remembered for that student
+  (`resourceStudentContacts/{studentId}`, the last five typed addresses,
+  written only by Functions).
+
+Email goes through `src/email/sendGuard.js`, so nothing leaves a
+non-production project. It is sent from `resources@tenacitytutoring.com` as
+"<tutor> via Tenacity Tutoring", with replies going to the tutor. A file over
+20 MB is not attached: the send fails with that reason and the tutor is told.
+Cancelled jobs and health-check jobs send nothing.
+
+To see why an email did not arrive, read the job's `delivery` and
+`deliverySends`, then the `[resourceDelivery]` and `[deliverResourceOnChange]`
+log lines for that `jobId`, then SendGrid's activity feed for the address.
+
 ## Weekly health check of the live generator
 
 In a quiet week (school holidays) no tutor generates anything, so a deploy,
