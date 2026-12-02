@@ -66,6 +66,19 @@ function affectedFields(resource, issues) {
   return [...affected.values()].slice(0, MAX_REPAIR_FIELDS);
 }
 
+// "Q12", "Q3(b)", "Answer Q12": a location that names a question. A section
+// heading ("3D shapes section") does not.
+const QUESTION_LOCATION = /^(?:Q|Answer\s+Q?)(\d+)/i;
+
+/** The number of the first question the unsettled maths is in; null when none names one. */
+function questionNumberOf(issues) {
+  for (const issue of issues) {
+    const match = QUESTION_LOCATION.exec(String(issue?.location || ""));
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
 const SYSTEM_PROMPT = `You fix maths notation in a teaching resource. A document renderer could not typeset some expressions.
 
 Supported notation: a LaTeX subset — ^ and _ with braces for anything longer than one character (x^{12}, a_{n+1}), \\frac{a}{b}, \\sqrt{x}, \\sqrt[3]{x}, |x| for absolute value, \\begin{cases}...\\end{cases}, \\begin{pmatrix}...\\end{pmatrix}, Greek letters and common symbols (\\times, \\div, \\leq, \\pi, \\theta).
@@ -99,8 +112,21 @@ function plausibleRewrite(before, after) {
  * changed. `attempt` is part of the prompt so a tutor's Retry asks afresh
  * while saved stages (RES-44) still replay the rest of the job unchanged.
  */
-async function repairMathFallbacks({ resource, issues, callAi, model, round, attempt, signal }) {
-  const fields = affectedFields(resource, issues);
+async function repairMathFallbacks({ resource, issues, callAi, model, round, attempt, signal, resolveQuestion, parseQuestionRef }) {
+  let fields = affectedFields(resource, issues);
+  // The reported expression is the builder's reading of the text, which is not
+  // always in the source as written. When no field holds it, the question the
+  // fault names is rewritten instead of giving up without asking.
+  if (!fields.length && resolveQuestion && parseQuestionRef) {
+    const named = issues.filter((issue) => QUESTION_LOCATION.test(String(issue.location || "")));
+    fields = fieldsForPrintFaults(resource, named.map((issue) => ({ ...issue, excerpt: issue.source, question: issue.location })), { resolveQuestion, parseQuestionRef })
+      .map((field) => ({ ...field, issues: field.faults }));
+    // A fault in the answer key is in the answer, not the question's own text.
+    const inAnswers = fields.filter((field) => /answer|solution|working/i.test(field.path.join(".")) &&
+      field.issues.every((issue) => /^Answer\b/i.test(issue.location)));
+    const answerOnly = fields.every((field) => field.issues.every((issue) => /^Answer\b/i.test(issue.location)));
+    if (answerOnly && inAnswers.length) fields = inAnswers;
+  }
   if (!fields.length) return 0;
   const listed = fields.map((field, index) => {
     const failing = [...new Set(field.issues.map((issue) => issue.source))].join(" | ");
@@ -320,6 +346,10 @@ function unresolvedMathError(issues) {
       "Press Retry to try the repair again, or reword those questions in your prompt."
   );
   err.mathIssues = items;
+  // The question the maths is in, so the build can have that one question
+  // replaced instead of holding the whole booklet back (questionIsolation.js).
+  const number = questionNumberOf(issues);
+  if (number !== null) err.question = { number };
   return err;
 }
 

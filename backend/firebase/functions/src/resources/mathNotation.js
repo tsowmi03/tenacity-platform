@@ -241,7 +241,11 @@ function normaliseLaTeXCommands(value) {
     .replace(/\\mathbb\s*\{\s*([RNZQC])\s*\}/g, (_, letter) => BLACKBOARD[letter])
     // --- Font/style wrappers → extract inner content ---
     // e.g. \text{cm}, \mathrm{sin}, \mathbf{x}, \operatorname{log}
-    .replace(/\\(?:text|textrm|textit|textbf|textsf|texttt|mathrm|mathbf|mathit|mathsf|mathtt|mathcal|mathfrak|operatorname|boxed)\s*\{([^{}]*)\}/g, "$1")
+    // A command written straight before a wrapper (\mid\text{at least one})
+    // is spaced off, or the unwrapped words join its name and "\midat" is no
+    // longer a command.
+    .replace(/(\\[A-Za-z]+)?\\(?:text|textrm|textit|textbf|textsf|texttt|mathrm|mathbf|mathit|mathsf|mathtt|mathcal|mathfrak|operatorname|boxed)\s*\{([^{}]*)\}/g,
+      (_, command, inner) => (command ? `${command}${/^[A-Za-z]/.test(inner) ? " " : ""}${inner}` : inner))
     // --- Accents → combining marks on each letter/digit: \bar{x} → x̄,
     // 0.\dot{3} → 0.3̇, \overline{AB} → A̅B̅. Dropping them changes the maths
     // (a recurring decimal, a mean, a complement). A command written straight

@@ -170,11 +170,13 @@ describe("one bad question does not fail the build (RES-134)", () => {
     assert.match(built.warnings[0].detail, /^INTERNAL_ERROR · TypeError at /);
   });
 
-  it("does not treat a diagram, unsettled maths or a stop signal as one question's fault", () => {
+  it("does not treat a diagram, maths in no question or a stop signal as one question's fault", () => {
     const question = {};
     assert.equal(namesOneQuestion(Object.assign(new Error("x"), { question })), true);
     assert.equal(namesOneQuestion(Object.assign(new Error("x"), { question, diagramSpec: {} })), false);
-    assert.equal(namesOneQuestion(Object.assign(new Error("x"), { question, code: "RESOURCE_MATH_UNRESOLVED" })), false);
+    // Unsettled maths is one question's fault only when it names the question.
+    assert.equal(namesOneQuestion(Object.assign(new Error("x"), { question, resourceControl: true, code: "RESOURCE_MATH_UNRESOLVED" })), true);
+    assert.equal(namesOneQuestion(Object.assign(new Error("x"), { resourceControl: true, code: "RESOURCE_MATH_UNRESOLVED" })), false);
     assert.equal(namesOneQuestion(Object.assign(new Error("x"), { question, resourceControl: true, code: "RESOURCE_STAGE_YIELD" })), false);
     assert.equal(namesOneQuestion(Object.assign(new Error("x"), { question, name: "AbortError" })), false);
     assert.equal(namesOneQuestion(new Error("x")), false);
