@@ -3,7 +3,7 @@
 const { controlError, requestedQuestionCount, MAX_QUESTIONS } = require("./durableStages");
 const { buildResponseSchema } = require("./responseSchema");
 const { buildSystemPrompt } = require("./promptBuilder");
-const { canKeepDraftAfterReview, sourceScope, validatePlannedCoverage, verifyPlannedContent } = require("./contentVerification");
+const { canKeepDraftAfterReview, requestedMinutes, sourceScope, timingFits, validatePlannedCoverage, verifyPlannedContent } = require("./contentVerification");
 const { resourceEvent, resourceStage } = require("./resourceLog");
 const { noteProgress } = require("./progressModel");
 const { referencedTextNumbers } = require("./stimulusIntegrity");
@@ -200,6 +200,19 @@ function validatePlan(result, job, _userMessage, scope = { eligible: [], exclude
   // questions on a poem"). Rejecting an empty one failed every attempt of such
   // a request; plannedTimeAllowed derives one from the question estimates.
   if (job.resourceType === "practice-paper" && !plannedTimeAllowed(plan)) invalid("time_allowed_missing");
+  // RES-140. A booklet sized by its work must hold about that much. A plan
+  // that is still off on the last attempt is kept, and the review reports the
+  // difference to the tutor.
+  const wanted = isBooklet(job) ? bookletMinutes(plan) : null;
+  if (wanted && !plan.workAccepted) {
+    const minutes = plan.questions.reduce((n, q) => n + (Number(q.estimatedMinutes) > 0 ? Number(q.estimatedMinutes) : 0), 0);
+    if (!timingFits(minutes, wanted)) {
+      if (!finalAttempt) invalid(`booklet_work_not_requested_total: the planned questions add up to ${Math.round(minutes)} minutes of work but timeAllowed is ${wanted} minutes; plan questions whose estimatedMinutes sum to 90-100% of timeAllowed, or correct timeAllowed if it misreads the request`);
+      // Recorded on the plan, so a saved plan is read the same way next time.
+      plan.workAccepted = { planned: Math.round(minutes), requested: wanted };
+      resourceEvent(job, "plan.work_accepted", { stageId: "plan.v2", estimatedMinutes: Math.round(minutes), requestedMinutes: wanted, recoveryDecision: "accept_plan" }, "warn");
+    }
+  }
   validatePlannedCoverage(plan, scope);
 }
 
@@ -293,8 +306,23 @@ function plannedTimeAllowed(plan) {
   return minutes > 0 ? `${Math.max(5, Math.ceil(minutes / 5) * 5)} minutes` : "";
 }
 
+// Papers and mixed reviews hold their questions in sections; a worksheet holds
+// one flat list.
+const SECTIONED_TYPES = ["practice-paper", "mixed-review"];
 function questionRows(parsed, type) {
-  return type === "practice-paper" ? (parsed?.sections || []).flatMap((s) => s.questions || []) : parsed?.questions;
+  return SECTIONED_TYPES.includes(type) ? (parsed?.sections || []).flatMap((s) => s.questions || []) : parsed?.questions;
+}
+
+// RES-140. A mixed review is a booklet of revision work, not a sitting. A
+// tutor sizes one by the work it should hold ("8 hours worth", "30 minutes a
+// day for two weeks"), and the planner works out that total itself: the first
+// time phrase in such a request is often a daily rate, not the whole.
+const isBooklet = (job) => job?.resourceType === "mixed-review";
+const BOOKLET_PLAN_RULES = `
+This resource is a mixed review: a booklet of revision questions grouped by topic. These rules replace the sitting-time rules above. Make each section one topic group and use the topic's plain name as its section (e.g. "Algebra" or "Trigonometry"), with the questions inside each group getting progressively harder. When the request gives no size, plan 3-5 topic groups of 4-6 questions each. When the tutor says how much work the booklet should hold (for example "8 hours worth", or "30 minutes a day for two weeks"), work out the total working time across the whole booklet and set timeAllowed to that total in minutes, e.g. "480 minutes"; then plan enough questions, spread fairly across the topics, that their estimatedMinutes sum to 90-100% of it. Prefer multi-part questions for a long booklet so the question count stays at or under ${MAX_QUESTIONS}. When the request states no amount of work, set timeAllowed to "". The working time is a total across many sessions, never one sitting: do not shorten the booklet to fit a sitting.`;
+
+function bookletMinutes(plan) {
+  return requestedMinutes(typeof plan?.timeAllowed === "string" ? plan.timeAllowed : "");
 }
 
 // RES-96. "Read the prose extract below and answer Questions 1 to 5" was
@@ -473,14 +501,20 @@ function planCountWarning({ planned, stated, perTopic }) {
 
 function usesPlannedGeneration(job) {
   const count = requestedQuestionCount(job.customPrompt);
-  return job.generationVersion === 1 && ["worksheet", "practice-paper"].includes(job.resourceType) &&
-    (job.resourceType === "practice-paper" || perTopicCount(job.customPrompt) || !count || count > 15);
+  // RES-140. A mixed review is always planned: written in one call, a long one
+  // ("8 hours worth of holiday work") ran out the stage timer on every attempt.
+  return job.generationVersion === 1 && ["worksheet", "practice-paper", "mixed-review"].includes(job.resourceType) &&
+    (job.resourceType !== "worksheet" || perTopicCount(job.customPrompt) || !count || count > 15);
 }
 
 async function generatePlannedResource({ job, request, callAi, hasStimulus = false, stimulusImages = [], referenceText = "", maxTextWords = null, sourcedCount = 0 }) {
   const each = perTopicCount(job.customPrompt);
   if (each > MAX_QUESTIONS) throw controlError("RESOURCE_SIZE_LIMIT", "Request fewer questions per topic.");
   const scope = sourceScope(job, referenceText);
+  const booklet = isBooklet(job);
+  // The planner reads a booklet's total work from the request; the minutes are
+  // filled in from its plan below.
+  if (booklet) Object.assign(scope, { booklet: true, minutes: null });
   if (each && scope.eligible.length * each > MAX_QUESTIONS) throw controlError("RESOURCE_SIZE_LIMIT", `The resolved request needs ${scope.eligible.length * each} questions, above the ${MAX_QUESTIONS}-question limit. Split it by topic or chapter.`);
   const planMessage = `${request.userMessage}\n\nSELECTED SETTINGS: subject ${job.subject || "unspecified"}, Year ${job.year ?? "unspecified"}, ${job.resourceType}.\n\nREFERENCE-DERIVED SCOPE (use representative chapter coverage for papers unless every subsection is explicitly requested; honour exclusions): ${JSON.stringify(scope)}`;
   const validateStageResult = (result, options) => validatePlan(result, job, planMessage, scope, options);
@@ -493,10 +527,11 @@ async function generatePlannedResource({ job, request, callAi, hasStimulus = fal
     userMessage: planMessage,
     systemPrompt: `Plan an educational resource; do not write questions or solutions. Return the supplied JSON schema.
 Resolve the tutor's exact scope and exclusions using the supplied references. Topics must each quote exact evidence from the user's message or references. A textbook title alone does not establish its chapter contents. A broad subject area or syllabus topic does establish the scope: when the tutor names one (for example non-linear relationships, measurement, probability or persuasive writing), expand it into the subtopics normally taught at the selected year under the NSW syllabus, and give the tutor's own words, copied character for character, as the evidence for each subtopic. Return a non-empty clarification and empty topics/questions only when no topic can be identified, the request depends on a textbook or document whose contents were not supplied, a term cannot be interpreted, or the exclusions cannot be established; never invent a textbook's contents list. With a clarification about missing or unclear topics, set clarificationOptions to 3–6 short topic names the tutor could choose from for the selected subject and year; otherwise leave clarificationOptions empty. If the request clearly belongs to a different subject than the selected subject (for example, an English reading or writing paper with maths selected), return a clarification and empty topics/questions. Write any clarification other than "SIZE_LIMIT" as one or two plain sentences addressed to the tutor that name exactly what is unclear or mismatched and what to change, e.g. "The prompt describes an English paper, but the subject is set to Maths. Change the subject to English or rewrite the prompt for maths."
-For "N per topic", allocate exactly N questions to EACH eligible topic. Otherwise set requestedTotal to the number of questions the whole resource must contain, read from the whole request: add up counts given per section, per difficulty, per topic or per question type, and include any extra section the request asks for (such as a final mock exam). "About N" counts as N. Set requestedTotalEvidence to the request's own words the total comes from. When the request gives no count, set requestedTotal to 0 and requestedTotalEvidence to "" and choose a sensible number. When requestedTotal is above 0, questions must contain exactly that many entries. For timed papers, allocate sections, progressively harder questions and marks that reasonably fit the sitting time. Use a reasonable number of main questions with labelled parts to combine related skills. topics may group by chapter; sourceIds track detailed coverage independently of the primary topic label. Aim for the sitting time with representative chapter coverage. If the coverage is ambitious, produce a usable plan and let the review flag the trade-off; do not return a clarification solely for workload or coverage concerns. Do not silently reduce scope to fit a limit: if the resolved total exceeds ${MAX_QUESTIONS}, set clarification to "SIZE_LIMIT" and leave questions empty. Use consecutive global numbers from 1; assign each a topic, section, difficulty and marks. Give each question a "focus": one short phrase naming the specific skill it tests and, for a question on a reading text or image, which text or part of it (e.g. "inference about the narrator's feelings, Text 1 opening" or "effect of the speech's rhetorical questions"). No two questions may share a focus, and questions on the same text should draw on different parts of it. section is the student-facing heading a question is printed under, shared by every question in that section, e.g. "Section A: Reading" or "Section B: Writing"; never describe the parts, type or labels of its questions there. Give every question sourceIds from the eligible reference inventory (multiple IDs allowed when the actual multipart question tests those skills), and a realistic positive estimatedMinutes. For chapter coverageMode, sample across every eligible chapter; do not force every subsection into a timed paper. For section coverageMode, aim to cover every requested ID. Balance chapter marks fairly. Do not merely attach IDs to questions that do not test them. A question's estimatedMinutes covers all of its work: reading it, rereading for evidence, planning, writing and checking; count the first reading of a stimulus text once, in the first question that uses it. Sum the question minutes to 75–100% of the requested sitting time; preserve the exact requested timeAllowed. Never return a clarification because a reading text the request needs has not been supplied: the writing stage supplies any such text. Without coded references use an empty sourceIds array. Supply title and timeAllowed (empty for untimed worksheets). For a paper whose request names no sitting time, choose a realistic one for the year level and question count. clarification must be empty when the scope is resolved.`,
+For "N per topic", allocate exactly N questions to EACH eligible topic. Otherwise set requestedTotal to the number of questions the whole resource must contain, read from the whole request: add up counts given per section, per difficulty, per topic or per question type, and include any extra section the request asks for (such as a final mock exam). "About N" counts as N. Set requestedTotalEvidence to the request's own words the total comes from. When the request gives no count, set requestedTotal to 0 and requestedTotalEvidence to "" and choose a sensible number. When requestedTotal is above 0, questions must contain exactly that many entries. For timed papers, allocate sections, progressively harder questions and marks that reasonably fit the sitting time. Use a reasonable number of main questions with labelled parts to combine related skills. topics may group by chapter; sourceIds track detailed coverage independently of the primary topic label. Aim for the sitting time with representative chapter coverage. If the coverage is ambitious, produce a usable plan and let the review flag the trade-off; do not return a clarification solely for workload or coverage concerns. Do not silently reduce scope to fit a limit: if the resolved total exceeds ${MAX_QUESTIONS}, set clarification to "SIZE_LIMIT" and leave questions empty. Use consecutive global numbers from 1; assign each a topic, section, difficulty and marks. Give each question a "focus": one short phrase naming the specific skill it tests and, for a question on a reading text or image, which text or part of it (e.g. "inference about the narrator's feelings, Text 1 opening" or "effect of the speech's rhetorical questions"). No two questions may share a focus, and questions on the same text should draw on different parts of it. section is the student-facing heading a question is printed under, shared by every question in that section, e.g. "Section A: Reading" or "Section B: Writing"; never describe the parts, type or labels of its questions there. Give every question sourceIds from the eligible reference inventory (multiple IDs allowed when the actual multipart question tests those skills), and a realistic positive estimatedMinutes. For chapter coverageMode, sample across every eligible chapter; do not force every subsection into a timed paper. For section coverageMode, aim to cover every requested ID. Balance chapter marks fairly. Do not merely attach IDs to questions that do not test them. A question's estimatedMinutes covers all of its work: reading it, rereading for evidence, planning, writing and checking; count the first reading of a stimulus text once, in the first question that uses it. Sum the question minutes to 75–100% of the requested sitting time; preserve the exact requested timeAllowed. Never return a clarification because a reading text the request needs has not been supplied: the writing stage supplies any such text. Without coded references use an empty sourceIds array. Supply title and timeAllowed (empty for untimed worksheets). For a paper whose request names no sitting time, choose a realistic one for the year level and question count. clarification must be empty when the scope is resolved.${booklet ? BOOKLET_PLAN_RULES : ""}`,
   });
   validateStageResult({ parsed: modelPlan });
   const { plan, reassigned, added } = reconcilePlanTopics(modelPlan);
+  if (booklet) scope.minutes = bookletMinutes(plan);
   // The regex count is now only a hint. A difference from the planner's own
   // reading is logged for review and never fails the resource.
   const hintedTotal = requestedQuestionCount(job.customPrompt);
@@ -512,7 +547,7 @@ For "N per topic", allocate exactly N questions to EACH eligible topic. Otherwis
   const fullSchema = buildResponseSchema(job.resourceType, { subject: job.subject, answerMode: job.answerMode, hasStimulus });
   const answerSchema = obj({ [answerKey]: fullSchema.properties[answerKey] });
   const contentSchema = buildResponseSchema(job.resourceType, contentOptions);
-  const questionSchema = (job.resourceType === "practice-paper"
+  const questionSchema = (SECTIONED_TYPES.includes(job.resourceType)
     ? contentSchema?.properties?.sections?.items?.properties?.questions
     : contentSchema?.properties?.questions)?.items;
   const chunks = [];
@@ -633,6 +668,11 @@ For "N per topic", allocate exactly N questions to EACH eligible topic. Otherwis
       parsed.topics = plan.topics.map((t) => t.name);
       parsed.sections = [...new Set(plan.questions.map((q) => sectionTitle(q.section)))].map((title) => ({ title,
         questions: rows.filter((q) => sectionTitle(plan.questions[q.number - 1].section) === title) }));
+    } else if (booklet) {
+      // One printed group per planned section, named after its topic.
+      parsed.topics = plan.topics.map((t) => t.name);
+      parsed.sections = [...new Set(plan.questions.map((q) => sectionTitle(q.section)))].map((topic) => ({ topic,
+        questions: rows.filter((q) => sectionTitle(plan.questions[q.number - 1].section) === topic) }));
     } else {
       // The worksheet builder prints each section's heading once, above its
       // first question, from this field.
@@ -664,7 +704,7 @@ For "N per topic", allocate exactly N questions to EACH eligible topic. Otherwis
       validate(result);
       const changed = new Map(result.parsed.questions.map((q) => [q.number, q]));
       const merge = (q) => (changed.has(q.number) ? { ...q, ...changed.get(q.number) } : q);
-      if (job.resourceType === "practice-paper") parsed.sections = parsed.sections.map((section) => ({ ...section, questions: section.questions.map(merge) }));
+      if (SECTIONED_TYPES.includes(job.resourceType)) parsed.sections = parsed.sections.map((section) => ({ ...section, questions: section.questions.map(merge) }));
       else parsed.questions = parsed.questions.map(merge);
       if (job.answerMode !== "none") {
         parsed[answerKey] = [...parsed[answerKey].filter((row) => !changed.has(Number(row.questionNumber))), ...result.parsed[answerKey]]
@@ -700,4 +740,4 @@ For "N per topic", allocate exactly N questions to EACH eligible topic. Otherwis
     warnings: [...planChecks, ...review.warnings] };
 }
 
-module.exports = { tidyPlan, planCountWarning, MAX_CONTENT_REPAIRS, questionIdentity, statedTotal, validateRepair, PLAN_SCHEMA, stemHoldsPassage, clarificationMessage, clarificationOptions, questionRows, sectionTitle, answerClaimsMissingContext, usesPlannedGeneration, generatePlannedResource, perTopicCount, plannedTimeAllowed, validatePlan, reconcilePlanTopics, unmatchedEvidenceTopics, validateQuestions, validateAnswers };
+module.exports = { SECTIONED_TYPES, tidyPlan, planCountWarning, MAX_CONTENT_REPAIRS, questionIdentity, statedTotal, validateRepair, PLAN_SCHEMA, stemHoldsPassage, clarificationMessage, clarificationOptions, questionRows, sectionTitle, answerClaimsMissingContext, usesPlannedGeneration, generatePlannedResource, perTopicCount, plannedTimeAllowed, validatePlan, reconcilePlanTopics, unmatchedEvidenceTopics, validateQuestions, validateAnswers };

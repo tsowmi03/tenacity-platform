@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-02 | [Long mixed reviews finish: written in batches, not one call (RES-140)](#2026-12-02--long-mixed-reviews-finish-written-in-batches-not-one-call-res-140) |
 | 2026-12-01 | [Weekly health check of the live resource generator](#2026-12-01--weekly-health-check-of-the-live-resource-generator) |
 | 2026-12-01 | [Every resource failure is named, and one bad question no longer fails a booklet (RES-134)](#2026-12-01--every-resource-failure-is-named-and-one-bad-question-no-longer-fails-a-booklet-res-134) |
 | 2026-12-01 | [A question that needs a diagram that can't be made is replaced (RES-131)](#2026-12-01--a-question-that-needs-a-diagram-that-cant-be-made-is-replaced-res-131) |
@@ -283,6 +284,39 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-02 — Long mixed reviews finish: written in batches, not one call (RES-140)
+
+**What changed**
+- A mixed review is now planned first and then written in small saved
+  batches, the way worksheets and practice papers already are. A batch that
+  runs out of time is split in two instead of being sent again, and finished
+  batches are kept.
+- A tutor can size a mixed review by the work it should hold ("8 hours
+  worth", "30 minutes a day for two weeks"). The planner works out the total
+  and plans about that much. If the finished booklet runs long or short, the
+  job shows a warning; extra holiday work is never cut.
+- With no size in the request, a mixed review is still 3–5 topic groups of
+  4–6 questions, and prints the same layout as before.
+- The types still written in one call (topic booklet, study guide,
+  diagnostic test, essay scaffold, annotation task, custom) refuse a request
+  for more than three hours of work straight away, and say to ask for less or
+  use a mixed review, worksheet or practice paper.
+- When a one-call resource runs out of time on every attempt, the failure
+  now says the request was too large to write in one go and what to change.
+  It used to say "reduce the request".
+
+**Why:** On 1 December two tutors asked for a maths mixed review with "8 hours
+worth" of holiday work. Both failed after 18 and 36 minutes with nothing
+saved: one model call could not write that much inside the six-minute stage
+limit, and the retry and the backup model were sent the same call.
+
+**Status:** Live. Merged and Functions deployed on 2 December 2026. The
+Year 10 request that failed was run against the live models before release
+and completed: 54 questions in 9 topic groups, about 8 hours of work, in 45
+minutes.
 
 ---
 
