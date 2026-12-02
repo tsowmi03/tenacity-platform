@@ -70,6 +70,10 @@ function initialDraft(subject = "maths") {
     // is told when it is ready.
     deliveryRecipient: null,
     deliveryRecipientLabel: "",
+    // Someone was chosen but their address is not usable yet. The resource
+    // cannot be staged or submitted until it is, or "No one" is chosen:
+    // otherwise it would be made and silently emailed to nobody.
+    deliveryIncomplete: false,
     deliveryNote: "",
     notifyTutor: loadNotifyPreference(),
   };
@@ -281,7 +285,8 @@ export default function ResourceJobBuilder({
     draft.year &&
     draft.resourceType &&
     draft.uploadProgress == null &&
-    !draft.uploadError
+    !draft.uploadError &&
+    !draft.deliveryIncomplete
   );
   const stagedCountForSubmit = staged.length + (canStage ? 1 : 0);
   // RES-102. A different student is a different conversation. Changing the
@@ -381,6 +386,7 @@ export default function ResourceJobBuilder({
       // The recipient was chosen from this student's contacts.
       deliveryRecipient: null,
       deliveryRecipientLabel: "",
+      deliveryIncomplete: false,
     });
     setSelectedStudent(null);
   }
@@ -484,6 +490,8 @@ export default function ResourceJobBuilder({
   }
 
   async function submit() {
+    // Staged rows are never sent without the draft the tutor is still on.
+    if (draft.deliveryIncomplete) return;
     const rows = [...staged, ...(canStage ? [{ ...draft }] : [])];
     if (!rows.length || submitting) return;
 
@@ -739,7 +747,7 @@ export default function ResourceJobBuilder({
                 idPrefix="rg-delivery"
                 key={`${draft.draftId}:${draft.studentId}`}
                 label="Email the finished resource to"
-                onChange={(recipient, label) => set({ deliveryRecipient: recipient, deliveryRecipientLabel: label })}
+                onChange={(recipient, label, incomplete) => set({ deliveryRecipient: recipient, deliveryRecipientLabel: label, deliveryIncomplete: Boolean(incomplete) })}
                 studentId={draft.studentId}
               />
             ) : (
@@ -870,7 +878,7 @@ export default function ResourceJobBuilder({
             </Button>
             {staged.length ? <span className="text-sm muted">{staged.length} staged</span> : null}
           </div>
-          <Button disabled={!stagedCountForSubmit || submitting} icon="send" loading={submitting} onClick={submit} variant="primary">
+          <Button disabled={!stagedCountForSubmit || submitting || draft.deliveryIncomplete} icon="send" loading={submitting} onClick={submit} variant="primary">
             {stagedCountForSubmit > 1 ? `Submit all (${stagedCountForSubmit})` : "Submit"}
           </Button>
         </div>

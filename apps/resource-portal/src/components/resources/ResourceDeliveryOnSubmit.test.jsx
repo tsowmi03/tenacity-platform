@@ -99,6 +99,47 @@ describe("emailing a resource when it finishes, from the request form (RES-141)"
     expect(row.deliveryRecipientLabel).toBe("Mei (mei.t@example.com)");
   });
 
+  it("will not stage or submit while a chosen address is blank or incomplete", async () => {
+    const onSubmitJobs = renderBuilder();
+    await chooseStudent();
+    const submit = screen.getByRole("button", { name: "Submit" });
+    const addAnother = screen.getByRole("button", { name: /Add another/ });
+    expect(submit).not.toBeDisabled();
+
+    // "Another email address" with nothing typed is not "No one".
+    fireEvent.change(screen.getByLabelText("Email the finished resource to"), { target: { value: "other" } });
+    expect(screen.getByText("Enter the address, or choose No one.")).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    expect(addAnother).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "mei@" } });
+    expect(screen.getByText("Enter a full email address.")).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(onSubmitJobs).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: "mei@example.com" } });
+    expect(submit).not.toBeDisabled();
+
+    // Choosing "No one" is a complete answer too.
+    fireEvent.change(screen.getByLabelText("Email the finished resource to"), { target: { value: "none" } });
+    expect(submit).not.toBeDisabled();
+    const row = await submittedRow(onSubmitJobs);
+    expect(row.deliveryRecipient).toBeNull();
+  });
+
+  it("holds back staged resources too while the one being written has an incomplete address", async () => {
+    const onSubmitJobs = renderBuilder();
+    await chooseStudent();
+    fireEvent.click(screen.getByRole("button", { name: /Add another/ }));
+    await chooseStudent("Omar Aziz");
+    fireEvent.change(screen.getByLabelText("Email the finished resource to"), { target: { value: "other" } });
+    const submit = screen.getByRole("button", { name: /^Submit/ });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(onSubmitJobs).not.toHaveBeenCalled();
+  });
+
   it("drops the recipient when the student changes or is cleared, because it came from their contacts", async () => {
     const onSubmitJobs = renderBuilder();
     await chooseStudent();
