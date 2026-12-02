@@ -16,11 +16,15 @@ export const jobs = [
   base("job-queued", {
     status: "pending", studentId: "student-2", studentName: "Liam O'Connor", subject: "english", year: 10, resourceType: "practice-paper",
     customPrompt: "A reading paper on unseen texts about belonging, 45 minutes.", createdAtIso: minutesAgo(1),
+    delivery: { status: "pending", recipient: { kind: "parent", uid: "parent-2", email: "s.oconnor@example.com", name: "Siobhan O'Connor" }, notifyTutor: true },
   }),
   base("job-ready", {
     history: true, status: "complete", reviewStatus: "passed", studentId: "student-1", studentName: "Ava Nguyen", subject: "maths", year: 9, resourceType: "topic-booklet",
     customPrompt: "A booklet on linear relationships: gradient, intercepts and graphing.", createdAtIso: minutesAgo(95), completedAtIso: minutesAgo(84),
     outputPath: "preview/booklet.docx", outputFileName: "Topic Booklet - Ava Nguyen - Year 9 Maths - Linear relationships.docx", previewPath: "preview/booklet.pdf",
+    visualCheck: { engine: "chromium" },
+    deliverySends: [{ to: "ava.nguyen@example.com", name: "Ava", kind: "custom", byName: "Sample Admin", automatic: true, at: minutesAgo(84), result: "sent", file: "pdf" }],
+    delivery: { status: "sent", recipient: { kind: "custom", email: "ava.nguyen@example.com", name: "Ava" }, notifyTutor: true },
     extractedTopics: ["Gradient", "Intercepts", "Graphing lines"], questionBankUsage: { mode: "first", slots: 12, used: new Array(10).fill({}), skipped: new Array(2).fill({}) },
   }),
   base("job-warnings", {
@@ -28,6 +32,8 @@ export const jobs = [
     customPrompt: "Angle relationships on parallel lines, 15 questions.", createdAtIso: minutesAgo(60 * 26), completedAtIso: minutesAgo(60 * 26 - 6),
     outputPath: "preview/worksheet.docx", outputFileName: "Worksheet - Maya Haddad - Year 7 Maths - Angle relationships.docx", previewPath: "preview/worksheet.pdf",
     warnings: [{ code: "LAYOUT", message: "Page 3, Question 9 has a diagram that prints small. Check it before printing." }],
+    delivery: { status: "failed", error: "The email service did not accept it.", recipient: { kind: "custom", email: "maya.h@example.com", name: "Maya" }, notifyTutor: true },
+    deliverySends: [{ to: "maya.h@example.com", name: "Maya", kind: "custom", byName: "Sample Admin", automatic: true, at: minutesAgo(60 * 26 - 6), result: "failed", error: "The email service did not accept it." }],
   }),
   base("job-english", {
     history: true, status: "complete", reviewStatus: "passed", studentId: "student-4", studentName: "Noah Taylor", subject: "english", year: 12, resourceType: "essay-scaffold",

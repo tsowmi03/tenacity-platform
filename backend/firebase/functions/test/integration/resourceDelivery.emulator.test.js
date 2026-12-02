@@ -21,7 +21,7 @@ describe("resource delivery (firestore emulator)", () => {
     await db.collection("resourceJobs").doc("j1").set({
       jobId: "j1", runId: "run1", status: "complete", createdBy: "tutor1", createdByName: "Mia Tran", studentId: "s1", studentName: "Sam Lee",
       subject: "maths", year: 10, resourceType: "mixed-review", completedAt: new Date(), generatedJson: JSON.stringify({ title: "Holiday Booklet" }),
-      outputPath: "resources/j1/booklet.docx", previewPath: "resources/j1/booklet.pdf", outputFileName: "Mixed Review - Sam Lee.docx", warnings: [],
+      outputPath: "resources/j1/booklet.docx", previewPath: "resources/j1/booklet.pdf", visualCheck: { engine: "chromium" }, outputFileName: "Mixed Review - Sam Lee.docx", warnings: [],
       delivery, deliverySends: [], ...overrides,
     });
   }

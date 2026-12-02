@@ -6,6 +6,7 @@ import {
   deleteResourceJob,
   downloadResourceJob,
   downloadResourceUpload,
+  emailResource,
   resubmitResourceJob,
   retryResourceJob,
   submitResourceRevision,
@@ -22,6 +23,8 @@ import ResourceJobDetailsModal from "./ResourceJobDetailsModal";
 import ResourcePreviewModal from "./ResourcePreviewModal";
 import ResourceProgress from "./ResourceProgress";
 import ResourceReviseModal from "./ResourceReviseModal";
+import ResourceEmailModal from "./ResourceEmailModal";
+import { deliverySummary, recipientLabel } from "./resourceDelivery";
 import { useResourcePreview } from "./useResourcePreview";
 import { resourceLabel } from "./resourceTypes";
 import { hasCheckedPdf } from "./resourceDownloads";
@@ -120,6 +123,8 @@ export default function ResourceQueuePanel({
   const [answeringId, setAnsweringId] = useState(null);
   const [reviseTarget, setReviseTarget] = useState(null);
   const [revising, setRevising] = useState(false);
+  const [emailTarget, setEmailTarget] = useState(null);
+  const [emailing, setEmailing] = useState(false);
   const [expandedStacks, setExpandedStacks] = useState(() => new Set());
   const [statusFilter, setStatusFilter] = useState("all");
   const [visibleCount, setVisibleCount] = useState(HISTORY_PAGE_SIZE);
@@ -281,6 +286,25 @@ export default function ResourceQueuePanel({
       );
     } finally {
       setRevising(false);
+    }
+  }
+
+  // RES-141. Any tutor or admin may email any finished resource: it goes out
+  // in their own name, and the send is recorded on the resource.
+  async function sendEmail({ recipient, note }) {
+    if (!emailTarget || emailing) return;
+    setEmailing(true);
+    try {
+      const result = await emailResource({ jobId: emailTarget.jobId || emailTarget.id, recipient, note });
+      toast.success("Email sent", `Sent to ${recipientLabel({ name: result?.name, email: result?.to }) || "the recipient"}.`);
+      setEmailTarget(null);
+    } catch (emailError) {
+      toast.error(
+        "Couldn't send the email",
+        emailError?.serverMessage || emailError?.userMessage || emailError?.message || "Try again in a moment."
+      );
+    } finally {
+      setEmailing(false);
     }
   }
 
@@ -486,6 +510,7 @@ export default function ResourceQueuePanel({
                             key={job.jobId || job.id}
                             onAnswer={isAdmin || job.createdBy === user?.uid ? answerClarification : undefined}
                             onDownload={download}
+                            onEmail={setEmailTarget}
                             onPreview={preview.open}
                             onDelete={isAdmin ? () => setDeleteTarget(job) : undefined}
                             onEdit={canEdit(job) ? editJob : undefined}
@@ -616,6 +641,7 @@ export default function ResourceQueuePanel({
             : undefined
         }
         onRevise={canRevise(detailsTarget) ? setReviseTarget : undefined}
+        onEmail={detailsTarget?.status === "complete" ? setEmailTarget : undefined}
         open={Boolean(detailsTarget)}
       />
 
@@ -643,6 +669,14 @@ export default function ResourceQueuePanel({
         onSubmit={revise}
         open={Boolean(reviseTarget)}
       />
+
+      <ResourceEmailModal
+        busy={emailing}
+        job={emailTarget}
+        onClose={() => !emailing && setEmailTarget(null)}
+        onSubmit={sendEmail}
+        open={Boolean(emailTarget)}
+      />
     </section>
   );
 }
@@ -658,6 +692,7 @@ function ResourceJobRow({
   onDelete,
   onDownload,
   onEdit,
+  onEmail,
   onPreview,
   onRegenerate,
   onRetry,
@@ -696,6 +731,8 @@ function ResourceJobRow({
   const showPreview = isComplete && Boolean(job.previewPath) && Boolean(onPreview);
   const showRegenerate = isComplete && Boolean(onRegenerate);
   const showRevise = isComplete && Boolean(onRevise);
+  const showEmail = isComplete && Boolean(onEmail);
+  const delivery = deliverySummary(job);
   const showDelete = Boolean(onDelete) && isFinished;
   const showRetry = ["failed", "cancelled"].includes(job.status) && Boolean(onRetry) && !awaitingInput;
   const hasActions =
@@ -791,6 +828,12 @@ function ResourceJobRow({
             <span>{warning}</span>
           </div>
         ) : null}
+        {delivery ? (
+          <div className={`rg-delivery-note rg-delivery-${delivery.tone}`} role="status">
+            <Icon name={delivery.tone === "warn" ? "alert" : delivery.tone === "ok" ? "check" : "send"} size={12} />
+            <span>{delivery.text}</span>
+          </div>
+        ) : null}
         {hasActions ? (
           <div className="rg-job-actions">
             {onViewDetails ? (
@@ -848,6 +891,17 @@ function ResourceJobRow({
                   onClick={() => onRevise(job)}
                   size="sm"
                   title="Change one thing and keep the rest"
+                  variant="secondary"
+                />
+              ) : null}
+              {showEmail ? (
+                <Button
+                  aria-label="Email"
+                  className="btn-icon"
+                  icon="send"
+                  onClick={() => onEmail(job)}
+                  size="sm"
+                  title="Email it to the student, a parent or a colleague"
                   variant="secondary"
                 />
               ) : null}

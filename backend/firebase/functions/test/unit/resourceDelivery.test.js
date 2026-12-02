@@ -79,7 +79,7 @@ function finishedJob(overrides = {}) {
     jobId: "j1", runId: "run1", status: "complete", createdBy: "tutor1", createdByName: "Mia Tran", studentId: "s1", studentName: "Sam Lee",
     subject: "maths", year: 10, resourceType: "mixed-review", completedAt: NOW,
     generatedJson: JSON.stringify({ title: "Year 10 Maths Holiday Revision Booklet" }),
-    outputPath: "resources/j1/booklet.docx", previewPath: "resources/j1/booklet.pdf", outputFileName: "Mixed Review - Sam Lee - Year 10 Maths.docx",
+    outputPath: "resources/j1/booklet.docx", previewPath: "resources/j1/booklet.pdf", visualCheck: { engine: "chromium" }, outputFileName: "Mixed Review - Sam Lee - Year 10 Maths.docx",
     warnings: [],
     delivery: { recipient: { kind: "custom", uid: null, email: "sam@example.com", name: "Sam" }, note: "Do two pages a day.", notifyTutor: true,
       tutorEmail: "mia@tenacitytutoring.com", status: "pending", attemptId: null, claimedAt: null, sentAt: null, error: null, failureNoticeRunId: null },
@@ -278,6 +278,13 @@ describe("sending when a resource finishes (RES-141)", () => {
     assert.deepEqual(db.doc("resourceJobs/j1").deliverySends.map((s) => [s.to, s.result]), [["dana.lee@example.com", "sent"], ["sam@example.com", "failed"]]);
   });
 
+  it("sends the Word file when a finished job's PDF was made but never checked", async () => {
+    const db = fakeDb({ "resourceJobs/j1": finishedJob({ visualCheck: null }) });
+    const mail = outbox();
+    assert.deepEqual(await deliverOnComplete({ db, storage: fakeStorage(FILES), send: mail.send, jobId: "j1", clock }), { outcome: "sent", file: "docx" });
+    assert.equal(mail.sent[0].attachments[0].filename, "Mixed Review - Sam Lee - Year 10 Maths.docx");
+  });
+
   it("only tells the tutor when no recipient was chosen, and stays silent when they opted out", async () => {
     const quiet = finishedJob(); quiet.delivery.recipient = null;
     const db = fakeDb({ "resourceJobs/j1": quiet });
@@ -407,12 +414,15 @@ describe("Email this, on a finished resource (RES-141)", () => {
     assert.deepEqual(db.doc("resourceJobs/j1").deliverySends.map((s) => [s.to, s.by, s.byName, s.result, s.automatic]), [["dana.lee@example.com", "admin1", "Tom Sowmi", "sent", false]]);
   });
 
-  it("sends the Word file for an older resource with no PDF", async () => {
-    const db = fakeDb({ ...PEOPLE, "resourceJobs/j1": finishedJob({ previewPath: null, delivery: undefined }) });
-    const mail = outbox();
-    const result = await emailResourceNow({ db, storage: fakeStorage(FILES), send: mail.send, actor: ACTOR, jobId: "j1", request, clock });
-    assert.equal(result.file, "docx");
-    assert.equal(mail.sent[0].attachments[0].filename, "Mixed Review - Sam Lee - Year 10 Maths.docx");
+  it("sends the Word file for an older resource, whose PDF is only an unchecked preview", async () => {
+    for (const older of [{ previewPath: null }, { visualCheck: undefined }, { visualCheck: { engine: null } }]) {
+      const db = fakeDb({ ...PEOPLE, "resourceJobs/j1": finishedJob({ ...older, delivery: undefined }) });
+      const mail = outbox();
+      const result = await emailResourceNow({ db, storage: fakeStorage(FILES), send: mail.send, actor: ACTOR, jobId: "j1", request, clock });
+      assert.equal(result.file, "docx", JSON.stringify(older));
+      assert.equal(mail.sent[0].attachments[0].filename, "Mixed Review - Sam Lee - Year 10 Maths.docx");
+      assert.match(mail.sent[0].text, /attached to this email as a Word document/);
+    }
   });
 
   it("settles an automatic send that failed, and remembers a typed address", async () => {

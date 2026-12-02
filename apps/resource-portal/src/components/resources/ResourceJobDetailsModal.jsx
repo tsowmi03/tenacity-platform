@@ -6,6 +6,7 @@ import BankQuestionsSection from "./BankQuestionsSection";
 import StimulusBankSection from "./StimulusBankSection";
 import { answerModeLabel, resourceLabel } from "./resourceTypes";
 import { hasCheckedPdf } from "./resourceDownloads";
+import { deliverySends, formatSendTime, recipientLabel } from "./resourceDelivery";
 
 function capitalise(value) {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : "";
@@ -36,7 +37,7 @@ function DetailRow({ label, children }) {
 // Shows the inputs a generation was created from — type, prompt, attached
 // reference files, and the rest of the request metadata — so tutors can see
 // exactly what produced a resource (and reproduce or tweak it).
-export default function ResourceJobDetailsModal({ job, open, onClose, onDownload, onDownloadFile, onEdit, onPreview, onRegenerate, onRevise }) {
+export default function ResourceJobDetailsModal({ job, open, onClose, onDownload, onDownloadFile, onEdit, onEmail, onPreview, onRegenerate, onRevise }) {
   if (!job) return null;
 
   const files = Array.isArray(job.uploadedFiles) && job.uploadedFiles.length
@@ -48,6 +49,7 @@ export default function ResourceJobDetailsModal({ job, open, onClose, onDownload
     ? job.extractedTopics.filter(Boolean)
     : [];
   const prompt = String(job.customPrompt || "").trim();
+  const sends = deliverySends(job);
   const subtitle = [
     job.studentName || "Unknown student",
     `Year ${job.year || "—"} ${capitalise(job.subject)}`.trim(),
@@ -75,6 +77,11 @@ export default function ResourceJobDetailsModal({ job, open, onClose, onDownload
           {onRevise ? (
             <Button icon="sparkles" onClick={() => onRevise(job)} variant="secondary">
               Revise
+            </Button>
+          ) : null}
+          {onEmail ? (
+            <Button icon="send" onClick={() => onEmail(job)} variant="secondary">
+              Email
             </Button>
           ) : null}
           {job.status === "complete" && job.previewPath && onPreview ? (
@@ -125,6 +132,21 @@ export default function ResourceJobDetailsModal({ job, open, onClose, onDownload
         ) : null}
         {job.revisionChanges?.summary ? (
           <DetailRow label="What changed">{job.revisionChanges.summary}</DetailRow>
+        ) : null}
+        {sends.length ? (
+          <DetailRow label="Emailed">
+            <ul>
+              {sends.map((send, index) => (
+                <li key={`${send.to}-${index}`}>
+                  {send.result === "sent" ? "Sent to " : "Not sent to "}
+                  {recipientLabel(send)}
+                  {formatSendTime(send.at) ? `, ${formatSendTime(send.at)}` : ""}
+                  {send.automatic ? ", when it finished" : send.byName ? `, by ${send.byName}` : ""}
+                  {send.result !== "sent" && send.error ? `. ${send.error}` : ""}
+                </li>
+              ))}
+            </ul>
+          </DetailRow>
         ) : null}
         <DetailRow label="Created">{formatDate(job.createdAtIso)}</DetailRow>
         {job.completedAtIso ? (

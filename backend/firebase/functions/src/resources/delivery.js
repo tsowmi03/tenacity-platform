@@ -309,14 +309,19 @@ function tutorNotice({ job, kind, recipient = null, reason = "" }) {
   };
 }
 
+// The PDF whose pages were checked (RES-128), which is the one the portal
+// offers to print. An older resource's PDF is only a preview of its Word file.
+const hasCheckedPdf = (job) => Boolean(job?.previewPath && job?.visualCheck?.engine);
+
 /**
- * The booklet to attach: the checked PDF, or the Word file for an older
- * resource (or one whose PDF never arrived). Throws when it is too large.
+ * The booklet to attach: the checked PDF, or the Word file when there is none
+ * (an older resource, or one whose PDF never arrived), as the portal's own
+ * download buttons do. Throws when it is too large.
  */
-async function loadAttachment({ storage, job, allowWord = true }) {
-  const usePdf = Boolean(job.previewPath);
-  if (!usePdf && !(allowWord && job.outputPath)) throw Object.assign(new Error("This resource has no file to send yet."), { deliveryReason: "no_file" });
+async function loadAttachment({ storage, job }) {
+  const usePdf = hasCheckedPdf(job);
   const path = usePdf ? job.previewPath : job.outputPath;
+  if (!path) throw Object.assign(new Error("This resource has no file to send yet."), { deliveryReason: "no_file" });
   const [bytes] = await storage.bucket().file(path).download();
   if (bytes.length > MAX_ATTACHMENT_BYTES) {
     throw Object.assign(new Error(`The file is ${Math.round(bytes.length / (1024 * 1024))} MB, too large to email. Download it and send it yourself.`), { deliveryReason: "too_large" });
@@ -357,7 +362,7 @@ async function sendTutorNotice({ send, job, kind, recipient, reason }) {
 /**
  * A finished resource with a pending delivery: email it, and tell the tutor.
  * Safe to call any number of times for the same job; only the first claims it.
- * `allowWord` sends the Word file when the PDF never arrived.
+ * It waits for the job's PDF unless `allowWord` says to stop waiting.
  */
 async function deliverOnComplete({ db, storage, send, jobId, allowWord = false, clock = () => new Date() }) {
   const ref = jobRef(db, jobId);
@@ -383,7 +388,7 @@ async function deliverOnComplete({ db, storage, send, jobId, allowWord = false, 
   const actor = { uid: job.createdBy || null, name: job.createdByName || null };
   let attachment = null;
   try {
-    attachment = await loadAttachment({ storage, job, allowWord });
+    attachment = await loadAttachment({ storage, job });
     await send(recipientMessage({ job, recipient, note: job.delivery.note, senderName: job.createdByName, replyTo: job.delivery.tutorEmail, attachment }));
   } catch (err) {
     const reason = sendFailureReason(err);
@@ -468,7 +473,7 @@ async function emailResourceNow({ db, storage, send, actor, jobId, request, cloc
 
   let attachment;
   try {
-    attachment = await loadAttachment({ storage, job, allowWord: true });
+    attachment = await loadAttachment({ storage, job });
     await send(recipientMessage({ job, recipient, note: request.note, senderName: sender.name, replyTo, attachment }));
   } catch (err) {
     const reason = sendFailureReason(err);
