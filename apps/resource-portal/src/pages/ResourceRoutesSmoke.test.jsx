@@ -41,6 +41,7 @@ vi.mock("../firebaseConfig", () => ({
 vi.mock("../backend/resourcesApi", () => ({
   deleteResourceJob: api.deleteResourceJob,
   downloadResourceJob: api.downloadResourceJob,
+  listResourceRecipients: vi.fn(() => Promise.resolve({ remembered: [], parents: [], staff: [] })),
   retryResourceJob: api.retryResourceJob,
   subscribeResourceJobHistory: api.subscribeResourceJobHistory,
   subscribeResourceJobs: api.subscribeResourceJobs,

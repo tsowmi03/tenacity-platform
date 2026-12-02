@@ -14,6 +14,8 @@ import Icon from "../Icon";
 import { useToast } from "../ToastProvider";
 import ResourceAssistantPane from "./ResourceAssistantPane";
 import ResourcePreviewModal from "./ResourcePreviewModal";
+import RecipientPicker from "./RecipientPicker";
+import { MAX_DELIVERY_NOTE, loadNotifyPreference, saveNotifyPreference } from "./resourceDelivery";
 import { exemplarForType } from "./exemplars";
 import {
   DEFAULT_GENERATION_MODEL,
@@ -64,6 +66,12 @@ function initialDraft(subject = "maths") {
     uploadedFiles: [],
     uploadProgress: null,
     uploadError: "",
+    // RES-141. Who the finished resource is emailed to, and whether the tutor
+    // is told when it is ready.
+    deliveryRecipient: null,
+    deliveryRecipientLabel: "",
+    deliveryNote: "",
+    notifyTutor: loadNotifyPreference(),
   };
 }
 
@@ -84,6 +92,9 @@ function draftFromJob(job) {
     showMarks: job.showMarks === true,
     customPrompt: job.customPrompt || "",
     uploadedFiles: resourceJobUploadedFiles(job),
+    // The copy tells the tutor as the original did. Who it is emailed to is
+    // chosen again: a copy is a new resource.
+    ...(job.delivery ? { notifyTutor: job.delivery.notifyTutor === true } : {}),
   };
 }
 
@@ -367,6 +378,9 @@ export default function ResourceJobBuilder({
     set({
       studentId: "",
       studentName: "",
+      // The recipient was chosen from this student's contacts.
+      deliveryRecipient: null,
+      deliveryRecipientLabel: "",
     });
     setSelectedStudent(null);
   }
@@ -550,6 +564,7 @@ export default function ResourceJobBuilder({
             <div className="field">
               <label className="label">Year <span className="req">*</span></label>
               <select
+                aria-label="Year"
                 className="select"
                 value={draft.year}
                 onChange={(event) => set({ year: Number(event.target.value) || "" })}
@@ -703,6 +718,55 @@ export default function ResourceJobBuilder({
             </div>
           </div>
 
+          <div className="rg-delivery">
+            <div className="rg-option-row">
+              <div className="rg-option-label">Email me when it&apos;s done</div>
+              <button
+                aria-checked={draft.notifyTutor}
+                aria-label="Email me when it's done"
+                className={`switch${draft.notifyTutor ? " on" : ""}`}
+                onClick={() => {
+                  saveNotifyPreference(!draft.notifyTutor);
+                  set({ notifyTutor: !draft.notifyTutor });
+                }}
+                role="switch"
+                type="button"
+              />
+            </div>
+            {draft.studentId ? (
+              <RecipientPicker
+                allowNone
+                idPrefix="rg-delivery"
+                key={`${draft.draftId}:${draft.studentId}`}
+                label="Email the finished resource to"
+                onChange={(recipient, label) => set({ deliveryRecipient: recipient, deliveryRecipientLabel: label })}
+                studentId={draft.studentId}
+              />
+            ) : (
+              <div className="hint">Choose a student to have the finished resource emailed to them, a parent or a colleague.</div>
+            )}
+            {draft.deliveryRecipient ? (
+              <div className="field">
+                <label className="label" htmlFor="rg-delivery-note">
+                  Add a note <span className="opt">optional</span>
+                </label>
+                <textarea
+                  className="textarea"
+                  id="rg-delivery-note"
+                  maxLength={MAX_DELIVERY_NOTE}
+                  onChange={(event) => set({ deliveryNote: event.target.value })}
+                  placeholder="e.g. Aim for two pages a day. Bring it to our first lesson back."
+                  rows={2}
+                  value={draft.deliveryNote}
+                />
+                <div className="hint">
+                  Sent as soon as it finishes, answers included, even if it has warnings. It comes from
+                  Tenacity Tutoring in your name, and replies come to you.
+                </div>
+              </div>
+            ) : null}
+          </div>
+
           <details className="rg-generation-settings">
             <summary>
               <span className="rg-generation-settings-title">
@@ -840,6 +904,9 @@ export default function ResourceJobBuilder({
                         : ""}
                       {row.customPrompt ? ` - "${truncate(row.customPrompt)}"` : ""}
                     </div>
+                    {row.deliveryRecipient && row.deliveryRecipientLabel ? (
+                      <div className="text-sm muted">Emailed to {row.deliveryRecipientLabel} when it&apos;s ready</div>
+                    ) : null}
                     {rowErrors[row.draftId] ? <div className="error mt-2">{rowErrors[row.draftId]}</div> : null}
                   </div>
                   <button aria-label="Remove staged job" className="icon-btn" onClick={() => removeStaged(row.draftId)} type="button">

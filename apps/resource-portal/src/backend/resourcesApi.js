@@ -19,6 +19,7 @@ import { clarifiedResourcePrompt } from "../components/resources/clarifiedPrompt
 import { assertFirestoreConfigured, listDocuments, timestampToIso } from "./firestoreReads";
 import { EVENTS, createJobOutcomeTracker, track } from "../analytics";
 import { resourceDownloadFormats } from "../components/resources/resourceDownloads";
+import { deliveryRequestFromJob } from "../components/resources/resourceDelivery";
 
 export function normalizeResourceJob(id, data = {}) {
   const warnings = Array.isArray(data.warnings)
@@ -220,7 +221,7 @@ export function resourceJobUploadedFiles(job = {}) {
 // still live in Storage). The backend re-derives everything else (studentName,
 // createdBy, model, etc.), so a resubmit registers as a brand-new generation
 // rather than mutating the original job.
-export function buildResubmitPayload(job = {}) {
+export function buildResubmitPayload(job = {}, { keepRecipient = false } = {}) {
   const uploadedFiles = resourceJobUploadedFiles(job);
   const modelChoice = requestedModelForJob(job);
 
@@ -240,6 +241,11 @@ export function buildResubmitPayload(job = {}) {
   if (job.answerMode) payload.answerMode = job.answerMode;
   if (typeof job.showMarks === "boolean") payload.showMarks = job.showMarks;
   if (uploadedFiles.length) payload.uploadedFiles = uploadedFiles;
+  // RES-141. The tutor is told about the new run as they were about the old
+  // one. Whoever the booklet was for is emailed again only when this run
+  // continues the same request (`keepRecipient`).
+  const delivery = deliveryRequestFromJob(job, { keepRecipient });
+  if (delivery) payload.delivery = delivery;
   return payload;
 }
 
@@ -252,10 +258,12 @@ export function resubmitResourceJob(job) {
 // Answer a "Needs your input" job. A new job with the same settings, so the
 // stopped one stays in history as the earlier version.
 export function answerResourceClarification(job, answer) {
-  return resubmitResourceJob({
+  // The stopped job never finished, so its booklet is still owed to whoever
+  // it was for.
+  return submitResourceJob(buildResubmitPayload({
     ...job,
     customPrompt: clarifiedResourcePrompt(job.customPrompt, answer),
-  });
+  }, { keepRecipient: true }));
 }
 
 /**

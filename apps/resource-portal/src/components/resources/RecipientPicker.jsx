@@ -3,6 +3,7 @@ import { listResourceRecipients } from "../../backend/resourcesApi";
 import {
   NO_RECIPIENT,
   OTHER_RECIPIENT,
+  chosenLabel,
   chosenRecipient,
   isEmailAddress,
   recipientOptions,
@@ -14,9 +15,10 @@ const EMPTY = { remembered: [], parents: [], staff: [] };
 // of their parents, a tutor or admin, or any address typed in. Student emails
 // are not on record, so a student's is typed once and remembered.
 //
-// `onChange` receives the recipient to send, or null while nothing usable is
-// chosen. With `allowNone` the first option is "No one".
-export default function RecipientPicker({ allowNone = false, disabled = false, idPrefix = "rg-recipient", onChange, studentId }) {
+// `onChange` receives the recipient to send (or null while nothing usable is
+// chosen) and how it reads on the page. With `allowNone` the first option is
+// "No one", and nothing is chosen until the tutor chooses.
+export default function RecipientPicker({ allowNone = false, disabled = false, idPrefix = "rg-recipient", label = "Send to", onChange, studentId }) {
   const [options, setOptions] = useState(EMPTY);
   const [loading, setLoading] = useState(Boolean(studentId));
   const [loadFailed, setLoadFailed] = useState(false);
@@ -74,7 +76,7 @@ export default function RecipientPicker({ allowNone = false, disabled = false, i
   }
 
   useEffect(() => {
-    onChange?.(recipient);
+    onChange?.(recipient, recipient ? chosenLabel({ choice, options, typedEmail, typedName }) : "");
     // The recipient is derived from this component's own state, so its
     // identity changes exactly when the choice does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -86,7 +88,7 @@ export default function RecipientPicker({ allowNone = false, disabled = false, i
   return (
     <div className="rg-recipient">
       <div className="field">
-        <label className="label" htmlFor={`${idPrefix}-choice`}>Send to</label>
+        <label className="label" htmlFor={`${idPrefix}-choice`}>{label}</label>
         <select
           className="select"
           disabled={disabled || loading}

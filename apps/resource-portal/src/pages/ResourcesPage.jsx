@@ -7,10 +7,12 @@ import PageHeader from "../components/PageHeader";
 import ResourceJobBuilder from "../components/resources/ResourceJobBuilder";
 import ResourceQueuePanel from "../components/resources/ResourceQueuePanel";
 import { useToast } from "../components/ToastProvider";
+import { deliveryRequest } from "../components/resources/resourceDelivery";
 
 function jobPayload(row) {
   const uploadedFiles = Array.isArray(row.uploadedFiles) ? row.uploadedFiles : [];
   const firstUploadedFile = uploadedFiles[0] || null;
+  const delivery = deliveryRequest({ recipient: row.deliveryRecipient, note: row.deliveryNote, notifyTutor: row.notifyTutor });
   return {
     studentId: row.studentId,
     subject: row.subject,
@@ -24,6 +26,8 @@ function jobPayload(row) {
     uploadedFilePath: firstUploadedFile?.path || null,
     uploadedFileName: firstUploadedFile?.name || null,
     sourceJobId: row.sourceJobId || null,
+    // RES-141. Absent when the tutor asked for no email at all.
+    ...(delivery ? { delivery } : {}),
   };
 }
 

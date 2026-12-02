@@ -49,6 +49,7 @@ vi.mock("./callable", () => ({
 }));
 
 const {
+  answerResourceClarification,
   buildResubmitPayload,
   chatAboutResource,
   deleteResourceJob,
@@ -138,6 +139,25 @@ describe("resource job actions", () => {
     // No answerMode on the source job → omitted so the backend applies its default.
     expect(payload).not.toHaveProperty("answerMode");
     expect(payload).not.toHaveProperty("showMarks");
+  });
+
+  it("emails the same recipient when an answer continues a job, but not when a finished one is generated again (RES-141)", async () => {
+    callable.callFunction.mockResolvedValue({ jobId: "job-new" });
+    const job = {
+      jobId: "job-ask", studentId: "student-2", subject: "maths", year: 8, resourceType: "mixed-review", customPrompt: "Fractions.",
+      delivery: { status: "pending", notifyTutor: true, note: "Two pages a day.", recipient: { kind: "parent", uid: "parent-1", email: "p@example.com", name: "Pat" } },
+    };
+
+    await answerResourceClarification(job, "Adding and subtracting fractions.");
+    const [name, answered] = callable.callFunction.mock.calls.at(-1);
+    expect(name).toBe("submitResourceJob");
+    expect(answered.delivery).toEqual({ recipient: { kind: "parent", uid: "parent-1" }, note: "Two pages a day.", notifyTutor: true });
+    expect(answered.sourceJobId).toBe("job-ask");
+
+    await resubmitResourceJob(job);
+    expect(callable.callFunction.mock.calls.at(-1)[1].delivery).toEqual({ notifyTutor: true });
+
+    expect(buildResubmitPayload({ ...job, delivery: undefined })).not.toHaveProperty("delivery");
   });
 
   it("lists a job's reference files for editing, covering legacy and empty jobs", () => {

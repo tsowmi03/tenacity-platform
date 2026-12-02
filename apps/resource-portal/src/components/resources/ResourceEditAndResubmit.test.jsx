@@ -29,6 +29,7 @@ vi.mock("../../backend/resourcesApi", () => ({
   downloadResourceJob: api.downloadResourceJob,
   downloadResourceUpload: api.downloadResourceUpload,
   findSimilarResources: api.findSimilarResources,
+  listResourceRecipients: vi.fn(() => Promise.resolve({ remembered: [], parents: [], staff: [] })),
   resubmitResourceJob: api.resubmitResourceJob,
   retryResourceJob: api.retryResourceJob,
   submitResourceRevision: api.submitResourceRevision,
@@ -172,7 +173,7 @@ describe("the builder loaded with a past resource", () => {
       .toHaveTextContent("Worksheet for Alice Able");
 
     expect(screen.getByText("Alice Able")).toBeInTheDocument();
-    expect(screen.getByRole("combobox")).toHaveValue("8");
+    expect(screen.getByRole("combobox", { name: "Year" })).toHaveValue("8");
     expect(screen.getByRole("button", { name: "Worksheet" })).toHaveClass("active");
     expect(screen.getByRole("button", { name: "Answers with working out" })).toHaveClass("active");
     expect(screen.getByRole("switch", { name: "Show marks beside questions" }))
