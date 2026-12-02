@@ -388,13 +388,13 @@ async function deliverOnComplete({ db, storage, send, jobId, allowWord = false, 
   } catch (err) {
     const reason = sendFailureReason(err);
     logger.error("[resourceDelivery] send failed", { jobId, recipientKind: recipient.kind, errorMessage: err?.message });
-    await ref.update({ "delivery.status": "failed", "delivery.error": reason,
-      deliverySends: appendSend(job, sendRecord({ recipient, actor, at: clock(), result: "failed", error: reason, automatic: true })) });
+    await recordSend({ db, jobId, record: sendRecord({ recipient, actor, at: clock(), result: "failed", error: reason, automatic: true }),
+      patch: { "delivery.status": "failed", "delivery.error": reason } });
     await sendTutorNotice({ send, job, kind: "send_failed", recipient, reason });
     return { outcome: "failed", reason };
   }
-  await ref.update({ "delivery.status": "sent", "delivery.sentAt": clock(), "delivery.error": null,
-    deliverySends: appendSend(job, sendRecord({ recipient, actor, at: clock(), result: "sent", file: attachment.kind, automatic: true })) });
+  await recordSend({ db, jobId, record: sendRecord({ recipient, actor, at: clock(), result: "sent", file: attachment.kind, automatic: true }),
+    patch: { "delivery.status": "sent", "delivery.sentAt": clock(), "delivery.error": null } });
   await sendTutorNotice({ send, job, kind: "sent", recipient });
   return { outcome: "sent", file: attachment.kind };
 }
@@ -481,17 +481,20 @@ async function emailResourceNow({ db, storage, send, actor, jobId, request, cloc
   return { sent: true, to: recipient.email, name: recipient.name || null, file: attachment.kind };
 }
 
-// Adds a send to the job's history. A manual send also settles an automatic
-// one that failed, so the job stops showing "not sent".
-async function recordSend({ db, jobId, record, settle = false, clock = () => new Date() }) {
+// Adds a send to the job's history, always from the history as it is now: a
+// manual send can land while an automatic one is in flight, and neither may
+// overwrite the other's record. `patch` is the automatic send's new state. A
+// manual send (`settle`) also clears an automatic one that failed, so the job
+// stops showing "not sent".
+async function recordSend({ db, jobId, record, patch = {}, settle = false, clock = () => new Date() }) {
   const ref = jobRef(db, jobId);
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     if (!snap.exists) return;
     const current = snap.data() || {};
-    const patch = { deliverySends: appendSend(current, record) };
-    if (settle && current.delivery?.status === "failed") Object.assign(patch, { "delivery.status": "sent", "delivery.sentAt": clock(), "delivery.error": null });
-    tx.update(ref, patch);
+    const update = { ...patch, deliverySends: appendSend(current, record) };
+    if (settle && current.delivery?.status === "failed") Object.assign(update, { "delivery.status": "sent", "delivery.sentAt": clock(), "delivery.error": null });
+    tx.update(ref, update);
   });
 }
 
@@ -504,10 +507,13 @@ async function sweepDeliveries({ db, storage, send, clock = () => new Date() }) 
   const millis = (value) => (value?.toMillis ? value.toMillis() : value instanceof Date ? value.getTime() : Number(value) || 0);
   const result = { delivered: 0, lost: 0 };
 
-  const pending = await db.collection("resourceJobs").where("delivery.status", "==", "pending").limit(50).get();
+  // Finished jobs only. A failed or cancelled job keeps its delivery pending
+  // (a Retry may still finish it), and enough of those would otherwise fill
+  // this page and hide every finished job behind them.
+  const pending = await db.collection("resourceJobs").where("status", "==", "complete").where("delivery.status", "==", "pending").limit(50).get();
   for (const doc of pending.docs) {
     const job = doc.data() || {};
-    if (job.status !== "complete" || nowMs - millis(job.completedAt) < PDF_WAIT_MS) continue;
+    if (nowMs - millis(job.completedAt) < PDF_WAIT_MS) continue;
     const outcome = await deliverOnComplete({ db, storage, send, jobId: doc.id, allowWord: true, clock });
     if (outcome.outcome !== "skipped") result.delivered += 1;
   }

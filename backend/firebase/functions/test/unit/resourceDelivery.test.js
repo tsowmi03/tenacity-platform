@@ -247,6 +247,37 @@ describe("sending when a resource finishes (RES-141)", () => {
     assert.deepEqual(await deliverOnComplete(deps), { outcome: "skipped" });
   });
 
+  it("keeps a manual send made while the automatic one was in flight", async () => {
+    const db = fakeDb({ ...PEOPLE, "resourceJobs/j1": finishedJob() });
+    const mail = outbox();
+    let manual = false;
+    // Someone presses "Email this" while the automatic email is being sent.
+    const send = async (message) => {
+      if (!manual && message.to?.email === "sam@example.com") {
+        manual = true;
+        await emailResourceNow({ db, storage: fakeStorage(FILES), send: mail.send, actor: { uid: "admin1", email: "tom@tenacitytutoring.com", role: "admin", claims: {} },
+          jobId: "j1", request: { recipient: { kind: "parent", uid: "parent1" }, note: null }, clock });
+      }
+      return mail.send(message);
+    };
+    assert.equal((await deliverOnComplete({ db, storage: fakeStorage(FILES), send, jobId: "j1", clock })).outcome, "sent");
+    assert.deepEqual(db.doc("resourceJobs/j1").deliverySends.map((s) => [s.to, s.automatic, s.result]),
+      [["dana.lee@example.com", false, "sent"], ["sam@example.com", true, "sent"]]);
+    assert.equal(db.doc("resourceJobs/j1").delivery.status, "sent");
+  });
+
+  it("keeps a manual send made while an automatic one was failing", async () => {
+    const db = fakeDb({ ...PEOPLE, "resourceJobs/j1": finishedJob() });
+    const mail = outbox();
+    const send = async (message) => {
+      if (message.to?.email !== "sam@example.com") return mail.send(message);
+      await emailResourceNow({ db, storage: fakeStorage(FILES), send: mail.send, actor: ACTOR, jobId: "j1", request: { recipient: { kind: "parent", uid: "parent1" }, note: null }, clock });
+      throw new Error("rejected");
+    };
+    assert.equal((await deliverOnComplete({ db, storage: fakeStorage(FILES), send, jobId: "j1", clock })).outcome, "failed");
+    assert.deepEqual(db.doc("resourceJobs/j1").deliverySends.map((s) => [s.to, s.result]), [["dana.lee@example.com", "sent"], ["sam@example.com", "failed"]]);
+  });
+
   it("only tells the tutor when no recipient was chosen, and stays silent when they opted out", async () => {
     const quiet = finishedJob(); quiet.delivery.recipient = null;
     const db = fakeDb({ "resourceJobs/j1": quiet });
@@ -437,6 +468,17 @@ describe("the sweep (RES-141)", () => {
     assert.equal(db.doc("resourceJobs/j1").delivery.status, "sent");
     assert.equal(db.doc("resourceJobs/j2").delivery.status, "pending");
     assert.equal(db.doc("resourceJobs/j3").delivery.status, "pending");
+  });
+
+  it("still reaches a finished job behind any number of failed and cancelled ones", async () => {
+    const seed = {};
+    for (let i = 0; i < 70; i++) seed[`resourceJobs/a${String(i).padStart(3, "0")}`] = finishedJob({ jobId: `a${i}`, status: i % 2 ? "failed" : "cancelled", previewPath: null });
+    seed["resourceJobs/z-last"] = finishedJob({ jobId: "z-last", previewPath: null, completedAt: new Date(NOW.getTime() - PDF_WAIT_MS - 1000) });
+    const db = fakeDb(seed);
+    const mail = outbox();
+    assert.deepEqual(await sweepDeliveries({ db, storage: fakeStorage(FILES), send: mail.send, clock }), { delivered: 1, lost: 0 });
+    assert.equal(db.doc("resourceJobs/z-last").delivery.status, "sent");
+    assert.equal(db.doc("resourceJobs/a000").delivery.status, "pending", "a failed job's delivery is still owed after a Retry");
   });
 
   it("marks an interrupted send as not sent and tells the tutor, and never sends it again", async () => {
