@@ -691,7 +691,9 @@ written (diagram fields aside, which are filled later). One the build would
 refuse is written again with the rule and the field as the reason
 (`section_not_printable: must_be_a_string at custom.content[2].text`). On the
 last attempt a Custom section drops the refused block
-(`sections.blocks_left_out`) rather than fail. A resource written in sections
+(`sections.blocks_left_out`) rather than fail, and the job warns the tutor
+which section lost content (`RESOURCE_SECTION_CONTENT_LEFT_OUT`). A booklet's
+quiz is checked the same way before it is saved. A resource written in sections
 is never sent to the one-call whole-document repair, and one question the
 build refuses is left out with a warning, as for a planned resource.
 

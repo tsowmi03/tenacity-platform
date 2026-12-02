@@ -35,6 +35,7 @@ const { validateCustomResource } = require("./builder/custom");
 const { validateDiagnosticTestResource } = require("./builder/diagnosticTest");
 const { validateStudyGuideResource } = require("./builder/studyGuide");
 const { validateSubTopic } = require("./builder/topicBooklet");
+const { validateQuestionArray } = require("./builder/validation");
 
 const LABELS = Object.freeze({
   custom: "custom resource",
@@ -305,8 +306,18 @@ async function writeBookletAssessment({ job, request, callAi, content, hasStimul
   }
 
   const quizQuestions = (quiz) => (quiz?.endQuiz?.sections || []).flatMap((section) => (Array.isArray(section?.questions) ? section.questions : []));
+  // Checked as the build will check it, so a quiz the build would refuse is
+  // written again by itself: a booklet written in sections has no
+  // whole-document repair behind it.
   const validateQuiz = (result) => {
-    if (!quizQuestions(result?.parsed).length) invalid("RESOURCE_BATCH_INVALID", "The quiz came back empty. Retry this stage.", "quiz_empty: write the end-of-topic quiz questions");
+    const bad = (reason) => invalid("RESOURCE_BATCH_INVALID", "The quiz did not pass its checks. Retry this stage.", reason);
+    if (!quizQuestions(result?.parsed).length) bad("quiz_empty: write the end-of-topic quiz questions");
+    const sections = result.parsed.endQuiz.sections.filter(isObject);
+    for (const [i, section] of sections.entries()) {
+      if (!text(section.title)) bad(`quiz_section_title_missing: give quiz section ${i + 1} a title`);
+      const reason = buildRefuses(() => validateQuestionArray(withoutDiagrams(section.questions), `topicBooklet.endQuiz.sections[${i}].questions`));
+      if (reason) bad(reason);
+    }
   };
   async function writeQuiz(covers, path, start) {
     const whole = covers.length === subTopics.length;
@@ -395,6 +406,9 @@ async function generateSectionedResource({ job, request, callAi, hasStimulus = f
     fixedStimulus = [...(fixedStimulus || []), ...added];
   };
 
+  // Sections that lost a block the build would have refused.
+  const shortened = [];
+
   if (type === "diagnostic-test") return diagnostic();
 
   // One object per response: a booklet's sub-topic, a study guide's section.
@@ -428,6 +442,9 @@ async function generateSectionedResource({ job, request, callAi, hasStimulus = f
       if (!refused.length) return;
       if (!finalAttempt || !kept.some(isObject)) bad(refused[0]);
       parsed.blocks = kept;
+      // Saved with the section, so the tutor is still told when a later
+      // worker replays it.
+      parsed.blocksLeftOut = refused.length;
       resourceEvent(job, "sections.blocks_left_out", { outcome: "dropped", droppedCount: refused.length }, "warn");
       return;
     }
@@ -466,6 +483,9 @@ async function generateSectionedResource({ job, request, callAi, hasStimulus = f
       return;
     }
     validateSection(result);
+    const { blocksLeftOut = 0, ...written } = result.parsed;
+    if (blocksLeftOut > 0 && !shortened.includes(section.title)) shortened.push(section.title);
+    result.parsed = written;
     parts.push({ index, continues, parsed: result.parsed });
     prior.push({ section: index + 1, title: section.title, holds: covered(result.parsed[listKey || "blocks"]) });
     keepStimulus(result.parsed, `sections.${path}`);
@@ -514,7 +534,9 @@ async function generateSectionedResource({ job, request, callAi, hasStimulus = f
   }
 
   function finish(parsed) {
-    return { parsed, raw: JSON.stringify(parsed, null, 2), sectioned: { sections: total, reason } };
+    const warnings = shortened.map((title) => ({ code: "RESOURCE_SECTION_CONTENT_LEFT_OUT",
+      message: `Part of the section "${title}" couldn't be set out and was left out. Read that section before you print, or use Revise to add what is missing.` }));
+    return { parsed, raw: JSON.stringify(parsed, null, 2), warnings, sectioned: { sections: total, reason } };
   }
 
   // One entry per key concept, from what the sections actually teach.

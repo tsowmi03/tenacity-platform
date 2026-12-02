@@ -251,7 +251,12 @@ describe("a long Custom resource is written a section at a time (RES-145)", () =
       if (kindOf(req) === "section" && sectionOf(req).number === 2) result.parsed.blocks.splice(1, 0, { type: "bulletList", items: [] });
       return result;
     };
-    const { parsed } = await run(h, provider, { fallbackModel: "claude-test" });
+    const { parsed, warnings } = await run(h, provider, { fallbackModel: "claude-test" });
+    // The tutor is told, and still told when a later worker replays the saved section.
+    assert.deepEqual(warnings.map((w) => w.code), ["RESOURCE_SECTION_CONTENT_LEFT_OUT"]);
+    assert.match(warnings[0].message, /Part of the section "Reading Closely" couldn't be set out and was left out/);
+    assert.deepEqual((await run(h, provider, { fallbackModel: "claude-test" })).warnings, warnings);
+    assert.equal(JSON.stringify(parsed).includes("blocksLeftOut"), false);
     assert.equal(calls.filter((c) => c.kind === "section" && sectionOf(c.req).number === 2).length, 3);
     assert.equal(parsed.blocks.some((b) => b.type === "bulletList"), false);
     assert.deepEqual(parsed.blocks.filter((b) => b.type === "heading").map((b) => b.text), ["Finding a Voice", "Reading Closely", "Building an Argument"]);
@@ -329,7 +334,7 @@ function bookletProvider(calls, { failQuiz = () => false } = {}) {
       return { parsed: { subTopicAnswers: questions.map((q) => ({ subTopicTitle: "whatever the model called it", questionNumber: q.number, partLabel: null, answer: `answer ${q.number}`, workingOut: null })) } };
     }
     if (kind === "quiz") {
-      const covers = JSON.parse(req.userMessage.split("already written:\n\n")[1].split("\n\nNumber this part")[0]);
+      const covers = JSON.parse(req.userMessage.split("already written:\n\n")[1].split("\n\nNumber this part")[0].split("\n\nThe prior response")[0]);
       if (failQuiz(covers)) throw timeout();
       const start = Number(req.userMessage.match(/Number this part's quiz questions from (\d+)/)?.[1] || 1);
       const questions = covers.map((subTopic, i) => question(start + i, { stem: `Quiz on ${subTopic.title}` }));
@@ -410,6 +415,24 @@ describe("a long topic booklet is written a sub-topic at a time (RES-145)", () =
     assert.deepEqual(parsed.endQuiz.sections[0].questions.map((q) => [q.number, q.stem]), [[1, "Quiz on Factorising"], [2, "Quiz on Solving"], [3, "Quiz on Graphing"]]);
     assert.deepEqual(parsed.answers.endQuizAnswers.map((row) => row.questionNumber), [1, 2, 3]);
     validateTopicBookletResource(parsed, { answerMode: "answers" });
+  });
+
+  it("sends back a quiz the build would refuse", async () => {
+    const h = harness({ resourceType: "topic-booklet", subject: "maths", answerMode: "none" });
+    const calls = [];
+    const good = bookletProvider(calls);
+    let attempts = 0;
+    const { parsed } = await run(h, async (req) => {
+      const result = await good(req);
+      if (kindOf(req) === "quiz" && attempts++ === 0) result.parsed.endQuiz.sections[0].title = " ";
+      if (kindOf(req) === "quiz" && attempts === 2) result.parsed.endQuiz.sections[0].questions[0].stem = "";
+      return result;
+    }, { fallbackModel: "claude-test" });
+    const quizzes = calls.filter((c) => c.kind === "quiz");
+    assert.equal(quizzes.length, 3);
+    assert.match(quizzes[1].req.userMessage, /quiz_section_title_missing: give quiz section 1 a title/);
+    assert.match(quizzes[2].req.userMessage, /section_not_printable: \w+ at topicBooklet\.endQuiz\.sections\[0\]\.questions\[0\]\.stem/);
+    validateTopicBookletResource(parsed, { answerMode: "none" });
   });
 
   it("writes an English booklet's marking guide by section title", async () => {
