@@ -76,6 +76,7 @@ An action marked "not available" in the request must be left empty.
 Rules:
 - Change as little as possible. Keep the meaning, every number and every answer exactly as they are. Do not solve, reword or improve anything that is not part of the fault.
 - Do not change a field that has nothing to do with the failure.
+- A text is never cleared or replaced by another kind of value, and a list keeps most of its items. To take a whole question out, use leaveOutQuestions.
 - An earlier attempt that is listed did not work. Do something different.
 - If you cannot tell what to change, return no actions.
 
@@ -318,6 +319,27 @@ function keepsTheText(before, after) {
   return words.filter((word) => kept.has(word)).length >= words.length * 0.5;
 }
 
+/**
+ * Whether a new value keeps the content of the one it replaces. A check that
+ * accepts a missing field would let the rebuilt booklet pass with a passage
+ * or a set of options simply gone, so text is never cleared or turned into
+ * another kind of value, and a list keeps at least half of its items.
+ */
+function keepsWhatWasThere(current, next) {
+  if (typeof current === "string" && current.trim()) {
+    if (typeof next === "string") return keepsTheText(current, next);
+    // "two" written where a number belongs; a sentence is not a number.
+    return typeof next === "number" && proseWords(current).length < 8 && current.trim().length <= 40;
+  }
+  if (Array.isArray(current) && current.length) {
+    if (!Array.isArray(next) || !next.length) return false;
+    const kept = new Set(next.map((item) => String(item).trim()));
+    return current.filter((item) => kept.has(String(item).trim())).length >= current.length / 2;
+  }
+  // Nothing was there, or a number or flag: the build's own checks judge the new value.
+  return !(Array.isArray(next) && typeof current === "number");
+}
+
 const INVALID = Symbol("invalid");
 
 function editValue(edit) {
@@ -361,9 +383,7 @@ function applyEdit(resource, edit, { listed, listedParents, sources }) {
   const next = editValue(edit);
   if (next === INVALID || JSON.stringify(next) === JSON.stringify(current ?? null)) return null;
   if (JSON.stringify(next).length > MAX_VALUE_CHARS) return null;
-  if (typeof current === "string" && typeof next === "string" && !keepsTheText(current, next)) return null;
-  // A text does not become a list, nor a list a text: that is a different field.
-  if (Array.isArray(next) !== Array.isArray(current) && current !== undefined && current !== null && next !== null) return null;
+  if (!keepsWhatWasThere(current, next)) return null;
   parent[key] = next;
   return { path, question: listed.get(path)?.question ?? listedParents.get(parentPath) ?? null };
 }
@@ -505,6 +525,7 @@ module.exports = {
   fixResource,
   fixScope,
   keepsTheText,
+  keepsWhatWasThere,
   listFields,
   parsePath,
   pathString,

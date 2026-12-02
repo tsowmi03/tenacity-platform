@@ -13,7 +13,7 @@ const { buildDocxWithDiagramReliability, runGenerationPipeline, runVisualCheck }
 const { controlError } = require("../../src/resources/durableStages");
 const { parseQuestionRef } = require("../../src/resources/visualCheck");
 const {
-  AUTO_REPAIRED, FIXER_ROUNDS, applyEdit, buildRequest, canFix, fixResource, fixScope, keepsTheText, listFields, parsePath, pathString,
+  AUTO_REPAIRED, FIXER_ROUNDS, applyEdit, buildRequest, canFix, fixResource, fixScope, keepsTheText, keepsWhatWasThere, listFields, parsePath, pathString,
 } = require("../../src/resources/resourceFixer");
 
 const OPTIONS = { studentName: "Test Student", subject: "maths", year: 9, answerMode: "included" };
@@ -225,6 +225,49 @@ describe("what the repair may change", () => {
     assert.equal(applyEdit(resource, edit("questions[1].stem", "x", "object"), tools), null);
     assert.equal(keepsTheText("Find x.", "Find the value of x."), true, "a short text has no wording to keep");
     assert.equal(keepsTheText("Find x.", "x".repeat(400)), false);
+  });
+});
+
+describe("what a repair must keep", () => {
+  // A field the builder treats as optional can be cleared without the build
+  // or the print check noticing: the passage is just not printed.
+  it("never clears a text, or turns it into a flag or a list", () => {
+    const resource = { title: "Notes", subTopics: [{ tip: "Remember that the indices are added only when the bases are the same.", questions: [] }], exemplarParagraph: "A short model." };
+    const fields = listFields(resource);
+    const tools = {
+      listed: new Map(fields.map((field) => [field.path, field])),
+      listedParents: new Map(fields.map((field) => [pathString(field.segments.slice(0, -1)), field.question])),
+      sources: new Set(),
+    };
+    for (const kind of ["null", "true", "false"]) {
+      assert.equal(applyEdit(resource, edit("subTopics[0].tip", "", kind), tools), null, kind);
+      assert.equal(applyEdit(resource, edit("exemplarParagraph", "", kind), tools), null, kind);
+    }
+    assert.equal(applyEdit(resource, edit("exemplarParagraph", "", "list", ["A short model."]), tools), null);
+    assert.equal(applyEdit(resource, edit("subTopics[0].tip", "7", "number"), tools), null);
+    assert.equal(resource.subTopics[0].tip, "Remember that the indices are added only when the bases are the same.");
+    assert.equal(resource.exemplarParagraph, "A short model.");
+  });
+
+  it("lets a number written as a word become a number, and an empty text be filled or cleared", () => {
+    assert.equal(keepsWhatWasThere("two", 2), true);
+    assert.equal(keepsWhatWasThere("", null), true);
+    assert.equal(keepsWhatWasThere("   ", "Index Laws"), true);
+    assert.equal(keepsWhatWasThere(null, "Index Laws"), true);
+    assert.equal(keepsWhatWasThere(undefined, 3), true);
+    assert.equal(keepsWhatWasThere(2, null), true);
+  });
+
+  it("keeps at least half of a list, and never empties or drops one", () => {
+    const options = ["x^5", "x^6", "Option 3", "x^8"];
+    assert.equal(keepsWhatWasThere(options, ["x^5", "x^6", "x^8"]), true);
+    assert.equal(keepsWhatWasThere(options, ["x^5", "x^6", "x^9", "x^8"]), true);
+    assert.equal(keepsWhatWasThere(options, ["a", "b", "c", "x^8"]), false);
+    assert.equal(keepsWhatWasThere(options, []), false);
+    assert.equal(keepsWhatWasThere(options, null), false);
+    assert.equal(keepsWhatWasThere(options, "x^5"), false);
+    assert.equal(keepsWhatWasThere([], ["x^5", "x^6"]), true);
+    assert.equal(keepsWhatWasThere(3, ["a"]), false);
   });
 });
 
