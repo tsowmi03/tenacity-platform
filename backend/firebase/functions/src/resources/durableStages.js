@@ -94,7 +94,7 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
       wallMs, phaseStarts, requestedQuestions, previous, recentWait: wait, countChangedAtMs,
       countsDoneAgoMs: countsDoneAtMs ? now.getTime() - countsDoneAtMs : null });
     return { message, completedStages: completed, updatedAt: fromDate(now), runId, firstStartedAtMs, phaseStarts, wait, countKey, countChangedAtMs,
-      ...(countsDoneAtMs ? { countsDoneAtMs } : {}), activeMs, wallMs, ...estimate,
+      ...(countsDoneAtMs ? { countsDoneAtMs } : {}), ...(tracker.countUnit ? { countUnit: tracker.countUnit } : {}), activeMs, wallMs, ...estimate,
       initialEstimateMs: prev.initialEstimateMs || estimate.expectedTotalMs };
   };
   const progress = async (message, executing = false, recovery = {}) => {

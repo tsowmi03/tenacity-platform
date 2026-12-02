@@ -392,5 +392,6 @@ async function buildTopicBookletDocx(resource, options = {}) {
 
 module.exports = {
   buildTopicBookletDocx,
+  validateSubTopic,
   validateTopicBookletResource,
 };

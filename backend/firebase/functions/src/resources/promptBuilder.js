@@ -471,13 +471,21 @@ Return JSON matching this schema exactly:
 
 You are generating a topic booklet for a Year ${year} ${subject} student.`;
 
-    if (section === "assessment") {
-      const tutorCopyRule = isEnglishSubject(subject)
+    // RES-145. "quiz" is the assessment of a booklet written in sections: the
+    // tutor copy for each sub-topic's practice questions is written beside it,
+    // so this call covers the quiz alone.
+    if (section === "assessment" || section === "quiz") {
+      const quizOnly = section === "quiz";
+      const tutorCopyRule = quizOnly
+        ? isEnglishSubject(subject)
+          ? `The marking guide must cover the quiz questions only: the tutor copy for the sub-topics' own practice questions is written separately. Identify each entry by "section": the quiz section's title.`
+          : `The answers must cover the quiz questions only: the answers to the sub-topics' own practice questions are written separately. Put the quiz answers in "endQuizAnswers", identified by the quiz section's title, and leave "subTopicAnswers" empty.`
+        : isEnglishSubject(subject)
         ? `The marking guide must cover BOTH the practice questions inside each sub-topic AND the quiz questions. Identify each entry by "section": the sub-topic's exact title for a practice question, or the quiz section's title for a quiz question. Every sub-topic restarts its question numbering at 1, so the question number alone does not say which question is being answered.`
         : `The answers must cover BOTH the practice questions inside each sub-topic AND the quiz questions. Put practice-question answers in "subTopicAnswers", identified by the sub-topic's exact title, and quiz answers in "endQuizAnswers", identified by the quiz section's title. Every sub-topic restarts its question numbering at 1, so the question number alone does not say which question is being answered.`;
 
       return `${preamble}
-The booklet's teaching content has already been written and is supplied below. Write the end-of-topic quiz, and the tutor copy for the whole booklet.
+The booklet's teaching content has already been written and is supplied below. Write the end-of-topic quiz, and the tutor copy for ${quizOnly ? "the quiz" : "the whole booklet"}.
 The quiz must assess what the supplied sub-topics actually teach — cover each sub-topic, reuse its terminology, and do not introduce material the booklet never covered. Do not repeat the sub-topics' own practice questions as quiz questions.
 ${tutorCopyRule}
 ${answerRule(subject, answerMode)}${diagramPrompt(subject)}

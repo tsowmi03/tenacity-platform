@@ -230,16 +230,26 @@ describe("one-call resource types refuse an oversized request (RES-140)", () => 
     }
   });
 
-  for (const type of ["diagnostic-test", "study-guide", "custom"]) {
+  // RES-145. Custom, topic booklet, study guide and diagnostic test are now
+  // written in sections (resourceSectionedGeneration.test.js). One essay and
+  // one passage cannot be, so these two keep the limit.
+  for (const type of ["essay-scaffold", "annotation-task"]) {
     it(`stops an 8-hour ${type} before any model call`, async () => {
       const { runGenerationPipeline } = require("../../src/resources");
-      const h = harness({ resourceType: type, answerMode: "none", customPrompt: `Cover all the major Year 10 topics. ${YEAR_10}` });
+      const h = harness({ resourceType: type, subject: "english", answerMode: "none", customPrompt: `Cover all the major Year 10 topics. ${YEAR_10}` });
       let calls = 0;
       await assert.rejects(runGenerationPipeline(h.job(), { db: h.db, storage: h.storage, callAi: h.caller(async () => { calls++; return { parsed: {} }; }), enablePdTextSourcing: false }),
-        (err) => err.code === "RESOURCE_SIZE_LIMIT" && /about 8 hours of work, more than this resource type can hold.*use a Mixed review, Worksheet or Practice paper/.test(err.message));
+        (err) => err.code === "RESOURCE_SIZE_LIMIT" && /about 8 hours of work, more than this resource type can hold.*use a Custom resource, Topic booklet, Mixed review, Worksheet or Practice paper/.test(err.message));
       assert.equal(calls, 0);
     });
   }
+
+  it("keeps the older advice for a job from before planned generation", async () => {
+    const { runGenerationPipeline } = require("../../src/resources");
+    const h = harness({ resourceType: "custom", generationVersion: 0, answerMode: "none", customPrompt: YEAR_10 });
+    await assert.rejects(runGenerationPipeline(h.job(), { db: h.db, storage: h.storage, callAi: async () => ({ parsed: {} }), enablePdTextSourcing: false }),
+      (err) => err.code === "RESOURCE_SIZE_LIMIT" && /or use a Mixed review, Worksheet or Practice paper for a longer booklet/.test(err.message));
+  });
 
   it("refuses before reading references or sourcing a text, which make model calls", async () => {
     const { runGenerationPipeline } = require("../../src/resources");

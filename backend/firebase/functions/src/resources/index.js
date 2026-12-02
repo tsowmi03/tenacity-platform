@@ -11,7 +11,8 @@ const admin = require("firebase-admin");
 
 const { createDurableCaller, assertRequestSize, generateWorksheetBatches, WORKSHEET_BATCH_SIZE, MAX_RECOVERIES, controlError } = require("./durableStages");
 const { resourceEvent, resourceStage, terminalFields, timestampMs } = require("./resourceLog");
-const { canKeepDraftAfterReview, requestedMinutes, requestedWorkloadMinutes, unavailableReviewWarning } = require("./contentVerification");
+const { canKeepDraftAfterReview, longWorkRequested, requestedMinutes, unavailableReviewWarning, ONE_CALL_MAX_WORK_MINUTES } = require("./contentVerification");
+const { canWriteInSections, generateSectionedResource, longRequestReason, usesSectionedGeneration, writeBookletAssessment, writtenInSections } = require("./sectionedGeneration");
 const { generatePlannedResource, usesPlannedGeneration } = require("./plannedGeneration");
 const { prepareDelivery, validateDeliveryRequest } = require("./delivery");
 const { PUBLIC_DOMAIN, hoistPartReferences, normaliseStimulusAttribution, removeUnusedStimulusTexts } = require("./stimulusIntegrity");
@@ -1717,18 +1718,22 @@ async function buildDocxWithDiagramReliability({
   }
 }
 
-// RES-140. A resource written in one model call holds about this much work.
-// Asked for more, the call ran to the six-minute stage limit on both models
-// and the job failed 18 minutes later with nothing saved. The tutor is told
-// straight away instead. Worksheets, practice papers and mixed reviews are
-// written in batches and have no such limit.
-const ONE_CALL_MAX_WORK_MINUTES = 180;
+// RES-140. A resource written in one model call holds about three hours of
+// work. Asked for more, the call ran to the six-minute stage limit on both
+// models and the job failed 18 minutes later with nothing saved. The tutor is
+// told straight away instead. Worksheets, practice papers and mixed reviews
+// are written in batches and have no such limit.
+// RES-145. Nor do the types written in sections (Custom, topic booklet, study
+// guide, diagnostic test). An essay scaffold is one essay and an annotation
+// task one passage, so there is nothing to write in sections: they keep the
+// limit, which now also reads an amount given in weeks, days or sessions.
 function assertOneCallWorkload(job) {
-  if (usesPlannedGeneration(job) || job.resourceType === "worksheet") return;
-  const minutes = requestedWorkloadMinutes(job.customPrompt || "");
-  if (!minutes || minutes <= ONE_CALL_MAX_WORK_MINUTES) return;
-  const hours = Math.round((minutes / 60) * 10) / 10;
-  throw controlError("RESOURCE_SIZE_LIMIT", `This asks for about ${hours} hours of work, more than this resource type can hold in one resource (about ${ONE_CALL_MAX_WORK_MINUTES / 60} hours). Ask for up to ${ONE_CALL_MAX_WORK_MINUTES / 60} hours here, or use a Mixed review, Worksheet or Practice paper for a longer booklet.`);
+  if (usesPlannedGeneration(job) || job.resourceType === "worksheet" || canWriteInSections(job)) return;
+  const amount = longWorkRequested(job.customPrompt || "");
+  if (!amount) return;
+  const limit = ONE_CALL_MAX_WORK_MINUTES / 60;
+  const longer = job.generationVersion === 1 ? "a Custom resource, Topic booklet, Mixed review, Worksheet or Practice paper" : "a Mixed review, Worksheet or Practice paper";
+  throw controlError("RESOURCE_SIZE_LIMIT", `This asks for about ${amount} of work, more than this resource type can hold in one resource (about ${limit} hours). Ask for up to ${limit} hours here, or use ${longer} for a longer booklet.`);
 }
 
 /**
@@ -2948,6 +2953,12 @@ async function generateSplitResource({
   stimulusImages,
   userMessage,
   signal,
+  // RES-145. Set for a booklet that can be written in sections: a call that
+  // runs out of time is then split, not sent again. The teaching content goes
+  // back to the caller to be written in sections; the quiz and tutor copy are
+  // written in parts here, against the content already saved.
+  splitAllowed = false,
+  writeAssessmentInParts = null,
 }) {
   const mathBearing = !isEnglishSubject(job.subject);
   const sectionPrompt = (section) =>
@@ -2970,24 +2981,33 @@ async function generateSplitResource({
     signal,
     responseSchema: schemas.content,
     mathBearing,
+    ...(splitAllowed ? { splitAllowed: true } : {}),
   });
 
-  const { parsed: assessment } = await callAi({
-    apiKey,
-    model,
-    maxTokens,
-    effort: RESOURCE_GENERATION_EFFORT,
-    systemPrompt: sectionPrompt("assessment"),
-    userMessage: [
-      userMessage,
-      "---",
-      "The booklet's teaching content, already written:",
-      JSON.stringify(content, null, 2),
-    ].join("\n\n"),
-    signal,
-    responseSchema: schemas.assessment,
-    mathBearing,
-  });
+  let assessment;
+  try {
+    ({ parsed: assessment } = await callAi({
+      apiKey,
+      model,
+      maxTokens,
+      effort: RESOURCE_GENERATION_EFFORT,
+      systemPrompt: sectionPrompt("assessment"),
+      userMessage: [
+        userMessage,
+        "---",
+        "The booklet's teaching content, already written:",
+        JSON.stringify(content, null, 2),
+      ].join("\n\n"),
+      signal,
+      responseSchema: schemas.assessment,
+      mathBearing,
+      ...(splitAllowed && writeAssessmentInParts ? { splitAllowed: true } : {}),
+    }));
+  } catch (err) {
+    if (!writeAssessmentInParts || err?.code !== "RESOURCE_STAGE_SPLIT") throw err;
+    resourceEvent(job, "sections.fallback", { stageId: "closing.quiz.1", reason: "assessment_timed_out", recoveryDecision: "split" }, "warn");
+    assessment = await writeAssessmentInParts(content);
+  }
 
   const parsed = { ...content, ...assessment };
   // The stored raw is what a later repair attempt re-reads, and repair rewrites
@@ -3560,26 +3580,41 @@ async function runGenerationPipelineLogged(job, deps) {
     resourceEvent(job, "stage.skipped", { stageId: "plan.v2", reason: job.generationVersion === 1 ? "small_explicit_request" : "legacy_job" });
     resourceEvent(job, "stage.skipped", { stageId: "content.review.v1", reason: "unplanned_resource" });
   }
-  let { parsed, raw, warnings: contentWarnings = [], reviewStatus = "passed", contentReview = null } = usePlan
-    ? await generatePlannedResource({ job: { ...job, answerMode }, request: generationRequest, callAi: trackedCallAi, hasStimulus, stimulusImages, referenceText: uploadedContent.map((f) => f.content).join("\n"), maxTextWords: textWordLimit(paperReadingBudget(job), Math.max(1, stimulusSourcing.texts.length)), sourcedCount: stimulusSourcing.texts.length })
-    : job.resourceType === "worksheet" && job.subject === "maths" && questionCount > WORKSHEET_BATCH_SIZE
-    ? await generateWorksheetBatches({ job: { ...job, answerMode }, request: generationRequest, callAi: trackedCallAi, count: questionCount })
-    : splitSchemas
-    ? await generateSplitResource({
-        job,
-        schemas: splitSchemas,
-        // These calls carry no stage id or label; they are the writing step.
-        callAi: (request) => trackedCallAi({ progressPhase: "write", ...request }),
-        apiKey: null,
-        model: generationModel,
-        maxTokens,
-        answerMode,
-        hasStimulus,
-        stimulusImages,
-        userMessage,
-        signal: deps.signal,
-      })
-    : await trackedCallAi({
+  // RES-145. A long Custom resource, topic booklet, study guide or diagnostic
+  // test is outlined and written a section at a time. A shorter one is still
+  // written in one go, as a stage that may be split: if it runs out of time
+  // the next worker writes it in sections instead of sending the same call
+  // again, so a size the check above did not read still finishes.
+  const sectionable = canWriteInSections(job);
+  const sectionedJob = { ...job, answerMode };
+  let inSections = false;
+  const writeInSections = (reason) => {
+    inSections = true;
+    return generateSectionedResource({ job: sectionedJob, request: generationRequest, callAi: trackedCallAi, hasStimulus, stimulusImages, reason });
+  };
+  const writeInOneGo = async () => {
+    try {
+      if (splitSchemas) {
+        return await generateSplitResource({
+          job,
+          schemas: splitSchemas,
+          // These calls carry no stage id or label; they are the writing step.
+          callAi: (request) => trackedCallAi({ progressPhase: "write", ...request }),
+          apiKey: null,
+          model: generationModel,
+          maxTokens,
+          answerMode,
+          hasStimulus,
+          stimulusImages,
+          userMessage,
+          signal: deps.signal,
+          splitAllowed: sectionable,
+          writeAssessmentInParts: sectionable
+            ? (content) => writeBookletAssessment({ job: sectionedJob, request: generationRequest, callAi: trackedCallAi, content, hasStimulus, stimulusImages })
+            : null,
+        });
+      }
+      return await trackedCallAi({
         progressPhase: "write",
         model: generationModel,
         maxTokens,
@@ -3598,7 +3633,21 @@ async function runGenerationPipelineLogged(job, deps) {
         // English resources are prose — \n is a paragraph break, not the start
         // of a LaTeX command, so parse with the prose-safe backslash vocabulary.
         mathBearing: !isEnglishSubject(job.subject),
+        ...(sectionable ? { splitAllowed: true } : {}),
       });
+    } catch (err) {
+      if (!sectionable || err?.code !== "RESOURCE_STAGE_SPLIT") throw err;
+      resourceEvent(job, "sections.fallback", { stageId: "outline.v1", reason: "one_call_timed_out", recoveryDecision: "split" }, "warn");
+      return writeInSections("one_call_timed_out");
+    }
+  };
+  let { parsed, raw, warnings: contentWarnings = [], reviewStatus = "passed", contentReview = null } = usePlan
+    ? await generatePlannedResource({ job: { ...job, answerMode }, request: generationRequest, callAi: trackedCallAi, hasStimulus, stimulusImages, referenceText: uploadedContent.map((f) => f.content).join("\n"), maxTextWords: textWordLimit(paperReadingBudget(job), Math.max(1, stimulusSourcing.texts.length)), sourcedCount: stimulusSourcing.texts.length })
+    : job.resourceType === "worksheet" && job.subject === "maths" && questionCount > WORKSHEET_BATCH_SIZE
+    ? await generateWorksheetBatches({ job: { ...job, answerMode }, request: generationRequest, callAi: trackedCallAi, count: questionCount })
+    : usesSectionedGeneration(job)
+    ? await writeInSections(longRequestReason(job))
+    : await writeInOneGo();
   throwIfCancelled(deps);
 
   // RES-71. Every diagram comes from the question bank first. This runs
@@ -3801,6 +3850,9 @@ async function runGenerationPipelineLogged(job, deps) {
   try {
     const saved = await saveGeneratedResource({
       job, reviewWarnings: contentWarnings, reviewStatus, contentReview,
+      // RES-145. As for a planned resource: one question the build refuses is
+      // left out with a warning, not allowed to fail a long booklet.
+      leaveOutQuestions: usePlan || inSections,
       parsed,
       storage,
       buildDocx,
@@ -3995,6 +4047,9 @@ function buildRepairUserMessage(job) {
 function canRepairJob(job) {
   // Rewriting a reviewed planned resource in one call would bypass its scope gate.
   if (usesPlannedGeneration(job)) return false;
+  // RES-145. A resource written in sections is too long for one call to
+  // rewrite: that is why it was written in sections.
+  if (writtenInSections(job)) return false;
   return (
     typeof job?.generatedJson === "string" &&
     job.generatedJson.trim().length > 0 &&
@@ -4642,7 +4697,8 @@ async function recordResourceTiming({ db, job }) {
   const progress = job.progress || {};
   // A health-check job runs while nobody else is queued, so it would teach
   // the estimate a speed tutors never see.
-  if (job.healthCheck === true || isRevisionJob(job) || !(job.activeElapsedMs > 0) || !(progress.questionCount > 0)) return;
+  // RES-145. A run that counted sections says nothing about time per question.
+  if (job.healthCheck === true || isRevisionJob(job) || !(job.activeElapsedMs > 0) || !(progress.questionCount > 0) || progress.countUnit === "sections") return;
   try {
     await recordTimingSample(db, job, {
       questions: progress.questionCount,
@@ -5781,6 +5837,7 @@ const recoverStuckResourceJobs = onSchedule(
 
 module.exports = {
   answerModeForJob,
+  canRepairJob,
   saveGeneratedResource,
   settleMissingDiagrams,
   applySourcedPassage,

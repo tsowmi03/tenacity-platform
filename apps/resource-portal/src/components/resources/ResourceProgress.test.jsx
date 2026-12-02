@@ -20,6 +20,16 @@ describe("ResourceProgress", () => {
     expect(screen.queryByText("Saving stage 14")).toBeNull();
   });
 
+  it("counts sections, not questions, for a booklet written in sections (RES-145)", () => {
+    render(<ResourceProgress job={{ subject: "english", progress: {
+      phase: "write", fraction: 0.3, remainingMs: 600_000, countUnit: "sections",
+      questionsDone: 7, questionCount: 24, updatedAt: new Date().toISOString(),
+    } }} />);
+    expect(screen.getByText("Writing sections")).toBeTruthy();
+    expect(screen.getByText("· 7 of 24")).toBeTruthy();
+    expect(screen.queryByText("Writing questions")).toBeNull();
+  });
+
   it("leaves diagrams out for English and says plainly when a step is retried", () => {
     render(<ResourceProgress job={{ subject: "english", progress: {
       phase: "check", fraction: 0.8, remainingMs: 60_000, retrying: true, updatedAt: new Date().toISOString(),

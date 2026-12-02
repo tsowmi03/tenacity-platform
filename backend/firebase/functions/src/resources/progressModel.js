@@ -71,8 +71,10 @@ function phaseIndex(key) {
 // Explicit hints win; otherwise the stage id or label says which step it is.
 function phaseForStage({ progressPhase, stageId = "", stageLabel = "" } = {}) {
   if (PHASE_KEYS.includes(progressPhase)) return progressPhase;
-  if (/^plan\./.test(stageId)) return "plan";
-  if (/^(questions|solutions)\./.test(stageId)) return "write";
+  if (/^(plan|outline)\./.test(stageId)) return "plan";
+  // RES-145. A resource written in sections: its outline is the plan, and its
+  // sections and closing stages (quick reference, quiz) are the writing.
+  if (/^(questions|solutions|sections|closing)\./.test(stageId)) return "write";
   if (/^diagrams\./.test(stageId)) return "diagrams";
   // content.review.v1 runs inside planned writing, before the bank and diagram
   // stages, so it belongs to writing; the checks after diagrams are "check".
@@ -352,10 +354,12 @@ function countResourceQuestions(node) {
 // has and how many are written, and how many diagram questions the bank has
 // settled (absolute, so a replaying worker lands on the same figure). A no-op
 // outside durable generation.
-function noteProgress(job, { questionCount, questionsWritten, diagramCount, diagramsDone } = {}) {
+function noteProgress(job, { questionCount, questionsWritten, diagramCount, diagramsDone, countUnit } = {}) {
   const tracker = job?.progressTracker;
   if (!tracker) return;
   if (questionCount > 0) tracker.questionCount = questionCount;
+  // RES-145. What the writing step counts when it is not questions.
+  if (countUnit) tracker.countUnit = countUnit;
   if (questionsWritten > 0) tracker.questionsDone = (tracker.questionsDone || 0) + questionsWritten;
   if (diagramCount > 0) tracker.diagramCount = diagramCount;
   if (Number.isFinite(diagramsDone)) tracker.diagramsDone = Math.max(tracker.diagramsDone || 0, diagramsDone);
