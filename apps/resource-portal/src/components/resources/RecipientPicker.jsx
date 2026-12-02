@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { listResourceRecipients } from "../../backend/resourcesApi";
 import {
   NO_RECIPIENT,
@@ -18,14 +18,18 @@ const EMPTY = { remembered: [], parents: [], staff: [] };
 // chosen. With `allowNone` the first option is "No one".
 export default function RecipientPicker({ allowNone = false, disabled = false, idPrefix = "rg-recipient", onChange, studentId }) {
   const [options, setOptions] = useState(EMPTY);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(studentId));
   const [loadFailed, setLoadFailed] = useState(false);
   const [choice, setChoice] = useState(allowNone ? NO_RECIPIENT : OTHER_RECIPIENT);
   const [typedEmail, setTypedEmail] = useState("");
   const [typedName, setTypedName] = useState("");
+  // Whether the tutor has chosen or typed anything for this student yet. The
+  // remembered address is only a default: it never replaces their own choice.
+  const touched = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    touched.current = false;
     setOptions(EMPTY);
     setLoadFailed(false);
     setTypedEmail("");
@@ -39,7 +43,7 @@ export default function RecipientPicker({ allowNone = false, disabled = false, i
         const next = recipientOptions(list);
         setOptions(next);
         // The address used last time for this student is the likeliest again.
-        if (!allowNone && next.remembered.length) setChoice(next.remembered[0].value);
+        if (!allowNone && next.remembered.length && !touched.current) setChoice(next.remembered[0].value);
       })
       .catch(() => {
         if (!cancelled) setLoadFailed(true);
@@ -52,10 +56,22 @@ export default function RecipientPicker({ allowNone = false, disabled = false, i
     };
   }, [studentId, allowNone]);
 
+  // Nothing is sendable until the contacts have loaded: the form's default
+  // may still change, and Send must act on what the tutor can see.
   const recipient = useMemo(
-    () => chosenRecipient({ choice, options, typedEmail, typedName }),
-    [choice, options, typedEmail, typedName]
+    () => (loading ? null : chosenRecipient({ choice, options, typedEmail, typedName })),
+    [loading, choice, options, typedEmail, typedName]
   );
+
+  function choose(value) {
+    touched.current = true;
+    setChoice(value);
+  }
+
+  function type(setter, value) {
+    touched.current = true;
+    setter(value);
+  }
 
   useEffect(() => {
     onChange?.(recipient);
@@ -75,7 +91,7 @@ export default function RecipientPicker({ allowNone = false, disabled = false, i
           className="select"
           disabled={disabled || loading}
           id={`${idPrefix}-choice`}
-          onChange={(event) => setChoice(event.target.value)}
+          onChange={(event) => choose(event.target.value)}
           value={choice}
         >
           {allowNone ? <option value={NO_RECIPIENT}>No one</option> : null}
@@ -108,11 +124,11 @@ export default function RecipientPicker({ allowNone = false, disabled = false, i
             <input
               autoComplete="off"
               className={`input${emailInvalid ? " error-state" : ""}`}
-              disabled={disabled}
+              disabled={disabled || loading}
               id={`${idPrefix}-email`}
               inputMode="email"
               maxLength={254}
-              onChange={(event) => setTypedEmail(event.target.value)}
+              onChange={(event) => type(setTypedEmail, event.target.value)}
               placeholder="e.g. the student's email"
               type="email"
               value={typedEmail}
@@ -126,10 +142,10 @@ export default function RecipientPicker({ allowNone = false, disabled = false, i
             <input
               autoComplete="off"
               className="input"
-              disabled={disabled}
+              disabled={disabled || loading}
               id={`${idPrefix}-name`}
               maxLength={80}
-              onChange={(event) => setTypedName(event.target.value)}
+              onChange={(event) => type(setTypedName, event.target.value)}
               placeholder="Used in the greeting"
               type="text"
               value={typedName}

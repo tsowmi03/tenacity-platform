@@ -115,6 +115,33 @@ describe("Email this, on a finished resource (RES-141)", () => {
     }));
   });
 
+  it("takes no recipient until the saved contacts have loaded, so the default cannot replace a typed address", async () => {
+    let resolveContacts;
+    api.listResourceRecipients.mockReturnValue(new Promise((resolve) => { resolveContacts = resolve; }));
+    renderHistory([completedJob]);
+    fireEvent.click(screen.getByRole("button", { name: /history/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Email" }));
+    const dialog = await screen.findByRole("dialog");
+
+    // While the contacts load, nothing can be typed or sent.
+    expect(within(dialog).getByLabelText("Send to")).toBeDisabled();
+    expect(within(dialog).getByLabelText("Email address")).toBeDisabled();
+    expect(within(dialog).getByLabelText(/Their name/)).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Send" })).toBeDisabled();
+
+    resolveContacts(RECIPIENTS);
+    await waitFor(() => expect(within(dialog).getByLabelText("Send to")).not.toBeDisabled());
+    expect(within(dialog).getByLabelText("Send to").value).toBe("remembered:ann@example.com");
+
+    // Once the tutor chooses, a late default never overrides them.
+    fireEvent.change(within(dialog).getByLabelText("Send to"), { target: { value: "other" } });
+    fireEvent.change(within(dialog).getByLabelText("Email address"), { target: { value: "someone.else@example.com" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(api.emailResource).toHaveBeenCalledWith({
+      jobId: "job-1", recipient: { kind: "custom", email: "someone.else@example.com" }, note: "",
+    }));
+  });
+
   it("still lets an address be typed when the saved contacts cannot be loaded", async () => {
     api.listResourceRecipients.mockRejectedValue(new Error("offline"));
     renderHistory([completedJob]);
