@@ -15,6 +15,7 @@
     },
     "triggerOverrides": {
       "event": [
+        "deliverResourceOnChange",
         "generateResourcePreviewOnComplete",
         "invoiceCreatedNotif",
         "onAnnouncementCreated",
@@ -54,6 +55,7 @@
         "reconcileOneOffPayments",
         "recoverStuckResourceJobs",
         "rolloverTermData",
+        "sweepResourceDeliveries",
         "syncGoogleCalendar"
       ]
     },
@@ -109,7 +111,9 @@
       "debugXeroAccountsAndTaxTypes",
       "deleteResourceJob",
       "deleteUserByUidV2",
+      "deliverResourceOnChange",
       "dryRunCurrentTermInvoices",
+      "emailResource",
       "enrollStudentOneOff",
       "enrollStudentPermanent",
       "enrollStudentPermanentForParent",
@@ -121,6 +125,7 @@
       "invoiceReminderScheduler",
       "joinWaitlist",
       "linkUsers",
+      "listResourceRecipients",
       "manageQuestionBank",
       "notifyStudentAbsence",
       "onAnnouncementCreated",
@@ -156,6 +161,7 @@
       "stripeWebhook",
       "submitResourceJob",
       "submitResourceRevision",
+      "sweepResourceDeliveries",
       "syncGoogleCalendar",
       "syncUserRoleClaim",
       "unenrollStudentPermanent",

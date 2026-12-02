@@ -25,6 +25,13 @@ const {
   submitResourceJob,
   submitResourceRevision,
 } = require("../src/resources");
+// RES-141. Emailing a finished resource.
+const {
+  deliverResourceOnChange,
+  emailResource,
+  listResourceRecipients,
+  sweepResourceDeliveries,
+} = require("../src/resources/deliveryFunctions");
 // RES-61. Flagging and reviewing question bank questions.
 const { manageQuestionBank } = require("../src/questionBank/review");
 
@@ -192,6 +199,10 @@ module.exports.cancelResourceJob = cancelResourceJob;
 module.exports.manageQuestionBank = manageQuestionBank;
 module.exports.recoverStuckResourceJobs = recoverStuckResourceJobs;
 module.exports.checkResourcePrintHealth = checkResourcePrintHealth;
+module.exports.deliverResourceOnChange = deliverResourceOnChange;
+module.exports.emailResource = emailResource;
+module.exports.listResourceRecipients = listResourceRecipients;
+module.exports.sweepResourceDeliveries = sweepResourceDeliveries;
 
 // The legacy onRequest `acceptPendingEnrolment` defined in
 // lib/enrolment_functions.js (and previously overridden by portal/overrides)
