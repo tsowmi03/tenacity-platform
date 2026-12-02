@@ -20,7 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
-| 2026-12-02 | [Finished resources can be emailed: the sending side (RES-141)](#2026-12-02--finished-resources-can-be-emailed-the-sending-side-res-141) |
+| 2026-12-02 | [Finished resources can be emailed (RES-141)](#2026-12-02--finished-resources-can-be-emailed-res-141) |
 | 2026-12-02 | [Long mixed reviews finish: written in batches, not one call (RES-140)](#2026-12-02--long-mixed-reviews-finish-written-in-batches-not-one-call-res-140) |
 | 2026-12-01 | [Weekly health check of the live resource generator](#2026-12-01--weekly-health-check-of-the-live-resource-generator) |
 | 2026-12-01 | [Every resource failure is named, and one bad question no longer fails a booklet (RES-134)](#2026-12-01--every-resource-failure-is-named-and-one-bad-question-no-longer-fails-a-booklet-res-134) |
@@ -288,36 +288,46 @@ omitted, and open follow-ups are tracked at the bottom.
 
 ---
 
-## 2026-12-02 — Finished resources can be emailed: the sending side (RES-141)
+## 2026-12-02 — Finished resources can be emailed (RES-141)
 
 **What changed**
-- The resource generator can email a finished booklet as a PDF to a student,
-  a parent, a tutor or an admin. It is sent from
-  `resources@tenacitytutoring.com` in the tutor's name, and replies go to the
-  tutor. The tutor can add a short note.
+- The resource generator can email a finished booklet to a student, a parent,
+  a tutor or an admin. It is sent from `resources@tenacitytutoring.com` in the
+  tutor's name, and replies go to the tutor. The tutor can add a short note.
+- **Email** on any finished resource (the row in History and its details)
+  opens a short form: who to send it to, and an optional note. The address
+  used last time for that student is offered first, then the student's
+  parents and the staff, or any address can be typed.
+- The checked PDF is attached. A resource from before December 2026, which
+  has no checked PDF, sends its Word file, the same file the portal offers to
+  download.
+- A resource's row shows what happened to its email: who it went to and when,
+  that it is still to come, or that it was not sent and why. Its details list
+  every send.
 - A request can name who the booklet goes to. It is sent as soon as the
   resource finishes, warnings or not, and the tutor gets an email saying it
   went, with any warnings listed. A tutor can also ask only to be told when
   it is ready.
 - If the resource fails, or stops to ask a question, the tutor is emailed the
   reason. A Retry that finishes still sends the booklet.
-- Any finished resource can be emailed by any tutor or admin, up to 30 a day
-  each. Every send is recorded on the resource.
+- Any tutor or admin can email any finished resource, up to 30 a day each.
+  Every send is recorded on the resource.
 - A parent or staff member is looked up from their record, and a parent must
   belong to that student. A typed address is remembered for the student and
   offered next time.
-- This is the sending side only. Nothing in the portal uses it yet.
+- The request form does not ask who to send to yet, so nothing is emailed
+  automatically. That is the last part of this work.
 
 **Why:** A long booklet can take 45 minutes to generate (RES-140). Tutors
 should not have to keep the portal open, and the booklet usually needs to
 reach the student.
 
-**Status:** Live. Merged and Functions deployed on 2 December 2026. No tutor
-can reach it until the portal screens ship.
+**Status:** Live. Merged, with Functions and the resource portal deployed on
+2 December 2026. Email on finished resources is in tutors' hands.
 
 **Next steps**
-- Portal: "Email this" on a finished resource, then the recipient choice on
-  the request form (the rest of RES-141).
+- Request form: choose who the resource goes to when it finishes, and
+  "Email me when it's done" (the rest of RES-141).
 
 ---
 

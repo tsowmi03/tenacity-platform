@@ -2413,6 +2413,87 @@ input, select, textarea {
   overflow: hidden;
 }
 
+/* RES-141. What a job row says about its email: sent, still to come, or not sent. */
+.rg-delivery-note {
+  align-items: flex-start;
+  color: var(--ink-600);
+  display: flex;
+  font-size: 0.78rem;
+  gap: 0.35rem;
+  line-height: 1.35;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.rg-delivery-note svg {
+  flex: 0 0 auto;
+  margin-top: 0.12rem;
+}
+
+.rg-delivery-ok svg { color: var(--success-700); }
+.rg-delivery-warn { color: var(--warn-700); }
+
+.rg-email {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.rg-email-lede {
+  color: var(--ink-600);
+  font-size: var(--fs-sm);
+  margin: 0;
+}
+
+.rg-recipient {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.rg-recipient-typed {
+  display: grid;
+  gap: 10px 12px;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.rg-recipient-remember { grid-column: 1 / -1; }
+.rg-recipient-error { color: var(--danger-500); }
+
+@media (max-width: 560px) {
+  .rg-recipient-typed { grid-template-columns: minmax(0, 1fr); }
+}
+
+.rg-email-history {
+  border-top: 1px solid var(--ink-200);
+  padding-top: 10px;
+}
+
+.rg-email-history ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.rg-email-history li {
+  align-items: flex-start;
+  color: var(--ink-600);
+  display: flex;
+  font-size: var(--fs-xs);
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+
+.rg-email-history li svg {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
+}
+
+.rg-email-history-failed { color: var(--warn-700); }
+
 /* Sits between rows of one stack, so it reads as part of that group rather
    than as another resource. */
 .rg-version-more {

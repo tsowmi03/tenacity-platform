@@ -607,8 +607,10 @@ are in `src/resources/deliveryFunctions.js`.
 - **`deliverResourceOnChange`** runs on every job update and returns at once
   unless the job has a pending delivery. A complete job with its PDF
   (`previewPath`) is claimed in a transaction (`pending` to `sending`), so a
-  repeated trigger cannot send twice, then emailed with the PDF attached. The
-  tutor gets a notice listing any warnings. Warnings never hold a send back.
+  repeated trigger cannot send twice, then emailed. The attachment is the
+  checked PDF (`previewPath` with `visualCheck.engine`), or the Word file when
+  there is none, matching the portal's download buttons. The tutor gets a
+  notice listing any warnings. Warnings never hold a send back.
 - A job that fails emails the tutor the reason once for each run
   (`delivery.failureNoticeRunId`); one that stops to ask
   (`RESOURCE_SCOPE_CLARIFICATION`) says it needs an answer. The delivery stays
@@ -618,10 +620,11 @@ are in `src/resources/deliveryFunctions.js`.
   the Word file. A send left in `sending` for ten minutes is marked `failed`
   ("The send was interrupted, so it may not have gone") and the tutor is told.
   It is never sent again automatically.
-- **`emailResource`** is "Email this" on a finished resource: any tutor or
-  admin, any finished resource, 30 sends a day each
+- **`emailResource`** is the portal's **Email** button on a finished
+  resource: any tutor or admin, any finished resource, 30 sends a day each
   (`resourceEmailCounters/{uid}`). It also settles an automatic send that
-  failed.
+  failed. The portal shows a job's `delivery` and `deliverySends` on its row
+  and in its details (`resourceDelivery.js` in the portal).
 - **`listResourceRecipients`** returns the student's parents, the staff and
   the addresses remembered for that student
   (`resourceStudentContacts/{studentId}`, the last five typed addresses,

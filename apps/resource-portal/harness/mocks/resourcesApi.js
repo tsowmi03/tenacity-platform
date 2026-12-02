@@ -34,6 +34,15 @@ export const chatAboutResource = async () => wait({
   reply: "For a Year 9 student starting trigonometry I'd make a worksheet of about 12 questions: four finding the hypotenuse, four finding a shorter side and four worded problems. Shall I set that up?",
   proposal: null,
 }, 600);
+export const listResourceRecipients = async () => wait({
+  remembered: [{ email: "ava.nguyen@example.com", name: "Ava" }],
+  parents: [{ uid: "parent-1", name: "Linh Nguyen", email: "linh.nguyen@example.com", role: "parent" }],
+  staff: [
+    { uid: "preview-user", name: "Sample Admin", email: "admin@example.com", role: "admin" },
+    { uid: "tutor-2", name: "Priya Shah", email: "priya@example.com", role: "tutor" },
+  ],
+});
+export const emailResource = async ({ recipient }) => wait({ sent: true, to: recipient?.email || "linh.nguyen@example.com", name: recipient?.name || null, file: "pdf" }, 700);
 export const retryResourceJob = async () => wait({});
 export const cancelResourceJob = async () => wait({});
 export const deleteResourceJob = async () => wait({});

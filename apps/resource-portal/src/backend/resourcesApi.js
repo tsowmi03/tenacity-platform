@@ -315,6 +315,18 @@ export function chatAboutResource({ draft, fileSummaries = {}, messages = [] }) 
   }, { timeoutMs: CHAT_TIMEOUT_MS }));
 }
 
+// RES-141. Who a student's resources can be emailed to: their parents, the
+// staff, and addresses typed for them before.
+export function listResourceRecipients(studentId) {
+  return callFunction("listResourceRecipients", { studentId });
+}
+
+// Emails a finished resource. `recipient` is `{kind: "parent" | "staff", uid}`
+// or `{kind: "custom", email, name}`; the server looks the first two up.
+export function emailResource({ jobId, recipient, note = "" }) {
+  return callFunction("emailResource", { jobId, recipient, ...(note ? { note } : {}) });
+}
+
 export function retryResourceJob(jobId) {
   return tracked(EVENTS.RESOURCE_RETRIED, { job_id: jobId }, () =>
     callFunction("retryResourceJob", { jobId })
