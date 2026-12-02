@@ -163,6 +163,7 @@ module.exports = {
   isolateFailedQuestion,
   isolationState,
   leaveOutQuestion,
+  leftOutWarning,
   locateQuestion,
   namesOneQuestion,
   questionEntries,

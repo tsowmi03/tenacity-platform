@@ -334,7 +334,34 @@ function printCheckError(faults) {
   return err;
 }
 
-function unresolvedMathError(issues) {
+/** Whether a field sits inside question `number`: in the question itself, or in a row of its answers. */
+function inQuestion(resource, path, number) {
+  let node = resource;
+  for (const key of path) {
+    if (node && typeof node === "object" && !Array.isArray(node)) {
+      if (node.questionNumber === number || node.taskNumber === number) return true;
+      if (node.number === number && (typeof node.stem === "string" || typeof node.question === "string" || typeof node.text === "string" || Array.isArray(node.parts))) return true;
+    }
+    node = node?.[key];
+  }
+  return false;
+}
+
+/**
+ * The question to blame for maths that would not typeset, or null. A
+ * location names the question being set out when the fault was met, which is
+ * not always where the text is: a title repeated above the answers is
+ * reported as the last answer. So a question is blamed only when the reported
+ * text is found nowhere outside it.
+ */
+function questionToBlame(issues, resource) {
+  const number = questionNumberOf(issues);
+  if (number === null || !resource) return number;
+  const mine = issues.filter((issue) => Number(QUESTION_LOCATION.exec(String(issue?.location || ""))?.[1]) === number);
+  return affectedFields(resource, mine).every((field) => inQuestion(resource, field.path, number)) ? number : null;
+}
+
+function unresolvedMathError(issues, resource = null) {
   const { items } = mathFallbackWarning(issues);
   const listed = items.slice(0, 5)
     .map((item) => (item.location ? `${item.location} "${item.source}"` : `"${item.source}"`))
@@ -348,18 +375,20 @@ function unresolvedMathError(issues) {
   err.mathIssues = items;
   // The question the maths is in, so the build can have that one question
   // replaced instead of holding the whole booklet back (questionIsolation.js).
-  const number = questionNumberOf(issues);
+  const number = questionToBlame(issues, resource);
   if (number !== null) err.question = { number };
   return err;
 }
 
 module.exports = {
   MATH_REPAIR_ROUNDS,
+  QUESTION_LOCATION,
   affectedFields,
   fieldsForPrintFaults,
   printCheckError,
   printedFromSourceText,
   repairMathFallbacks,
   repairPrintFaults,
+  sourceTextPaths,
   unresolvedMathError,
 };
