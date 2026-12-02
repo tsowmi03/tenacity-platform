@@ -241,6 +241,20 @@ describe("one-call resource types refuse an oversized request (RES-140)", () => 
     });
   }
 
+  it("refuses before reading references or sourcing a text, which make model calls", async () => {
+    const { runGenerationPipeline } = require("../../src/resources");
+    const h = harness({ resourceType: "annotation-task", subject: "english", answerMode: "none", customPrompt: "Close reading tasks on a war poem, enough for 8 hours worth.",
+      uploadedFiles: [{ path: "resources/uploads/tutor/notes.pdf", name: "notes.pdf" }] });
+    let modelCalls = 0;
+    let sourced = 0;
+    let downloads = 0;
+    const storage = { bucket: () => ({ file: () => ({ download: async () => { downloads++; throw Object.assign(new Error("missing"), { code: 404 }); }, save: async () => {} }) }) };
+    await assert.rejects(runGenerationPipeline(h.job(), { db: h.db, storage, enablePdTextSourcing: true,
+      sourceText: async () => { sourced++; return null; }, planStimulus: async () => { sourced++; return []; },
+      callAi: async () => { modelCalls++; return { parsed: {} }; } }), { code: "RESOURCE_SIZE_LIMIT" });
+    assert.deepEqual({ modelCalls, sourced, downloads }, { modelCalls: 0, sourced: 0, downloads: 0 });
+  });
+
   it("lets a one-call request within the limit, or with no stated work, through", async () => {
     const { runGenerationPipeline } = require("../../src/resources");
     for (const customPrompt of ["A diagnostic on algebra, about 2 hours worth.", "Diagnostic for the 3 hour HSC exam topics."]) {

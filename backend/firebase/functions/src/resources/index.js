@@ -1705,8 +1705,9 @@ async function buildDocxWithDiagramReliability({
 // written in batches and have no such limit.
 const ONE_CALL_MAX_WORK_MINUTES = 180;
 function assertOneCallWorkload(job) {
+  if (usesPlannedGeneration(job) || job.resourceType === "worksheet") return;
   const minutes = requestedWorkloadMinutes(job.customPrompt || "");
-  if (!minutes || minutes <= ONE_CALL_MAX_WORK_MINUTES || job.resourceType === "worksheet") return;
+  if (!minutes || minutes <= ONE_CALL_MAX_WORK_MINUTES) return;
   const hours = Math.round((minutes / 60) * 10) / 10;
   throw controlError("RESOURCE_SIZE_LIMIT", `This asks for about ${hours} hours of work, more than this resource type can hold in one resource (about ${ONE_CALL_MAX_WORK_MINUTES / 60} hours). Ask for up to ${ONE_CALL_MAX_WORK_MINUTES / 60} hours here, or use a Mixed review, Worksheet or Practice paper for a longer booklet.`);
 }
@@ -3368,6 +3369,9 @@ async function runGenerationPipelineLogged(job, deps) {
   const sourcingCallAi = createAnalyticsAiCaller({ job, callAi });
 
   throwIfCancelled(deps);
+  // Before any reference is read or text sourced: both make model calls, and
+  // an oversized one-call request is refused whatever they return.
+  assertOneCallWorkload(job);
   const uploadedContent = await downloadUploadedContent({
     job, storage, extractText, callAi: trackedCallAi, visionModel: referenceVisionModel(generationModel), signal: deps.signal,
     pdfConverter: deps.pdfConverter || null,
@@ -3531,7 +3535,6 @@ async function runGenerationPipelineLogged(job, deps) {
   };
   const questionCount = assertRequestSize(job);
   const usePlan = usesPlannedGeneration(job);
-  if (!usePlan) assertOneCallWorkload(job);
   if (!usePlan) {
     resourceEvent(job, "stage.skipped", { stageId: "plan.v2", reason: job.generationVersion === 1 ? "small_explicit_request" : "legacy_job" });
     resourceEvent(job, "stage.skipped", { stageId: "content.review.v1", reason: "unplanned_resource" });
