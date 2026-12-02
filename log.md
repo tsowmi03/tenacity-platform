@@ -304,30 +304,29 @@ omitted, and open follow-ups are tracked at the bottom.
 - A resource's row shows what happened to its email: who it went to and when,
   that it is still to come, or that it was not sent and why. Its details list
   every send.
-- A request can name who the booklet goes to. It is sent as soon as the
-  resource finishes, warnings or not, and the tutor gets an email saying it
-  went, with any warnings listed. A tutor can also ask only to be told when
-  it is ready.
+- The request form asks who the finished resource should be emailed to: no
+  one (the default), an address used before for that student, a parent, a
+  tutor or admin, or a typed address. It is sent as soon as the resource
+  finishes, warnings or not, and the tutor gets an email saying it went, with
+  any warnings listed.
+- **Email me when it's done** on the form is on by default. A tutor who turns
+  it off is not asked again on that device.
 - If the resource fails, or stops to ask a question, the tutor is emailed the
-  reason. A Retry that finishes still sends the booklet.
+  reason. A Retry that finishes still sends the booklet, and so does the new
+  version made when the tutor answers the question. Generating a finished
+  resource again does not email its recipient a second time.
 - Any tutor or admin can email any finished resource, up to 30 a day each.
   Every send is recorded on the resource.
 - A parent or staff member is looked up from their record, and a parent must
   belong to that student. A typed address is remembered for the student and
   offered next time.
-- The request form does not ask who to send to yet, so nothing is emailed
-  automatically. That is the last part of this work.
 
 **Why:** A long booklet can take 45 minutes to generate (RES-140). Tutors
 should not have to keep the portal open, and the booklet usually needs to
 reach the student.
 
 **Status:** Live. Merged, with Functions and the resource portal deployed on
-2 December 2026. Email on finished resources is in tutors' hands.
-
-**Next steps**
-- Request form: choose who the resource goes to when it finishes, and
-  "Email me when it's done" (the rest of RES-141).
+2 December 2026.
 
 ---
 

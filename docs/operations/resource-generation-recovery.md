@@ -591,8 +591,11 @@ on the planned path.
 ## RES-141: emailing a finished resource
 
 A job may carry a `delivery` block, written by `submitResourceJob` when the
-request names a recipient or asks for the tutor to be told. A job without one
-is never touched. The code is in `src/resources/delivery.js`; the Functions
+request names a recipient or asks for the tutor to be told. The portal's
+request form sends it: "Email me when it's done" (on by default, remembered
+on the device) and "Email the finished resource to" (no one by default). A
+job without one is never touched. An answer to "Needs your input" carries the
+whole block to the new job; Regenerate carries only the tutor's notice. The code is in `src/resources/delivery.js`; the Functions
 are in `src/resources/deliveryFunctions.js`.
 
 | Field | Meaning |

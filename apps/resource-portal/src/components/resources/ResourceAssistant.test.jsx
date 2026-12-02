@@ -20,6 +20,7 @@ vi.mock("../../backend/resourcesApi", () => ({
   chatAboutResource: api.chatAboutResource,
   downloadResourceJob: vi.fn(),
   findSimilarResources: vi.fn().mockResolvedValue({ sameType: [], otherType: [] }),
+  listResourceRecipients: vi.fn(() => Promise.resolve({ remembered: [], parents: [], staff: [] })),
   resourceJobUploadedFiles: (job) => job.uploadedFiles || [],
   uploadResourceReference: vi.fn(),
 }));

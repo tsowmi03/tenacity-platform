@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
+  listResourceRecipients: vi.fn(() => Promise.resolve({ remembered: [], parents: [], staff: [] })),
   uploadResourceReference: vi.fn(),
 }));
 
@@ -13,6 +14,7 @@ vi.mock("../../AuthProvider", () => ({
 vi.mock("../../backend/resourcesApi", () => ({
   downloadResourceJob: vi.fn(),
   findSimilarResources: vi.fn(),
+  listResourceRecipients: api.listResourceRecipients,
   resourceJobUploadedFiles: (job) => job.uploadedFiles || [],
   uploadResourceReference: api.uploadResourceReference,
 }));

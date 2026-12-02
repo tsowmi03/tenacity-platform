@@ -2433,6 +2433,14 @@ input, select, textarea {
 .rg-delivery-ok svg { color: var(--success-700); }
 .rg-delivery-warn { color: var(--warn-700); }
 
+.rg-delivery {
+  border-top: 1px solid var(--ink-200);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+}
+
 .rg-email {
   display: flex;
   flex-direction: column;

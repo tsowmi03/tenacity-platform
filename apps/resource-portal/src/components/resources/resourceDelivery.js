@@ -82,6 +82,61 @@ export function deliverySummary(job) {
   return null;
 }
 
+// --- asking for it with a new resource ---------------------------------------
+
+const NOTIFY_PREFERENCE_KEY = "rg.emailMeWhenDone";
+
+// "Email me when it's done" is on until a tutor turns it off, and then stays
+// off for them on this device.
+export function loadNotifyPreference() {
+  try {
+    return window.localStorage.getItem(NOTIFY_PREFERENCE_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+export function saveNotifyPreference(on) {
+  try {
+    window.localStorage.setItem(NOTIFY_PREFERENCE_KEY, on ? "on" : "off");
+  } catch {
+    // Private browsing: the choice still applies to this request.
+  }
+}
+
+/**
+ * The `delivery` block of a submission, or undefined when nothing is asked
+ * for. A note only travels with a recipient.
+ */
+export function deliveryRequest({ recipient = null, note = "", notifyTutor = false } = {}) {
+  if (!recipient && !notifyTutor) return undefined;
+  const trimmed = String(note || "").trim();
+  return {
+    ...(recipient ? { recipient } : {}),
+    ...(recipient && trimmed ? { note: trimmed } : {}),
+    notifyTutor: Boolean(notifyTutor),
+  };
+}
+
+/**
+ * The delivery of a new job built from an existing one. An answer to "Needs
+ * your input" continues the same request, so the booklet still goes to whoever
+ * it was for. Generating a finished resource again does not email them twice.
+ */
+export function deliveryRequestFromJob(job, { keepRecipient = false } = {}) {
+  const delivery = job?.delivery;
+  if (!delivery) return undefined;
+  const stored = delivery.recipient;
+  const recipient = keepRecipient && stored?.email
+    ? stored.kind === "custom"
+      ? { kind: "custom", email: stored.email, ...(stored.name ? { name: stored.name } : {}) }
+      : stored.uid
+      ? { kind: stored.kind, uid: stored.uid }
+      : null
+    : null;
+  return deliveryRequest({ recipient, note: delivery.note, notifyTutor: delivery.notifyTutor });
+}
+
 // --- choosing who it goes to ------------------------------------------------
 
 export const OTHER_RECIPIENT = "other";
@@ -110,4 +165,14 @@ export function chosenRecipient({ choice, options, typedEmail = "", typedName = 
   }
   const all = [...(options?.remembered || []), ...(options?.parents || []), ...(options?.staff || [])];
   return all.find((option) => option.value === choice)?.recipient || null;
+}
+
+/** How a chosen recipient reads on the page: "Dana Lee (dana@example.com)". */
+export function chosenLabel({ choice, options, typedEmail = "", typedName = "" }) {
+  if (!choice || choice === NO_RECIPIENT) return "";
+  if (choice === OTHER_RECIPIENT) {
+    return isEmailAddress(typedEmail) ? recipientLabel({ name: typedName.trim(), email: typedEmail.trim().toLowerCase() }) : "";
+  }
+  const all = [...(options?.remembered || []), ...(options?.parents || []), ...(options?.staff || [])];
+  return all.find((option) => option.value === choice)?.label || "";
 }
