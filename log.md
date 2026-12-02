@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-02 | [A general AI repair behind the document build and the print check (RES-144)](#2026-12-02--a-general-ai-repair-behind-the-document-build-and-the-print-check-res-144) |
 | 2026-12-02 | [Valid maths no longer holds a booklet back; one unfixable question is replaced (RES-143)](#2026-12-02--valid-maths-no-longer-holds-a-booklet-back-one-unfixable-question-is-replaced-res-143) |
 | 2026-12-02 | [Finished resources can be emailed (RES-141)](#2026-12-02--finished-resources-can-be-emailed-res-141) |
 | 2026-12-02 | [Long mixed reviews finish: written in batches, not one call (RES-140)](#2026-12-02--long-mixed-reviews-finish-written-in-batches-not-one-call-res-140) |
@@ -286,6 +287,51 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-02 — A general AI repair behind the document build and the print check (RES-144)
+
+**What changed**
+- When the document build or the check of the printed pages refuses a
+  booklet, and none of the existing repairs settles it, one general AI repair
+  now gets up to three rounds before the booklet fails. Until now each kind of
+  failure needed its own hand-built repair, and anything nobody had planned
+  for failed the booklet.
+- The repair is given the failure (its code, the builder's message, the field
+  or question it names), the fields of the booklet it concerns, and what
+  earlier rounds tried. It can set a field, have a maths question written
+  afresh, leave a diagram out, or leave a question out. The booklet is then
+  built and checked again, so nothing it does can get past the build or the
+  print check.
+- It runs for a document check, maths that cannot be typeset, an error thrown
+  while a question is being set out, and code still printed after the print
+  repair's three rounds. It never runs for a timeout, a provider or storage
+  fault, or a diagram, which has its own repair.
+- Limits: a text quoted from its source and a diagram's own data are never
+  shown to it or changed; subject, year and resource type cannot be changed;
+  a text cannot be emptied or rewritten wholesale; a question is left out
+  only where the build already could, and only after the repair's rounds.
+- The tutor gets a warning for each change ("Question 12 was changed by the
+  automatic repair so the booklet could be made. Check it before printing.").
+  Each round is logged as `document.auto_fix` with counts only.
+- If the repair itself fails, the first failure stands with its own code.
+  `RESOURCE_AI_FIXER_ENABLED=false` turns it off.
+- Maths reported in the wrong place no longer costs a sound question. A title
+  printed above the answers was reported as the last answer, so that question
+  could be replaced for a fault it did not have. A question is now blamed only
+  when the reported text is found nowhere outside it.
+
+**Why:** A booklet should only fail for something the generator cannot put
+right. The 2 December failure (RES-143) came down to one answer, and no
+repair was able to look at it.
+
+**Status:** Live. Functions deployed after the merge.
+
+**Next steps**
+- RES-142: Retry after a content failure replays the saved content.
+- Timeouts and "recovery limit" failures are not covered; they need the
+  request split or shrunk, not repaired.
 
 ---
 

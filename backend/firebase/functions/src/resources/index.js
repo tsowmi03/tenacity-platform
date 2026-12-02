@@ -44,6 +44,7 @@ const { DIAGRAM_REGISTRY } = require("./diagramRegistry");
 const { settleOmittedDiagrams } = require("./omittedDiagrams");
 const { replaceQuestions } = require("./questionReplacement");
 const { isolateFailedQuestion, isolationState } = require("./questionIsolation");
+const { FIXER_ROUNDS, canFix, fixResource } = require("./resourceFixer");
 const { failureCode, failureFields } = require("./failureName");
 const {
   ResourceCancelledError,
@@ -148,6 +149,8 @@ const printEngineParam = defineString("RESOURCE_PRINT_ENGINE", { default: "chrom
 const llmModelOverride = defineString("RESOURCE_LLM_MODEL", { default: "" });
 const plannedGenerationEnabled = defineBoolean("RESOURCE_PLANNED_GENERATION_ENABLED", { default: false });
 const llmFailoverEnabled = defineBoolean("RESOURCE_LLM_FAILOVER_ENABLED", { default: true });
+// RES-144. The general repair behind the document build and the print check.
+const aiFixerEnabled = defineBoolean("RESOURCE_AI_FIXER_ENABLED", { default: true });
 // Feature flag (default ON): source a verified public-domain passage for English
 // passage-based resources instead of letting the model invent the text. See
 // sourcedText.js. The default lives in code so it survives every deploy; set
@@ -1634,6 +1637,11 @@ async function buildDocxWithDiagramReliability({
   // question right instead of removing it.
   leaveOutQuestions = true,
   onQuestionIsolated = null,
+  // RES-144. Offered a failure no handler settled, before a question is left
+  // out or the build fails. `onFixed` is told what it changed once the build
+  // has succeeded with it.
+  fixFailure = null,
+  onFixed = null,
 }) {
   const resource = cloneGeneratedResource(parsed);
   const shapeFixes = normaliseQuestionShape(resource, { subject: options?.subject });
@@ -1660,6 +1668,9 @@ async function buildDocxWithDiagramReliability({
   let mathFieldsRepaired = 0;
   const isolation = isolationState();
   const replaced = [];
+  let fixRounds = 0;
+  const fixHistory = [];
+  const fixedBy = [];
 
   while (true) {
     // Fresh per attempt: a retry after omitting a diagram rebuilds everything.
@@ -1675,7 +1686,7 @@ async function buildDocxWithDiagramReliability({
             continue;
           }
         }
-        throw unresolvedMathError(mathIssues);
+        throw unresolvedMathError(mathIssues, resource);
       }
       if (mathIssues.length) warnings.push(mathFallbackWarning(mathIssues));
       if (mathFieldsRepaired) {
@@ -1684,12 +1695,38 @@ async function buildDocxWithDiagramReliability({
           fields: mathFieldsRepaired,
         });
       }
+      for (const outcome of fixedBy) onFixed?.(outcome);
       return { buffer, warnings, resource, replaced };
     } catch (err) {
       if (!isDiagramRenderError(err)) {
         // RES-134. One question the build refuses is replaced or left out,
         // and the build goes again; anything else fails with its own code.
-        const isolated = await isolateFailedQuestion({ resource, err, replace: replaceQuestion, allowDrop: leaveOutQuestions, state: isolation });
+        // RES-144. With the general repair behind it, leaving the question
+        // out waits until that repair has had its rounds.
+        let isolated = await isolateFailedQuestion({ resource, err, replace: replaceQuestion, allowDrop: leaveOutQuestions && !fixFailure, state: isolation });
+        if (!isolated && fixFailure && fixRounds < FIXER_ROUNDS && canFix(err)) {
+          fixRounds += 1;
+          let fixed = null;
+          try {
+            fixed = await fixFailure({ resource, err, round: fixRounds, history: fixHistory, allowLeaveOut: leaveOutQuestions });
+          } catch (fixError) {
+            // The repair is a second chance, not a new way to fail: a stop
+            // signal goes on, anything else leaves the first failure standing.
+            if (isCancellationError(fixError) || fixError?.resourceControl || fixError?.name === "AbortError") throw fixError;
+            logger.warn("The general repair could not run", { errorCode: fixError?.code || fixError?.name || "FIX_FAILED" });
+          }
+          if (fixed?.changed) {
+            fixedBy.push(fixed);
+            replaced.push(...fixed.replaced);
+            warnings.push(...fixed.warnings);
+            // Changed text gets the maths repair afresh.
+            if (err.code === "RESOURCE_MATH_UNRESOLVED") mathRepairRounds = 0;
+            continue;
+          }
+        }
+        if (!isolated && fixFailure) {
+          isolated = await isolateFailedQuestion({ resource, err, replace: replaceQuestion, allowDrop: leaveOutQuestions, state: isolation });
+        }
         if (!isolated) throw err;
         if (isolated.replaced) replaced.push(isolated.replaced);
         if (isolated.warning) warnings.push(isolated.warning);
@@ -1753,7 +1790,7 @@ async function saveGeneratedResource(args) {
   return resourceStage(args.job, "document.build_upload", () => saveGeneratedResourceLogged(args));
 }
 
-async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, clock, model, callAi, signal, pdfConverter = null, reviewWarnings = [], reviewStatus = "passed", contentReview = null, leaveOutQuestions = usesPlannedGeneration(job) }) {
+async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, clock, model, callAi, signal, pdfConverter = null, reviewWarnings = [], reviewStatus = "passed", contentReview = null, leaveOutQuestions = usesPlannedGeneration(job), enableFixer = true }) {
   const answerMode = answerModeForJob(job);
   // The tutor's selection is the subject. A model's "English Advanced" read as
   // not-English here and failed the finished paper at the last step.
@@ -1814,6 +1851,25 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
       return outcome.replaced[0] || null;
     }
     : null;
+  // RES-144. A failure no handler settles goes to the general repair, at the
+  // build and at the print check. What it changed is kept with the isolated
+  // questions, for the same reason: a rebuild would not report it again.
+  const fixWith = (stageId, args) => resourceStage(job, stageId, async () => {
+    const outcome = await fixResource({ ...args, job, callAi, model, signal, attempt: Number(job.attemptCount) || 1, replaceQuestion, parseQuestionRef });
+    resourceEvent(job, "document.auto_fix", {
+      repairRound: args.round, errorCode: args.err ? failureFields(args.err).errorCode : "RESOURCE_PRINT_CHECK_FAILED",
+      fixes: outcome.counts.fixes, replacedCount: outcome.counts.replacedCount, droppedCount: outcome.counts.droppedCount, diagramCount: outcome.counts.diagramCount,
+      outcome: outcome.changed ? "changed" : "unchanged", recoveryDecision: "auto_fix",
+    }, "warn");
+    return outcome;
+  });
+  const fixerOn = Boolean(callAi) && enableFixer !== false;
+  const fixFailure = fixerOn ? (args) => fixWith("document.fix", args) : null;
+  const fixPrint = fixerOn ? (args) => fixWith("print.fix", { ...args, allowLeaveOut: leaveOutQuestions }) : null;
+  const onFixed = (outcome) => {
+    isolated.replaced.push(...outcome.replaced);
+    isolated.warnings.push(...outcome.warnings);
+  };
   // The same build again, for the visual check's fixes (RES-49).
   let rebuild = (resource) => buildDocxWithDiagramReliability({
     resourceType: job.resourceType,
@@ -1821,6 +1877,8 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
     buildDocx,
     repairMath,
     replaceQuestion,
+    fixFailure,
+    onFixed,
     // A planned resource has no whole-document repair behind it (it would
     // bypass the plan's scope), so its build is the last chance; so is the
     // build of that repair itself. Otherwise the repair gets the question first.
@@ -1885,6 +1943,8 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
     signal,
     rebuild,
     repairPrint,
+    fixPrint,
+    onFixed,
     printEngine: pdfConverter?.printEngine || PRINT_ENGINES.CHROMIUM,
     // A retained draft makes no further model call and is delivered marked
     // as a draft, with its faults listed.
@@ -1980,7 +2040,7 @@ async function runVisualCheck(args) {
 // How many times the pages are repaired, rebuilt and checked again.
 const PRINT_REPAIR_ROUNDS = 3;
 
-async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConverter, callAi, signal, rebuild, repairPrint = null, readPages = pdfPageTexts, printEngine = PRINT_ENGINES.CHROMIUM, draft = false }) {
+async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConverter, callAi, signal, rebuild, repairPrint = null, fixPrint = null, onFixed = null, readPages = pdfPageTexts, printEngine = PRINT_ENGINES.CHROMIUM, draft = false }) {
   // Replaced by the layout pass's rebuild when that saves a page (RES-40).
   let built = firstBuilt;
   const unchanged = (pdf = null, summary = null) => ({ built, pdf, warnings: [], summary });
@@ -2096,16 +2156,35 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
   let rounds = 0;
   // Repair, rebuild, print and check again. A round that changes nothing ends
   // the loop: asking the same question of the same pages gains nothing.
-  while (faults.length && rounds < PRINT_REPAIR_ROUNDS && !draft) {
+  // RES-144. Code still on the page that the placed repairs could not move
+  // goes to the general repair, which may take rounds of its own.
+  let fixRounds = 0;
+  const fixHistory = [];
+  const canFixMore = () => Boolean(fixPrint) && fixRounds < FIXER_ROUNDS && blockingFaults(faults).length > 0;
+  while (faults.length && !draft && (rounds < PRINT_REPAIR_ROUNDS || canFixMore())) {
     const working = cloneGeneratedResource(delivered.resource);
-    const plan = planLayoutFixes({ resource: working, faults, subject: job.subject, responseLineCount });
-    let changed = plan.applied.length;
-    if (plan.markupFaults.length && repairPrint) {
+    let changed = 0;
+    if (rounds < PRINT_REPAIR_ROUNDS) {
+      const plan = planLayoutFixes({ resource: working, faults, subject: job.subject, responseLineCount });
+      changed = plan.applied.length;
+      if (plan.markupFaults.length && repairPrint) {
+        try {
+          changed += await repairPrint({ resource: working, faults: plan.markupFaults, round: rounds + 1 });
+        } catch (err) {
+          if (mustPropagate(err)) throw err;
+          resourceEvent(job, "print.repair_failed", { errorCode: err?.code || "PRINT_REPAIR_FAILED" }, "warn");
+        }
+      }
+    }
+    let fixed = null;
+    if (!changed && canFixMore()) {
+      fixRounds += 1;
       try {
-        changed += await repairPrint({ resource: working, faults: plan.markupFaults, round: rounds + 1 });
+        fixed = await fixPrint({ resource: working, faults: blockingFaults(faults), round: fixRounds, history: fixHistory });
+        changed += fixed.changed;
       } catch (err) {
         if (mustPropagate(err)) throw err;
-        resourceEvent(job, "print.repair_failed", { errorCode: err?.code || "PRINT_REPAIR_FAILED" }, "warn");
+        resourceEvent(job, "print.repair_failed", { errorCode: err?.code || "PRINT_FIX_FAILED" }, "warn");
       }
     }
     if (!changed) break;
@@ -2120,6 +2199,8 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
       break;
     }
     if (!rebuiltPdf) break;
+    // The repaired booklet printed, so what the repair changed is now the tutor's to know.
+    if (fixed?.changed) onFixed?.(fixed);
     rounds += 1;
     // The fixes change the content, so only warnings the rebuild cannot
     // raise again are carried over: a diagram left out of an earlier build.
@@ -3808,6 +3889,7 @@ async function runGenerationPipelineLogged(job, deps) {
       model: generationModel,
       callAi: trackedCallAi,
       signal: deps.signal,
+      enableFixer: deps.enableAiFixer !== false,
       pdfConverter: deps.pdfConverter || null,
     });
     const sourceWarnings = [passageSourcing.warning, stimulusSourcing.warning]
@@ -4096,6 +4178,7 @@ async function runRepairPipelineLogged(job, deps) {
       model: repairModel,
       callAi: trackedCallAi,
       signal: deps.signal,
+      enableFixer: deps.enableAiFixer !== false,
       pdfConverter: deps.pdfConverter || null,
     });
     return {
@@ -4412,6 +4495,7 @@ async function runRevisionPipelineLogged(job, deps) {
       model: revisionModel,
       callAi: trackedCallAi,
       signal: deps.signal,
+      enableFixer: deps.enableAiFixer !== false,
       pdfConverter: deps.pdfConverter || null,
     });
     return {
@@ -5526,6 +5610,7 @@ const processResourceJob = onDocumentCreated(
           openaiApiKey: openaiApiKey.value(),
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
+          enableAiFixer: aiFixerEnabled.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
@@ -5557,6 +5642,7 @@ const processResourceFallback = onDocumentUpdated(
           openaiApiKey: openaiApiKey.value(),
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
+          enableAiFixer: aiFixerEnabled.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
@@ -5651,6 +5737,7 @@ const retryResourceJob = onCall(
           openaiApiKey: openaiApiKey.value(),
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
+          enableAiFixer: aiFixerEnabled.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
