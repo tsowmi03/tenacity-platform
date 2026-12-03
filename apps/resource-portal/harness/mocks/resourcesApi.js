@@ -34,8 +34,29 @@ export const chatAboutResource = async () => wait({
   reply: "For a Year 9 student starting trigonometry I'd make a worksheet of about 12 questions: four finding the hypotenuse, four finding a shorter side and four worded problems. Shall I set that up?",
   proposal: null,
 }, 600);
+// The saved addresses live for the page, so an edit in the preview sticks.
+let savedAddresses = [
+  { email: "ava.nguyen@example.com", name: "Ava" },
+  { email: "ava.nguyen@exmaple.com", name: "Ava Nguyen" },
+];
+export const editResourceRecipient = async ({ action, email, newEmail, name = "", index }) => {
+  const at = savedAddresses.findIndex((saved) => saved.email === email);
+  let removedFrom = null;
+  if (action === "update" && at >= 0) {
+    savedAddresses = savedAddresses
+      .map((saved, i) => (i === at ? { email: newEmail, name: name || null } : saved))
+      .filter((saved, i) => i === at || saved.email !== newEmail);
+  } else if (action === "remove" && at >= 0) {
+    removedFrom = at;
+    savedAddresses = savedAddresses.filter((_, i) => i !== at);
+  } else if (action === "restore" && at < 0) {
+    const position = Math.min(index ?? savedAddresses.length, savedAddresses.length);
+    savedAddresses = [...savedAddresses.slice(0, position), { email, name: name || null }, ...savedAddresses.slice(position)];
+  }
+  return wait({ remembered: savedAddresses, index: removedFrom }, 400);
+};
 export const listResourceRecipients = async () => wait({
-  remembered: [{ email: "ava.nguyen@example.com", name: "Ava" }],
+  remembered: savedAddresses,
   parents: [{ uid: "parent-1", name: "Linh Nguyen", email: "linh.nguyen@example.com", role: "parent" }],
   staff: [
     { uid: "preview-user", name: "Sample Admin", email: "admin@example.com", role: "admin" },

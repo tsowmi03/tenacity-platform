@@ -188,6 +188,70 @@ async function rememberStudentContact({ db, studentId, recipient, actor, clock =
   }
 }
 
+// --- correcting a saved address -------------------------------------------------
+
+const CONTACT_EDIT_ACTIONS = ["update", "remove", "restore"];
+const offered = (contacts) => contacts.map((c) => ({ email: c.email, name: c.name || null }));
+
+/**
+ * RES-147. A change to one of a student's saved addresses: `update` corrects
+ * it in place, `remove` takes it off the list, and `restore` puts back one
+ * that was just removed, where it was.
+ */
+function validateContactEdit(input, field = "request") {
+  if (!isPlainObject(input)) throw new ValidationError(`${field} must be an object`, { field });
+  const action = assertEnum(input.action, `${field}.action`, CONTACT_EDIT_ACTIONS);
+  const email = assertEmail(input.email, `${field}.email`);
+  const name = input.name === undefined || input.name === null || String(input.name).trim() === ""
+    ? null
+    : assertString(input.name, `${field}.name`, { max: MAX_NAME_LENGTH });
+  if (action === "update") return { action, email, newEmail: assertEmail(input.newEmail, `${field}.newEmail`), name };
+  if (action === "remove") return { action, email };
+  const index = input.index === undefined || input.index === null ? null : Number(input.index);
+  if (index !== null && (!Number.isInteger(index) || index < 0 || index >= MAX_REMEMBERED)) {
+    throw new ValidationError(`${field}.index must be a position in the list`, { field: `${field}.index` });
+  }
+  return { action, email, name, index };
+}
+
+/**
+ * Applies one edit and returns the list as the portal offers it. Removing an
+ * address that is already gone, or restoring one that is already there, is
+ * not an error: two tutors may have the same student open. `index` is where
+ * a removed address sat, so that an undo can put it back there.
+ */
+async function editStudentContact({ db, studentId, edit, actor, clock = () => new Date() }) {
+  const studentSnap = await db.collection("students").doc(studentId).get();
+  if (!studentSnap.exists) throw new HttpsError("not-found", `Student not found: ${studentId}`);
+  return db.runTransaction(async (tx) => {
+    const ref = contactsRef(db, studentId);
+    const snap = await tx.get(ref);
+    const existing = snap.exists && Array.isArray(snap.data()?.contacts) ? snap.data().contacts : [];
+    const at = existing.findIndex((c) => c.email === edit.email);
+    let contacts = existing;
+    let index = null;
+    if (edit.action === "update") {
+      if (at < 0) throw new HttpsError("not-found", "That address is no longer saved for this student.");
+      // The corrected address keeps its place. If it is already on the list
+      // as another entry, the two become one.
+      contacts = existing
+        .map((c, i) => (i === at ? { ...c, email: edit.newEmail, name: edit.name } : c))
+        .filter((c, i) => i === at || c.email !== edit.newEmail);
+    } else if (edit.action === "remove") {
+      if (at < 0) return { remembered: offered(existing), index: null };
+      index = at;
+      contacts = existing.filter((_, i) => i !== at);
+    } else {
+      if (at >= 0) return { remembered: offered(existing), index: null };
+      const entry = { email: edit.email, name: edit.name, addedBy: actor?.uid || null, lastUsedAt: clock() };
+      const position = Math.min(edit.index ?? existing.length, existing.length);
+      contacts = [...existing.slice(0, position), entry, ...existing.slice(position)].slice(0, MAX_REMEMBERED);
+    }
+    tx.set(ref, { studentId, contacts, updatedAt: clock() });
+    return { remembered: offered(contacts), index };
+  });
+}
+
 /** Everyone the portal offers for a student: parents, staff, remembered. */
 async function listRecipients({ db, studentId }) {
   const studentSnap = await db.collection("students").doc(studentId).get();
@@ -205,8 +269,7 @@ async function listRecipients({ db, studentId }) {
   return {
     parents: parentSnaps.filter((snap) => snap.exists).map(person).filter((p) => p.email).sort(byName),
     staff: staffSnap.docs.map(person).filter((p) => p.email).sort(byName),
-    remembered: (contactsSnap.exists && Array.isArray(contactsSnap.data()?.contacts) ? contactsSnap.data().contacts : [])
-      .map((c) => ({ email: c.email, name: c.name || null })),
+    remembered: offered(contactsSnap.exists && Array.isArray(contactsSnap.data()?.contacts) ? contactsSnap.data().contacts : []),
   };
 }
 
@@ -553,6 +616,7 @@ module.exports = {
   buildDeliveryBlock,
   deliverOnComplete,
   deliveryActionFor,
+  editStudentContact,
   emailResourceNow,
   listRecipients,
   loadAttachment,
@@ -565,5 +629,6 @@ module.exports = {
   resourceTitle,
   sweepDeliveries,
   tutorNotice,
+  validateContactEdit,
   validateDeliveryRequest,
 };

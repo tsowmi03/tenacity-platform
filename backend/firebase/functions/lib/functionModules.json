@@ -211,6 +211,10 @@
     "./timetable_functions",
     "dryRunCurrentTermInvoices"
   ],
+  "editResourceRecipient": [
+    "../src/resources/deliveryFunctions",
+    "editResourceRecipient"
+  ],
   "emailResource": [
     "../src/resources/deliveryFunctions",
     "emailResource"

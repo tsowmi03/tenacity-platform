@@ -5,8 +5,8 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   DAILY_SEND_LIMIT, MAX_ATTACHMENT_BYTES, PDF_WAIT_MS, SENDER_EMAIL, SENDING_STALE_MS,
-  deliverOnComplete, deliveryActionFor, emailResourceNow, listRecipients, noticeOnFailure,
-  prepareDelivery, recipientMessage, sweepDeliveries, tutorNotice, validateDeliveryRequest,
+  deliverOnComplete, deliveryActionFor, editStudentContact, emailResourceNow, listRecipients, noticeOnFailure,
+  prepareDelivery, recipientMessage, sweepDeliveries, tutorNotice, validateContactEdit, validateDeliveryRequest,
 } = require("../../src/resources/delivery");
 
 // A small in-memory Firestore: documents, equality queries, transactions and
@@ -166,6 +166,79 @@ describe("who a resource can go to (RES-141)", () => {
     assert.equal(block.recipient, null);
     assert.equal(block.notifyTutor, true);
     assert.equal(await prepareDelivery({ db, request: null, actor: ACTOR, studentId: "s1", studentData: {} }), null);
+  });
+});
+
+describe("correcting a saved address (RES-147)", () => {
+  const saved = (...contacts) => ({
+    ...PEOPLE,
+    "resourceStudentContacts/s1": { studentId: "s1", updatedAt: NOW, contacts: contacts.map(([email, name]) => ({ email, name, addedBy: "admin1", lastUsedAt: NOW })) },
+  });
+  const later = () => new Date("2026-12-03T03:00:00Z");
+  const edit = (db, request) => editStudentContact({ db, studentId: "s1", edit: validateContactEdit(request), actor: ACTOR, clock: later });
+
+  it("replaces a wrong address where it sits, instead of adding another", async () => {
+    const db = fakeDb(saved(["right@example.com", "Sam"], ["zac@exmaple.com", "Zac"], ["nan@example.com", null]));
+    const result = await edit(db, { action: "update", email: "zac@exmaple.com", newEmail: " Zac@Example.com ", name: "Zac Lee" });
+    assert.deepEqual(result, { remembered: [{ email: "right@example.com", name: "Sam" }, { email: "zac@example.com", name: "Zac Lee" }, { email: "nan@example.com", name: null }], index: null });
+    const stored = db.doc("resourceStudentContacts/s1");
+    assert.deepEqual(stored.contacts[1], { email: "zac@example.com", name: "Zac Lee", addedBy: "admin1", lastUsedAt: NOW }, "who first typed it, and when it was last used, are kept");
+    assert.deepEqual(stored.updatedAt, later());
+    assert.deepEqual((await listRecipients({ db, studentId: "s1" })).remembered, result.remembered);
+  });
+
+  it("changes only the name, and clears a name left blank", async () => {
+    const db = fakeDb(saved(["sam@example.com", "Smm"]));
+    assert.deepEqual((await edit(db, { action: "update", email: "sam@example.com", newEmail: "sam@example.com", name: "Sam" })).remembered, [{ email: "sam@example.com", name: "Sam" }]);
+    assert.deepEqual((await edit(db, { action: "update", email: "sam@example.com", newEmail: "sam@example.com", name: "  " })).remembered, [{ email: "sam@example.com", name: null }]);
+  });
+
+  it("makes one entry of two when an address is corrected to one already saved", async () => {
+    const db = fakeDb(saved(["sam@example.com", "Sam"], ["smm@example.com", "Sam L"]));
+    const result = await edit(db, { action: "update", email: "smm@example.com", newEmail: "sam@example.com", name: "Sam L" });
+    assert.deepEqual(result.remembered, [{ email: "sam@example.com", name: "Sam L" }]);
+  });
+
+  it("removes an address, says where it was, and puts it back there on undo", async () => {
+    const db = fakeDb(saved(["a@example.com", "A"], ["b@example.com", "B"], ["c@example.com", null]));
+    const removed = await edit(db, { action: "remove", email: "b@example.com" });
+    assert.deepEqual(removed, { remembered: [{ email: "a@example.com", name: "A" }, { email: "c@example.com", name: null }], index: 1 });
+    const restored = await edit(db, { action: "restore", email: "b@example.com", name: "B", index: removed.index });
+    assert.deepEqual(restored.remembered.map((c) => c.email), ["a@example.com", "b@example.com", "c@example.com"]);
+    assert.deepEqual(db.doc("resourceStudentContacts/s1").contacts[1], { email: "b@example.com", name: "B", addedBy: "tutor1", lastUsedAt: later() });
+  });
+
+  it("removes the only address, and restores into an empty or shorter list", async () => {
+    const db = fakeDb(saved(["a@example.com", "A"]));
+    assert.deepEqual(await edit(db, { action: "remove", email: "a@example.com" }), { remembered: [], index: 0 });
+    assert.deepEqual((await edit(db, { action: "restore", email: "z@example.com", index: 4 })).remembered, [{ email: "z@example.com", name: null }]);
+    assert.deepEqual((await edit(db, { action: "restore", email: "y@example.com" })).remembered.map((c) => c.email), ["z@example.com", "y@example.com"]);
+  });
+
+  it("treats a removal or an undo that another tutor already made as done", async () => {
+    const db = fakeDb(saved(["a@example.com", "A"]));
+    const before = structuredClone(db.doc("resourceStudentContacts/s1"));
+    assert.deepEqual(await edit(db, { action: "remove", email: "gone@example.com" }), { remembered: [{ email: "a@example.com", name: "A" }], index: null });
+    assert.deepEqual(await edit(db, { action: "restore", email: "a@example.com", name: "Someone else", index: 0 }), { remembered: [{ email: "a@example.com", name: "A" }], index: null });
+    assert.deepEqual(db.doc("resourceStudentContacts/s1"), before, "nothing is rewritten");
+  });
+
+  it("says so when the address being corrected is no longer saved, or the student is unknown", async () => {
+    const db = fakeDb(saved(["a@example.com", "A"]));
+    await assert.rejects(edit(db, { action: "update", email: "gone@example.com", newEmail: "new@example.com" }), { code: "not-found", message: /no longer saved/ });
+    await assert.rejects(editStudentContact({ db, studentId: "missing", edit: validateContactEdit({ action: "remove", email: "a@example.com" }), actor: ACTOR }), { code: "not-found" });
+    await assert.rejects(edit(fakeDb(PEOPLE), { action: "update", email: "a@example.com", newEmail: "b@example.com" }), { code: "not-found" });
+  });
+
+  it("refuses a request that is not one of the three edits, or not an address", () => {
+    assert.throws(() => validateContactEdit(null), /must be an object/);
+    assert.throws(() => validateContactEdit({ action: "add", email: "a@example.com" }), /action must be one of/);
+    assert.throws(() => validateContactEdit({ action: "remove", email: "not-an-address" }), /valid email/);
+    assert.throws(() => validateContactEdit({ action: "update", email: "a@example.com", newEmail: "nope" }), /newEmail must be a valid email/);
+    assert.throws(() => validateContactEdit({ action: "update", email: "a@example.com", newEmail: "b@example.com", name: "x".repeat(81) }), /name/);
+    for (const index of [-1, 5, 1.5, "x"]) assert.throws(() => validateContactEdit({ action: "restore", email: "a@example.com", index }), /index/);
+    assert.deepEqual(validateContactEdit({ action: "restore", email: "A@Example.com", name: " ", index: 2 }), { action: "restore", email: "a@example.com", name: null, index: 2 });
+    assert.deepEqual(validateContactEdit({ action: "remove", email: "a@example.com", name: "ignored", index: 9 }), { action: "remove", email: "a@example.com" });
   });
 });
 

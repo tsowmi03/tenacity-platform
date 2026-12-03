@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   deleteResourceJob: vi.fn(),
   downloadResourceJob: vi.fn(),
   downloadResourceUpload: vi.fn(),
+  editResourceRecipient: vi.fn(),
   emailResource: vi.fn(),
   fetchResourceJobPreview: vi.fn(),
   listResourceRecipients: vi.fn(),
@@ -85,6 +86,28 @@ describe("Email this, on a finished resource (RES-141)", () => {
     }));
     expect(await screen.findByText("Sent to Ann (ann@example.com).")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("will not send while a saved address is being corrected, and Escape closes the edit, not the dialog (RES-147)", async () => {
+    api.editResourceRecipient.mockResolvedValue({ remembered: [{ email: "ann.c@example.com", name: "Ann" }], index: null });
+    renderHistory([completedJob]);
+    const dialog = await openEmail();
+    const send = within(dialog).getByRole("button", { name: "Send" });
+    expect(send).not.toBeDisabled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit saved address" }));
+    expect(send).toBeDisabled();
+    fireEvent.keyDown(within(dialog).getByLabelText("Email address"), { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("Email address")).not.toBeInTheDocument();
+    expect(send).not.toBeDisabled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Edit saved address" }));
+    fireEvent.change(within(dialog).getByLabelText("Email address"), { target: { value: "ann.c@example.com" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save address" }));
+    await waitFor(() => expect(send).not.toBeDisabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(api.emailResource).toHaveBeenCalledWith({ jobId: "job-1", recipient: { kind: "custom", email: "ann.c@example.com", name: "Ann" }, note: "" }));
   });
 
   it("sends a parent or a colleague by their id, never by an address from the page", async () => {

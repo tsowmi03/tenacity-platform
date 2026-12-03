@@ -142,11 +142,14 @@ export function deliveryRequestFromJob(job, { keepRecipient = false } = {}) {
 export const OTHER_RECIPIENT = "other";
 export const NO_RECIPIENT = "none";
 
+/** The picker value of an address remembered for the student. */
+export const rememberedValue = (email) => `remembered:${email}`;
+
 /** The options a picker offers, from the server's list for one student. */
 export function recipientOptions(list) {
   const safe = (items) => (Array.isArray(items) ? items.filter((item) => item && item.email) : []);
   return {
-    remembered: safe(list?.remembered).map((c) => ({ value: `remembered:${c.email}`, label: recipientLabel(c), recipient: { kind: "custom", email: c.email, ...(c.name ? { name: c.name } : {}) } })),
+    remembered: safe(list?.remembered).map((c) => ({ value: rememberedValue(c.email), label: recipientLabel(c), recipient: { kind: "custom", email: c.email, ...(c.name ? { name: c.name } : {}) } })),
     parents: safe(list?.parents).map((p) => ({ value: `parent:${p.uid}`, label: recipientLabel(p), recipient: { kind: "parent", uid: p.uid } })),
     staff: safe(list?.staff).map((s) => ({ value: `staff:${s.uid}`, label: recipientLabel(s), recipient: { kind: "staff", uid: s.uid } })),
   };

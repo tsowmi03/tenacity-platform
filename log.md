@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-03 | [A saved email address can be corrected or removed (RES-147)](#2026-12-03--a-saved-email-address-can-be-corrected-or-removed-res-147) |
 | 2026-12-02 | [Long Custom resources, topic booklets, study guides and diagnostic tests finish: written in sections (RES-145)](#2026-12-02--long-custom-resources-topic-booklets-study-guides-and-diagnostic-tests-finish-written-in-sections-res-145) |
 | 2026-12-02 | [A general AI repair behind the document build and the print check (RES-144)](#2026-12-02--a-general-ai-repair-behind-the-document-build-and-the-print-check-res-144) |
 | 2026-12-02 | [Valid maths no longer holds a booklet back; one unfixable question is replaced (RES-143)](#2026-12-02--valid-maths-no-longer-holds-a-booklet-back-one-unfixable-question-is-replaced-res-143) |
@@ -288,6 +289,31 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-03 — A saved email address can be corrected or removed (RES-147)
+
+**What changed**
+- In the resource generator's **Send to** list, choosing an address saved for
+  a student now shows **Edit** and **Remove** under it. This works in the
+  Email form on a finished resource and on the request form.
+- **Edit** opens the address and name in place. Saving replaces the saved
+  address; it does not add another. Nothing can be sent while an address is
+  being corrected.
+- **Remove** takes the address off the student's list at once, with **Undo**
+  beside it until the tutor chooses someone else. Undo puts it back where it
+  was.
+- Parents, tutors and admins in the list are unchanged: their addresses come
+  from their own records.
+- A wrong address typed for one student on 2 December was removed from that
+  student's saved list by hand.
+
+**Why:** A mistyped address stayed in a student's list after the right one
+was typed, and the only way to push it out was to add five more.
+
+**Status:** Live. Merged, with Functions and the resource portal deployed on
+3 December 2026.
 
 ---
 

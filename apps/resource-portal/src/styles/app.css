@@ -2468,6 +2468,42 @@ input, select, textarea {
 .rg-recipient-remember { grid-column: 1 / -1; }
 .rg-recipient-error { color: var(--danger-500); }
 
+/* RES-147. What can be done with a saved address, under the list it is in. */
+.rg-recipient-line {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.rg-recipient-notice:empty { display: none; }
+
+.rg-recipient-action {
+  background: none;
+  border: none;
+  border-radius: var(--r-sm);
+  color: var(--brand-blue-600, var(--brand-navy));
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  min-height: 24px;
+  padding: 2px 4px;
+}
+
+.rg-recipient-action:hover:not([disabled]) { text-decoration: underline; }
+.rg-recipient-action:focus-visible { box-shadow: var(--shadow-focus); outline: none; }
+.rg-recipient-action[disabled] { cursor: not-allowed; opacity: 0.5; }
+
+.rg-recipient-edit {
+  background: var(--ink-50);
+  border: 1px solid var(--ink-200);
+  border-radius: var(--r-sm);
+  padding: 12px;
+}
+
+.rg-recipient-edit .rg-recipient-line { gap: 6px 10px; }
+
 @media (max-width: 560px) {
   .rg-recipient-typed { grid-template-columns: minmax(0, 1fr); }
 }
