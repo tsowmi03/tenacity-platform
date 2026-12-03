@@ -12,10 +12,14 @@
  *     Xero-emailed invoice. Xero writes its own metadata shape and knows
  *     nothing about `invoiceIds`.
  *
- * A Xero payment carries the human invoice number instead:
+ * A Xero payment carries the human invoice number instead. Xero has used two
+ * shapes; the second replaced the first around 22 October 2026, and until it
+ * was recognised five payments were logged as unknown and left their
+ * invoices unpaid:
  *
  *   { "EmailAddress": "...", "Invoice number": "INV-409",
  *     "OrgCode": "!!!QQ8", "OrgName": "Tenacity Tutoring Pty Ltd" }
+ *   { "EmailAddress": "...", "invoice": "INV-448" }
  *
  * so it is matched back to Firestore through `invoices.invoiceNumber`, which
  * is stored bare ("406") while Xero sends it prefixed ("INV-406").
@@ -51,8 +55,14 @@ const MATCH_STATUS = Object.freeze({
   ALREADY_PAID: "already_paid",
 });
 
-/** The metadata key Xero writes the human invoice number under. */
+/** The metadata key Xero first wrote the human invoice number under. */
 const XERO_INVOICE_NUMBER_KEY = "Invoice number";
+
+/**
+ * Every key Xero has written the invoice number under, oldest first. The app
+ * never writes any of these: it uses `invoiceIds`, which is checked first.
+ */
+const XERO_INVOICE_NUMBER_KEYS = Object.freeze([XERO_INVOICE_NUMBER_KEY, "invoice"]);
 
 function trimmedString(value) {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
@@ -66,7 +76,7 @@ function classifyPayment(metadata) {
   const meta = metadata || {};
 
   if (trimmedString(meta.invoiceIds)) return PAYMENT_SOURCE.APP;
-  if (trimmedString(meta[XERO_INVOICE_NUMBER_KEY])) return PAYMENT_SOURCE.XERO;
+  if (xeroInvoiceNumber(meta)) return PAYMENT_SOURCE.XERO;
   if (meta.paymentType === PAYMENT_SOURCE.ONE_OFF) return PAYMENT_SOURCE.ONE_OFF;
 
   return PAYMENT_SOURCE.UNKNOWN;
@@ -84,7 +94,12 @@ function appInvoiceIds(metadata) {
 
 /** The raw invoice number a Xero payment names, e.g. `INV-409`. */
 function xeroInvoiceNumber(metadata) {
-  return trimmedString((metadata || {})[XERO_INVOICE_NUMBER_KEY]);
+  const meta = metadata || {};
+  for (const key of XERO_INVOICE_NUMBER_KEYS) {
+    const value = trimmedString(meta[key]);
+    if (value) return value;
+  }
+  return null;
 }
 
 /**
@@ -279,6 +294,7 @@ module.exports = {
   MATCH_STATUS,
   PAYMENT_SOURCE,
   XERO_INVOICE_NUMBER_KEY,
+  XERO_INVOICE_NUMBER_KEYS,
   appInvoiceIds,
   buildPaymentLogEntry,
   classifyPayment,

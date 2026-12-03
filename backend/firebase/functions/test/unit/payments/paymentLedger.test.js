@@ -38,6 +38,12 @@ const XERO_METADATA = {
   OrgName: "Tenacity Tutoring Pty Ltd",
 };
 
+// The shape Xero switched to around 22 October 2026.
+const XERO_METADATA_2026_10 = {
+  EmailAddress: "payer@example.com",
+  invoice: "INV-448",
+};
+
 const ONE_OFF_METADATA = {
   parentId: "parent-1",
   invoiceIds: "",
@@ -52,6 +58,10 @@ describe("classifyPayment", () => {
 
   it("reads a Xero payment from its invoice number, which sets no paymentType", () => {
     assert.equal(classifyPayment(XERO_METADATA), PAYMENT_SOURCE.XERO);
+  });
+
+  it("reads a Xero payment in the newer shape, keyed `invoice`", () => {
+    assert.equal(classifyPayment(XERO_METADATA_2026_10), PAYMENT_SOURCE.XERO);
   });
 
   it("reads a one-off booking, whose invoiceIds Stripe drops as an empty string", () => {
@@ -92,9 +102,18 @@ describe("xeroInvoiceNumber", () => {
     assert.equal(xeroInvoiceNumber(XERO_METADATA), "INV-409");
   });
 
+  it("reads the newer `invoice` key", () => {
+    assert.equal(xeroInvoiceNumber(XERO_METADATA_2026_10), "INV-448");
+  });
+
+  it("skips a blank older key and reads the newer one", () => {
+    assert.equal(xeroInvoiceNumber({ "Invoice number": " ", invoice: "INV-448" }), "INV-448");
+  });
+
   it("returns null for anything else", () => {
     assert.equal(xeroInvoiceNumber(APP_INVOICE_METADATA), null);
     assert.equal(xeroInvoiceNumber({ "Invoice number": "  " }), null);
+    assert.equal(xeroInvoiceNumber({ invoice: "  " }), null);
   });
 });
 
