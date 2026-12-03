@@ -125,6 +125,26 @@ describe("correcting a saved address in the picker (RES-147)", () => {
     expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
+  it("sends to no one while a removal or an undo is still on its way", async () => {
+    let finish;
+    api.editResourceRecipient.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const { choice, told } = await renderPicker();
+    fireEvent.change(choice, { target: { value: "remembered:zac@exmaple.com" } });
+    expect(told()[0]).toEqual({ kind: "custom", email: "zac@exmaple.com", name: "Zac F" });
+
+    fireEvent.click(button("Remove saved address"));
+    expect(told()).toEqual([null, "", true]);
+    expect(choice).toBeDisabled();
+    finish({ remembered: [SAVED[0]], index: 1 });
+    await waitFor(() => expect(told()[0]).toEqual({ kind: "custom", email: "zac@example.com", name: "Zac" }));
+
+    api.editResourceRecipient.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    fireEvent.click(button("Undo"));
+    expect(told()).toEqual([null, "", true]);
+    finish({ remembered: SAVED, index: null });
+    await waitFor(() => expect(told()[0]).toEqual({ kind: "custom", email: "zac@exmaple.com", name: "Zac F" }));
+  });
+
   it("goes back to typing when the last saved address is removed, or to No one where that is offered", async () => {
     api.listResourceRecipients.mockResolvedValue({ remembered: [SAVED[1]], parents: PARENTS, staff: [] });
     api.editResourceRecipient.mockResolvedValue({ remembered: [], index: 0 });

@@ -82,10 +82,11 @@ export default function RecipientPicker({ allowNone = false, disabled = false, i
 
   // Nothing is sendable until the contacts have loaded: the form's default
   // may still change, and Send must act on what the tutor can see. The same
-  // holds while a saved address is being corrected: it may be the wrong one.
+  // holds while a saved address is being corrected or removed: it may be the
+  // wrong one, and sending to it would save it for the student again.
   const recipient = useMemo(
-    () => (loading || editing ? null : chosenRecipient({ choice, options, typedEmail, typedName })),
-    [loading, editing, choice, options, typedEmail, typedName]
+    () => (loading || editing || saving ? null : chosenRecipient({ choice, options, typedEmail, typedName })),
+    [loading, editing, saving, choice, options, typedEmail, typedName]
   );
 
   function choose(value) {
