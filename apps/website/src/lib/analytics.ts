@@ -30,6 +30,7 @@ type Page =
   | "unsubscribe"
   | "privacy"
   | "thank_you"
+  | "suburb"
   | "other";
 
 type RegistrationStepName =
@@ -319,6 +320,8 @@ export const pageFromPath = (pathname: string): Page => {
   if (path === "/unsubscribe") return "unsubscribe";
   if (path === "/privacy") return "privacy";
   if (path === "/thank-you") return "thank_you";
+  // The suburb pages (WEB-21); the pageview's path says which suburb.
+  if (path.startsWith("/tutoring/")) return "suburb";
   return "other";
 };
 

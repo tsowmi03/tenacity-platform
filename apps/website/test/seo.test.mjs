@@ -40,7 +40,9 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 
 const site = loadModule("src/lib/site.ts");
 const structuredData = loadModule("src/lib/structuredData.ts");
-const { extractFaqs } = loadModule("src/modules/design/staticHtml.ts");
+const { extractFaqs, getDesignStaticProps, getSuburbStaticProps, suburbSource } =
+  loadModule("src/modules/design/staticHtml.ts");
+const { SUBURBS, suburbPath } = loadModule("src/lib/suburbs.ts");
 
 const robots = read("public/robots.txt");
 const sitemap = read("public/sitemap.xml");
@@ -65,11 +67,18 @@ const pagePaths = () => {
         ? [full]
         : [];
     });
-  return walk(pagesDir).map((file) => {
+  return walk(pagesDir).flatMap((file) => {
     const route = `/${path.relative(pagesDir, file)}`
       .replace(/\.tsx$/, "")
       .replace(/\/index$/, "");
-    return { file, route: route || "/" };
+    // /tutoring/[suburb] is one page per suburb (WEB-21).
+    if (route.includes("[suburb]")) {
+      return SUBURBS.map((suburb) => ({
+        file,
+        route: route.replace("[suburb]", suburb.slug),
+      }));
+    }
+    return [{ file, route: route || "/" }];
   });
 };
 
@@ -243,5 +252,110 @@ test("the footer icons link to the Facebook and Instagram pages", () => {
     assert.ok(footer.includes(`href="${site.BUSINESS.facebookUrl}"`), `${page}: Facebook`);
     assert.ok(footer.includes(`href="${site.BUSINESS.instagramUrl}"`), `${page}: Instagram`);
     assert.doesNotMatch(footer, /href="#"/);
+  }
+});
+
+// ----- Suburb pages (WEB-21) ------------------------------------------------
+
+const visibleText = (html) =>
+  html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ");
+
+test("there is one suburb page for each suburb the business says it serves", () => {
+  assert.deepEqual(
+    plain(SUBURBS.map((suburb) => suburb.name)).sort(),
+    plain([...site.BUSINESS.areaServed]).sort()
+  );
+  const slugs = SUBURBS.map((suburb) => suburb.slug);
+  assert.equal(new Set(slugs).size, slugs.length);
+  for (const suburb of SUBURBS) {
+    assert.match(suburb.slug, /^[a-z]+(-[a-z]+)*$/);
+    assert.ok(site.INDEXABLE_PATHS.includes(suburbPath(suburb.slug)));
+    assert.ok(llms.includes(site.absoluteUrl(suburbPath(suburb.slug))));
+  }
+});
+
+test("each suburb page names its suburb, the address, the fees and its own questions", () => {
+  for (const suburb of SUBURBS) {
+    const html = suburbSource(suburb.slug);
+    assert.doesNotMatch(html, /\{\{|\}\}/, `${suburb.slug}: unfilled token`);
+
+    const headings = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)];
+    assert.equal(headings.length, 1);
+    assert.ok(headings[0][1].includes(suburb.name));
+
+    const props = getSuburbStaticProps(suburb.slug);
+    assert.ok(props.title.includes(suburb.name));
+    assert.ok(props.title.includes("Tenacity Tutoring"));
+    assert.ok(
+      props.description.length >= 110 && props.description.length <= 165,
+      `${suburb.slug}: description is ${props.description.length} characters`
+    );
+    assert.equal(props.faqs.length, suburb.faqs.length + 1);
+    for (const faq of props.faqs) {
+      assert.ok(faq.question.endsWith("?"), faq.question);
+      assert.doesNotMatch(faq.question + faq.answer, /[<>]|&amp;/);
+    }
+
+    const text = visibleText(html);
+    assert.ok(text.includes(site.BUSINESS.address.street));
+    for (const fee of site.FEES.filter((fee) => fee.hours === 1)) {
+      assert.ok(text.includes(`$${fee.price}`), `${suburb.slug}: $${fee.price}`);
+    }
+    for (const school of suburb.schools) assert.ok(text.includes(school), school);
+    assert.equal(suburb.travel.length, 3);
+    assert.ok(suburb.schools.length >= 3);
+
+    // Links to the other four suburbs, and to registration.
+    for (const other of SUBURBS) {
+      if (other.slug === suburb.slug) continue;
+      assert.ok(props.html.includes(`href="${suburbPath(other.slug)}"`));
+    }
+    assert.ok(props.html.includes('href="/register"'));
+  }
+});
+
+test("no two suburb pages share their local copy", () => {
+  // Google treats pages that differ only by the suburb's name as spam, so
+  // each page's own sentences must be its own.
+  // The title and main heading are left out: they follow one pattern.
+  const local = (suburb) => [
+    suburb.description,
+    suburb.intro,
+    suburb.travelHeading,
+    suburb.schoolsNote,
+    suburb.travel.map((item) => item.text).join(" "),
+    suburb.schools.join(", "),
+  ];
+  for (const [index, suburb] of SUBURBS.entries()) {
+    for (const other of SUBURBS.slice(index + 1)) {
+      // Swapping the name must not turn one page's line into the other's.
+      const swapped = local(other).map((line) =>
+        line.replaceAll(other.name, suburb.name)
+      );
+      local(suburb).forEach((line, position) => {
+        assert.notEqual(
+          line,
+          swapped[position],
+          `${suburb.slug} and ${other.slug} say the same thing: ${line}`
+        );
+      });
+    }
+  }
+});
+
+test("every design page's footer links to the suburb pages", () => {
+  const pages = ["home", "programs", "about", "contact", "register"].map(
+    (page) => getDesignStaticProps(`${page}.html`).html
+  );
+  pages.push(getSuburbStaticProps(SUBURBS[0].slug).html);
+  for (const html of pages) {
+    const areas = html.match(/<div class="footer-areas">[\s\S]*?<\/div>/)?.[0] ?? "";
+    for (const suburb of SUBURBS) {
+      assert.ok(areas.includes(`href="${suburbPath(suburb.slug)}"`), suburb.slug);
+    }
   }
 });

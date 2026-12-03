@@ -8,6 +8,8 @@
  * `test/seo.test.mjs` fails when they disagree with it. See docs/seo.md.
  */
 
+import { SUBURB_PATHS } from "@lib/suburbs";
+
 export const SITE_URL = "https://www.tenacitytutoring.com";
 
 /** A full address for a site path, e.g. "/about" or "/cropped-meta.jpg". */
@@ -104,4 +106,5 @@ export const INDEXABLE_PATHS = [
   "/year-11-interest",
   "/terms",
   "/privacy",
+  ...SUBURB_PATHS,
 ] as const;

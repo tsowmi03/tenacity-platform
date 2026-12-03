@@ -1354,3 +1354,26 @@ p.privacy-choice { display: block; color: var(--muted); }
 .legal-head a { color: var(--navy); text-decoration: underline; text-underline-offset: 3px; }
 /* Section links (/terms#fees) land below the fixed header, not under it. */
 .privacy-policy h2[id] { scroll-margin-top: 96px; }
+
+/* ============================================================
+   SUBURB PAGES (/tutoring/<suburb>, WEB-21)
+   ============================================================ */
+.page-hero .suburb-hero-actions { justify-content: center; }
+.suburb-map { height: 400px; margin-top: 40px; }
+.suburb-directions { text-align: center; margin-top: 22px; }
+.suburb-schools { background: var(--paper); }
+.suburb-school-list { max-width: 820px; margin: 40px auto 0; text-align: center; }
+.suburb-school-list .ssl-label { font-weight: 600; color: var(--ink); margin-bottom: 1rem; }
+.suburb-school-list .chips { justify-content: center; margin-bottom: 1.4rem; }
+.suburb-school-list .chip { font-size: .92rem; padding: .5rem 1rem; }
+.suburb-school-list .ssl-foot { color: var(--muted); font-size: .95rem; }
+.suburb-faq-section { background: var(--paper); }
+.suburb-faq { margin-top: 44px; }
+.suburb-others { text-align: center; margin-top: 30px; color: var(--muted); }
+
+/* Links to the suburb pages, in the footer of every page. */
+.footer-areas { display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; align-items: center; margin-top: 44px; font-size: .9rem; }
+.footer-areas span { color: #fff; font-weight: 700; }
+.footer-areas a { transition: color .2s; }
+.footer-areas a:hover { color: var(--gold); }
+.footer-areas + .footer-bot { margin-top: 22px; }

@@ -14,6 +14,7 @@ what to change when the facts change. The reasoning is in the Confluence page
 | `robots.txt` | [`public/robots.txt`](../public/robots.txt) | Allows every public page, blocks `/api/`, `/ingest/` and `/r/`, names the sitemap, and lists the AI crawlers as welcome. |
 | `sitemap.xml` | [`public/sitemap.xml`](../public/sitemap.xml) | The indexable pages. |
 | `llms.txt` | [`public/llms.txt`](../public/llms.txt) | A plain-text summary of Tenacity for AI tools. |
+| Suburb pages | [`src/lib/suburbs.ts`](../src/lib/suburbs.ts) | One page per nearby suburb at `/tutoring/<suburb>` (WEB-21). See below. |
 
 The home page FAQ data is read from the FAQ accordion in
 `src/modules/design/static/home.html` at build time, so it always says what
@@ -23,6 +24,32 @@ the page says.
 page list, the fees against `/programs`, the FAQ and `llms.txt`, and the
 contact details against the contact page.
 
+## Suburb pages
+
+`/tutoring/narwee`, `/tutoring/beverly-hills`, `/tutoring/riverwood`,
+`/tutoring/peakhurst` and `/tutoring/kingsgrove` (WEB-21). Each says how far
+the centre is from that suburb, how to get there and which schools are close
+by, then the fees and a few questions. The footer of every main page links to
+all five.
+
+| Piece | Where |
+| --- | --- |
+| Each suburb's own words | [`src/lib/suburbs.ts`](../src/lib/suburbs.ts) |
+| The shared layout | [`src/modules/design/static/suburb.html`](../src/modules/design/static/suburb.html) |
+| Fees, hours and address on the page | `FEES` and `BUSINESS` in `site.ts`, filled in by `staticHtml.ts` |
+
+- **Local facts only.** Distances were measured from 16 Broadarrow Road on
+  OpenStreetMap in December 2026. Google treats pages that differ only by the
+  suburb's name as spam, and the test fails if two pages share their local
+  copy.
+- **Schools are the nearest ones, not a claim.** Tenacity does not record
+  which school a student attends, so the pages name the schools close to each
+  suburb and say students from any school are welcome. Do not write that
+  Tenacity's students attend a school until that is recorded.
+- **A new suburb.** Add it to `SUBURBS` and to `BUSINESS.areaServed`, add its
+  line to `sitemap.xml` and to the Suburb pages list in `llms.txt`. The test
+  names anything missed.
+
 ## Changing things
 
 **A price changes.** Update the fees page and the home page FAQ, then `FEES`
@@ -30,7 +57,9 @@ in `site.ts` and the Fees section of `llms.txt`. The test names anything
 missed.
 
 **Hours, phone, email, address or a social link changes.** Update `BUSINESS`
-in `site.ts`, and `llms.txt` if it mentions the detail.
+in `site.ts`, and `llms.txt` if it mentions the detail. The suburb pages take
+their hours and address from `BUSINESS`, but an address change also changes
+every distance in `src/lib/suburbs.ts`.
 
 **A new page.** Add its path to `INDEXABLE_PATHS` in `site.ts` and a `<url>`
 line to `sitemap.xml`. If it should stay out of search, give its `<Head>` the

@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="icon" href="assets/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Newsreader:ital,opsz,wght@1,6..72,400;1,6..72,500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- ============ NAV ============ -->
+<header class="nav" id="nav">
+  <div class="wrap nav-inner">
+    <a href="Tenacity Homepage.html" class="nav-logo" aria-label="Tenacity Tutoring home">
+      <img src="assets/logo-horizontal-white.png" alt="Tenacity Tutoring" class="logo-white">
+      <img src="assets/logo-horizontal.png" alt="Tenacity Tutoring" class="logo-color">
+    </a>
+    <nav class="nav-links">
+      <a href="Tenacity Homepage.html">Home</a>
+      <a href="Programs.html">Subjects</a>
+      <a href="Programs.html#pricing">Fees</a>
+      <a href="/year-11-interest">Year 11</a>
+      <a href="About.html">About</a>
+      <a href="Contact.html">Contact</a>
+    </nav>
+    <div class="nav-cta">
+      <a href="Contact.html#enquire" class="nav-phone">Send an enquiry</a>
+      <a href="Register.html" class="btn btn-primary">Register now</a>
+      <button class="hamburger" id="hamburger" aria-label="Open menu"><span></span><span></span><span></span></button>
+    </div>
+  </div>
+</header>
+
+<!-- A suburb page (WEB-21). The names in double braces are filled from src/lib/suburbs.ts
+     and src/lib/site.ts by getSuburbStaticProps in ../staticHtml.ts. -->
+
+<!-- ============ PAGE HERO ============ -->
+<section class="page-hero" data-screen-label="Suburb hero">
+  <div class="wrap">
+
+    <span class="eyebrow">{{name}} NSW {{postcode}}</span>
+    <h1>{{heading}}</h1>
+    <p>{{intro}}</p>
+    <div class="hero-actions suburb-hero-actions">
+      <a href="Register.html" class="btn btn-primary btn-lg">Register - first lesson free</a>
+      <a href="#getting-here" class="btn btn-ghost btn-lg">How to get here</a>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TRUST STRIP ============ -->
+<section class="trust">
+  <div class="wrap">
+    <div class="trust-item">
+      <div class="ti-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg></div>
+      <div><div class="ti-k">{{distanceKey}}</div><div class="ti-l">{{distanceLabel}}</div></div>
+    </div>
+    <div class="trust-item">
+      <div class="ti-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></div>
+      <div><div class="ti-k">Max 4 per class</div><div class="ti-l">2:1 student-tutor ratio</div></div>
+    </div>
+    <div class="trust-item">
+      <div class="ti-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg></div>
+      <div><div class="ti-k">Years 5 to HSC</div><div class="ti-l">Year 11 from 2027</div></div>
+    </div>
+    <div class="trust-item">
+      <div class="ti-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+      <div><div class="ti-k">{{hoursDays}}</div><div class="ti-l">{{hoursTimes}}</div></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ GETTING HERE ============ -->
+<section class="section" id="getting-here" data-screen-label="Getting here">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="eyebrow center">Getting here from {{name}}</span>
+      <h2>{{travelHeading}}</h2>
+      <p>Classes are held at our centre, {{address}}.</p>
+    </div>
+    <div class="pillars">
+{{travelItems}}
+    </div>
+    <div class="map-embed suburb-map reveal">
+      <iframe
+        title="Map to Tenacity Tutoring, {{street}}, Narwee"
+        src="{{mapEmbedUrl}}"
+        loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+    </div>
+    <p class="suburb-directions reveal"><a href="{{directionsUrl}}" target="_blank" rel="noopener" class="arrow-link">Get directions in Google Maps <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></p>
+  </div>
+</section>
+
+<!-- ============ LOCAL SCHOOLS ============ -->
+<section class="section suburb-schools" id="schools" data-screen-label="Local schools">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="eyebrow center">Schools near {{name}}</span>
+      <h2>Built around your child's own school</h2>
+      <p>We are not tied to any one school. Every session starts with your child's next school assessment, then their current classwork, so the tutoring follows what their own teachers are setting. {{schoolsNote}}</p>
+    </div>
+    <div class="suburb-school-list reveal d1">
+      <p class="ssl-label">Schools close to {{name}} include</p>
+      <div class="chips">
+{{schoolChips}}
+      </div>
+      <p class="ssl-foot">Students from any other school are just as welcome. <a href="Programs.html#how" class="inline-link">See how a session works</a></p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CLASSES AND FEES ============ -->
+<section class="section pricing" id="fees" data-screen-label="Classes and fees">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="eyebrow center">Classes and fees</span>
+      <h2>Maths &amp; English, one hour a week</h2>
+      <p>Small groups of up to four students with two tutors, {{hoursSentence}}. The first lesson is a free trial.</p>
+    </div>
+    <div class="price-grid">
+      <div class="price-card reveal">
+        <div class="pc-stage">Primary</div>
+        <div class="pc-years">{{primaryYears}}</div>
+        <div class="pc-amount">${{primaryPrice}}<span> / hour</span></div>
+      </div>
+      <div class="price-card feature reveal d1">
+        <div class="pc-stage">High School</div>
+        <div class="pc-years">{{highYears}}</div>
+        <div class="pc-amount">${{highPrice}}<span> / hour</span></div>
+      </div>
+    </div>
+    <p class="pricing-note reveal d2">
+      <strong>Year 11 classes start in 2027.</strong> <a href="/year-11-interest" class="inline-link">Register interest for Year 11</a> &middot; <a href="Programs.html" class="inline-link">See everything we teach</a>
+    </p>
+  </div>
+</section>
+
+<!-- ============ FAQ ============ -->
+<section class="section faq suburb-faq-section" id="faq" data-screen-label="FAQ">
+  <div class="wrap">
+    <div class="section-head center reveal">
+      <span class="eyebrow center">Questions from {{name}} families</span>
+      <h2>Good to know</h2>
+    </div>
+    <div class="faq-grid suburb-faq">
+      <div class="faq-list" id="faqList">
+{{faqItems}}
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CTA ============ -->
+<section class="section" data-screen-label="CTA">
+  <div class="wrap">
+    <div class="cta-band reveal">
+      <span class="eyebrow center">Ready to start?</span>
+      <h2>Book a free trial lesson</h2>
+      <p>Register online in minutes and choose a class time - or send us a question first and we'll reply within one business day.</p>
+      <div class="cta-actions">
+        <a href="Register.html" class="btn btn-primary btn-lg">Register now</a>
+        <a href="Contact.html" class="btn btn-ghost btn-lg">Send an enquiry</a>
+      </div>
+    </div>
+    <p class="suburb-others reveal">Also close to {{otherSuburbs}}.</p>
+  </div>
+</section>
+
+<!-- ============ FOOTER ============ -->
+<footer class="footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div class="footer-brand">
+        <div class="footer-logo"><img src="assets/logo-horizontal-white.png" alt="Tenacity Tutoring"></div>
+        <p>Small-group Maths and English tutoring in Narwee, helping students from Year 5 to the HSC turn determination into success.</p>
+        <div class="footer-socials">
+          <a href="https://www.facebook.com/tenacity.tutoring" target="_blank" rel="noopener" aria-label="Tenacity Tutoring on Facebook"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.5h-1.3c-1.2 0-1.6.8-1.6 1.6V12h2.8l-.4 2.9h-2.3v7A10 10 0 0 0 22 12z"/></svg></a>
+          <a href="https://www.instagram.com/tenacity.tutoring/" target="_blank" rel="noopener" aria-label="Tenacity Tutoring on Instagram"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none"/></svg></a>
+          <a href="mailto:enquiries@tenacitytutoring.com" aria-label="Email"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><path d="M22 6l-10 7L2 6"/></svg></a>
+        </div>
+      </div>
+      <div class="footer-col">
+        <h4>Explore</h4>
+        <a href="Tenacity Homepage.html">Home</a>
+        <a href="Programs.html">Subjects</a>
+        <a href="About.html">About Us</a>
+        <a href="Tenacity Homepage.html#reviews">Reviews</a>
+        <a href="Tenacity Homepage.html#faq">FAQ</a>
+      </div>
+      <div class="footer-col">
+        <h4>Subjects</h4>
+        <a href="Programs.html">Mathematics</a>
+        <a href="Programs.html">English</a>
+        <a href="Programs.html">Years 5-6</a>
+        <a href="Programs.html">Years 7-10</a>
+        <a href="/year-11-interest">Year 11 (from 2027)</a>
+        <a href="Register.html">Register</a>
+      </div>
+      <div class="footer-col">
+        <h4>Get in touch</h4>
+        <ul>
+          <li><a href="tel:0401455112">0401 455 112</a></li>
+          <li><a href="mailto:enquiries@tenacitytutoring.com">enquiries@tenacitytutoring.com</a></li>
+          <li>16 Broadarrow Road,<br>Narwee NSW 2209</li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-bot">
+      <span>© 2026 Tenacity Tutoring. All rights reserved.</span>
+      <a href="#">Terms &amp; Conditions</a>
+    </div>
+  </div>
+</footer>
+
+<!-- ============ MOBILE MENU ============ -->
+<div class="mobile-menu" id="mobileMenu">
+  <div class="mm-top">
+    <img src="assets/logo-horizontal-white.png" alt="Tenacity Tutoring">
+    <button class="mm-close" id="mmClose" aria-label="Close menu">×</button>
+  </div>
+  <nav>
+    <a href="Tenacity Homepage.html">Home</a>
+    <a href="Programs.html">Subjects</a>
+    <a href="Programs.html#pricing">Fees</a>
+    <a href="/year-11-interest">Year 11</a>
+    <a href="About.html">About</a>
+    <a href="Contact.html">Contact</a>
+  </nav>
+  <div class="mm-cta">
+    <a href="Register.html" class="btn btn-primary btn-lg">Register now</a>
+    <a href="Contact.html#enquire" class="btn btn-ghost btn-lg">Send an enquiry</a>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
