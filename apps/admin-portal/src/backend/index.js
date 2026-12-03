@@ -12,6 +12,7 @@ export * as termsApi from "./termsApi";
 export * as usersApi from "./usersApi";
 export * as waitlistApi from "./waitlistApi";
 export * as year11InterestApi from "./year11InterestApi";
+export * as leadsApi from "./leadsApi";
 export * from "./callable";
 export * from "./firestoreReads";
 export * from "./firestoreWrites";

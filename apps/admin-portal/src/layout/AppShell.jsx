@@ -23,6 +23,7 @@ const NAV = [
   {
     section: "Operations",
     items: [
+      { to: "/leads", label: "Leads", icon: "list", adminOnly: true },
       { to: "/enrolments", label: "Enrolments", icon: "enrol" },
       { to: "/year-11-interest", label: "Year 11 interest", icon: "waitlist" },
       { to: "/referrals", label: "Referrals", icon: "check-circle", adminOnly: true },

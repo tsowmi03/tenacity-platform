@@ -35,6 +35,35 @@ export function normalizeYear11Interest(id, data = {}) {
   };
 }
 
+const LEAD_STATUS_CODES = ["new", "called", "trial_booked", "enrolled", "not_going_ahead"];
+
+const stringList = (value) =>
+  Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+
+/** A website lead (AWP-29). Written by the website; see apps/website/src/lib/leads.ts. */
+export function normalizeLead(id, data = {}) {
+  return {
+    id,
+    ...data,
+    source: data.source === "no_suitable_time" ? "no_suitable_time" : "enquiry",
+    name: String(data.name || "").trim(),
+    email: String(data.email || "").trim(),
+    phone: String(data.phone || "").trim(),
+    reason: String(data.reason || "").trim(),
+    message: String(data.message || "").trim(),
+    studentYear: String(data.studentYear || "").trim(),
+    subjects: stringList(data.subjects),
+    preferredDays: stringList(data.preferredDays),
+    status: LEAD_STATUS_CODES.includes(data.status) ? data.status : "new",
+    note: String(data.note || ""),
+    emailStatus: ["sent", "failed"].includes(data.emailStatus)
+      ? data.emailStatus
+      : "pending",
+    createdAtIso: timestampToIso(data.createdAt),
+    statusUpdatedAtIso: timestampToIso(data.statusUpdatedAt),
+  };
+}
+
 export function normalizeReferral(id, data = {}) {
   const status = ["pending", "successful", "rejected"].includes(data.status)
     ? data.status

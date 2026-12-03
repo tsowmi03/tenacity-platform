@@ -58,6 +58,8 @@ const api = vi.hoisted(() => ({
   updateUser: vi.fn(),
   updateWaitlistEntryStatus: vi.fn(),
   listYear11Interest: vi.fn(),
+  listLeads: vi.fn(),
+  updateLead: vi.fn(),
   setYear11InterestStatus: vi.fn(),
   setYear11InterestArchived: vi.fn(),
   listParentSurveyResponses: vi.fn(),
@@ -178,6 +180,12 @@ vi.mock("../backend/year11InterestApi", () => ({
   listYear11Interest: api.listYear11Interest,
   setYear11InterestStatus: api.setYear11InterestStatus,
   setYear11InterestArchived: api.setYear11InterestArchived,
+}));
+
+vi.mock("../backend/leadsApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  listLeads: api.listLeads,
+  updateLead: api.updateLead,
 }));
 
 import App from "../App";
@@ -388,6 +396,50 @@ describe("main route smoke checks", () => {
 
     await waitFor(() => {
       expect(api.setYear11InterestStatus).toHaveBeenCalledWith("i1", "contacted");
+    });
+  });
+
+  it("moves a lead to trial booked with a note from the detail modal", async () => {
+    api.listLeads.mockResolvedValue([
+      {
+        id: "l1",
+        source: "enquiry",
+        name: "Pat Parent",
+        email: "pat@example.com",
+        phone: "0400000000",
+        reason: "Enquiry Request for Year 7 Maths",
+        message: "Do you have Thursdays?",
+        subjects: [],
+        preferredDays: [],
+        status: "new",
+        note: "",
+        emailStatus: "failed",
+        createdAtIso: "2026-12-01T00:00:00.000Z",
+      },
+    ]);
+    api.updateLead.mockResolvedValue({});
+
+    renderAt("/leads");
+
+    // An enquiry whose email failed is called out, not hidden.
+    expect(await screen.findByText("1 new lead was not emailed")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByText("Pat Parent"));
+    expect(await screen.findByText("Do you have Thursdays?")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Status"), {
+      target: { value: "trial_booked" },
+    });
+    fireEvent.change(screen.getByLabelText("Note"), {
+      target: { value: "Trial on Thursday." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(api.updateLead).toHaveBeenCalledWith("l1", {
+        status: "trial_booked",
+        note: "Trial on Thursday.",
+      });
     });
   });
 

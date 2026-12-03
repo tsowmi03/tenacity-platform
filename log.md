@@ -20,6 +20,8 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-04 | [Registration offers "None of these times suit" (WEB-19)](#2026-12-04--registration-offers-none-of-these-times-suit-web-19) |
+| 2026-12-04 | [Every website enquiry is saved as a lead (AWP-29)](#2026-12-04--every-website-enquiry-is-saved-as-a-lead-awp-29) |
 | 2026-12-03 | [Website has a page for each nearby suburb (WEB-21)](#2026-12-03--website-has-a-page-for-each-nearby-suburb-web-21) |
 | 2026-12-03 | [Xero "Pay now" payments mark invoices paid again (TP-50)](#2026-12-03--xero-pay-now-payments-mark-invoices-paid-again-tp-50) |
 | 2026-12-03 | [A saved email address can be corrected or removed (RES-147)](#2026-12-03--a-saved-email-address-can-be-corrected-or-removed-res-147) |
@@ -291,6 +293,35 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-04 — Registration offers "None of these times suit" (WEB-19)
+
+**What changed**
+- The class-time step of the registration form has a "None of these times suit?" link. It opens a short form: the days that would work, the times if the family wants to say, and a name, phone and email. Sending it saves a lead in the admin portal and emails the Tenacity inbox, and the family is told they will get a call. They do not have to finish registering.
+- When a year and subject has no class times left, that form opens by itself instead of showing a dead end.
+- Pressing Continue without enough class times now says what to do, in a red box next to the button: how many more times to tap, and that the new link is there if none suit. Before, the button was greyed out and said nothing.
+- The form has the same bot check as the enquiry form.
+
+**Why:** The class-time step loses more families than any other. The three visits behind "pressed Next 47 times" were read event by event (no recordings were kept for them): all three families had chosen Maths and English, picked one class time, and pressed Continue 8, 16 and 23 times because two were needed. Two worked it out and finished; one left. Since then four more families reached the step and left without tapping a time, with no way to say why. This is proposal 14 of the "Software for growth" proposal in Confluence.
+
+**Status:** Live. The website deploys to production when merged.
+
+---
+
+## 2026-12-04 — Every website enquiry is saved as a lead (AWP-29)
+
+**What changed**
+- The website now saves every enquiry to a `leads` list before it sends the email. If the email fails, the enquiry is still there. The family only sees an error if both the save and the email fail.
+- The admin portal has a Leads page (admins only), under Operations. It lists every lead with a status: New, Called, Trial booked, Enrolled or Not going ahead. Opening a lead shows what the family sent, and lets an admin change the status and keep a note. Three counts at the top show enquiries, trials booked and enrolled.
+- When an enquiry email fails, two things happen. The lead is marked "Email not sent" and the Leads page shows a red banner until it is dealt with. PostHog also records `lead_delivery_failed`, and a PostHog alert on that event emails Tom. The alert does not go through SendGrid, because SendGrid is the thing most likely to be broken.
+- Spam stopped by the bot check or the hidden field is never saved.
+- New Firestore rules: admins can read leads and change only the status and note. Nobody can create, delete or edit what a family sent from a browser.
+
+**Why:** Enquiries were only emailed. The enquiry form failed for a month on a missing setting and nothing sent in that time could be recovered, and there was no count of enquiries, trials and enrolments. This is proposal 12 of the "Software for growth" proposal in Confluence.
+
+**Status:** Live. The website and portal deploy to production when merged; the Firestore rules were deployed to staging and then production straight after.
 
 ---
 

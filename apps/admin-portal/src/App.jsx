@@ -21,6 +21,7 @@ import XeroBackfillPage from "./pages/XeroBackfillPage";
 import NotFoundPage from "./pages/NotFoundPage";
 import Year11InterestPage from "./pages/Year11InterestPage";
 import ReferralsPage from "./pages/ReferralsPage";
+import LeadsPage from "./pages/LeadsPage";
 import AnnouncementsPage from "./pages/AnnouncementsPage";
 import AnnouncementDetailPage from "./pages/AnnouncementDetailPage";
 import ParentFeedbackPage from "./pages/ParentFeedbackPage";
@@ -76,6 +77,17 @@ export default function App() {
                   <Year11InterestPage />
                 </AppShell>
               </StaffRoute>
+            }
+          />
+
+          <Route
+            path="/leads"
+            element={
+              <RoleRoute allowedRoles={["admin"]}>
+                <AppShell>
+                  <LeadsPage />
+                </AppShell>
+              </RoleRoute>
             }
           />
 

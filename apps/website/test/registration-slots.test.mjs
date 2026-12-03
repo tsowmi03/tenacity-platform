@@ -77,13 +77,14 @@ const setupForm = async (t) => {
     reset: () => {},
   };
   const submissions = [];
+  const timeRequests = [];
   const { setupRegistrationRuntime } = loadModule(
     "src/modules/design/DesignRuntime.tsx", {
       "react": {},
       "@lib/analytics": { track: () => {}, trackBeacon: () => {}, analyticsDistinctId: () => "test" },
       "@lib/firebaseConfig": { db: {} },
       "@lib/referralCodes": { normaliseReferralCode: () => "" },
-      "@lib/utils/apiHelper": {},
+      "@lib/utils/apiHelper": { sendClassTimeRequest: async (data) => { timeRequests.push(data); } },
       "firebase/firestore": {
         collection: () => ({}),
         getDocs: async () => ({ docs: slots.map((slot) => ({ id: slot.id, data: () => slot })) }),
@@ -118,7 +119,7 @@ const setupForm = async (t) => {
     if (both) click('#subjectGrid [data-val="English"]');
     next();
   };
-  return { document, window, submissions, click, input, next, step, chooseSubjects };
+  return { document, window, submissions, timeRequests, click, input, next, step, chooseSubjects };
 };
 
 for (const year of ["Year 5", "Year 6"]) {
@@ -127,10 +128,10 @@ for (const year of ["Year 5", "Year 6"]) {
       const form = await setupForm(t);
       const { document, window, click, input, next, step, chooseSubjects, submissions } = form;
       chooseSubjects(year);
-      assert.equal(document.getElementById("regNext").disabled, true);
+      assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "true");
       assert.match(document.getElementById("slotHint").textContent, /together in one hour/);
       click('[data-id="class-1"]');
-      assert.equal(document.getElementById("regNext").disabled, false);
+      assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "false");
       assert.equal(step(), 3); // Keep the optional second slot available.
       if (count === 2) click('[data-id="class-2"]');
       next();
@@ -171,18 +172,55 @@ test("Year 7 explains the two-slot rule and stays blocked with only one selected
   click('[data-id="class-1"]');
   next();
   assert.equal(step(), 3);
-  assert.equal(document.getElementById("regNext").disabled, true);
+  assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "true");
   assert.equal(document.getElementById("regNext").getAttribute("aria-describedby"), "slotSelectionStatus");
-  assert.match(document.getElementById("slotSelectionStatus").textContent, /1 of 2.*Select 1 more class time/);
+  // Pressing Continue too early says what to do, where the family is looking (WEB-19).
+  assert.match(document.getElementById("slotSelectionStatus").textContent, /Tap a class time above.*None of these times suit/);
+  assert.equal(document.getElementById("slotSelectionStatus").classList.contains("err"), true);
   click('[data-id="class-2"]');
-  assert.equal(document.getElementById("regNext").disabled, false);
+  assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "false");
   assert.equal(document.querySelector('[data-id="class-3"]').disabled, true);
   click('[data-id="class-2"]');
-  assert.equal(document.getElementById("regNext").disabled, true);
+  assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "true");
   click('[data-id="class-2"]');
   next();
   assert.equal(step(), 4);
   assert.equal(document.getElementById("regNext").hasAttribute("aria-describedby"), false);
+});
+
+test("a family that no time suits leaves days and a contact without registering", async (t) => {
+  const { document, click, input, step, chooseSubjects, timeRequests, submissions } = await setupForm(t);
+  chooseSubjects("Year 7");
+  const panel = document.getElementById("timeRequestPanel");
+  assert.equal(panel.hidden, true);
+  click("#timeRequestToggle");
+  assert.equal(panel.hidden, false);
+
+  // Nothing is sent until a day and a contact are given.
+  click("#timeRequestSend");
+  await new Promise(setImmediate);
+  assert.equal(timeRequests.length, 0);
+  assert.equal(document.getElementById("timeRequestError").hidden, false);
+
+  click('#timeRequestDays input[value="Tuesday"]');
+  click('#timeRequestDays input[value="Friday"]');
+  input("timeRequestTimes", "After 5pm");
+  input("timeRequestName", "Test Parent");
+  input("timeRequestPhone", "0400000000");
+  input("timeRequestEmail", "parent@example.test");
+  click("#timeRequestSend");
+  await new Promise(setImmediate);
+
+  assert.deepEqual(json(timeRequests), [{
+    name: "Test Parent", phone: "0400000000", email: "parent@example.test",
+    studentYear: "Year 7", subjects: ["Maths", "English"],
+    preferredDays: ["Tuesday", "Friday"], preferredTimes: "After 5pm",
+    website: "", turnstileToken: "test-token",
+  }]);
+  assert.equal(panel.hidden, true);
+  assert.equal(document.getElementById("timeRequestDone").hidden, false);
+  assert.equal(step(), 3);
+  assert.equal(submissions.length, 0);
 });
 
 test("changing Year 6 to Year 7 resets slots and applies the high-school rule", async (t) => {
@@ -198,15 +236,15 @@ test("changing Year 6 to Year 7 resets slots and applies the high-school rule", 
   assert.equal(document.querySelectorAll(".slot.selected").length, 0);
   assert.match(document.getElementById("slotSelectionStatus").textContent, /0 of 2/);
   click('[data-id="class-1"]');
-  assert.equal(document.getElementById("regNext").disabled, true);
+  assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "true");
 });
 
 test("a single-subject high-school enrolment still needs exactly one slot", async (t) => {
   const { document, click, next, step, chooseSubjects } = await setupForm(t);
   chooseSubjects("Year 7", false);
-  assert.equal(document.getElementById("regNext").disabled, true);
+  assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "true");
   click('[data-id="class-1"]');
-  assert.equal(document.getElementById("regNext").disabled, false);
+  assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "false");
   assert.equal(document.querySelector('[data-id="class-2"]').disabled, true);
   next();
   assert.equal(step(), 4);

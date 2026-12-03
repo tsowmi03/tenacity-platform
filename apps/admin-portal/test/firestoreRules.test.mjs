@@ -186,6 +186,17 @@ async function seedFirestore() {
       createdAt: 1,
       readAt: null,
     });
+    await setDoc(doc(db, "leads", "lead-1"), {
+      source: "enquiry",
+      name: "Pat Parent",
+      email: "pat@example.com",
+      phone: "0400000000",
+      reason: "Enquiry Request",
+      message: "",
+      status: "new",
+      note: "",
+      emailStatus: "sent",
+    });
     await setDoc(doc(db, "year11Interest", "interest-1"), {
       parentFirstName: "Pat",
       parentLastName: "Parent",
@@ -1003,6 +1014,52 @@ describe("firestore rules", () => {
       updateDoc(doc(adminDb, "year11Interest", "interest-1"), {
         parentEmail: "changed@example.com",
       })
+    );
+  });
+
+  it("lets admins read leads and set a status and note, and nothing else", async () => {
+    const adminDb = authedDb("admin-1", "admin");
+
+    await assertSucceeds(getDocs(collection(adminDb, "leads")));
+    await assertSucceeds(
+      updateDoc(doc(adminDb, "leads", "lead-1"), {
+        status: "trial_booked",
+        note: "Trial on Thursday at 5pm.",
+        statusUpdatedAt: serverTimestamp(),
+      })
+    );
+
+    // Only the five stages, and a note of a sensible length.
+    await assertFails(updateDoc(doc(adminDb, "leads", "lead-1"), { status: "won" }));
+    await assertFails(
+      updateDoc(doc(adminDb, "leads", "lead-1"), { note: "x".repeat(2001) })
+    );
+
+    // The website writes through the admin SDK, so clients never create.
+    await assertFails(setDoc(doc(adminDb, "leads", "lead-2"), { status: "new", note: "" }));
+    await assertFails(deleteDoc(doc(adminDb, "leads", "lead-1")));
+
+    // What the family submitted must not be editable from the portal.
+    await assertFails(
+      updateDoc(doc(adminDb, "leads", "lead-1"), { phone: "0411111111" })
+    );
+    await assertFails(
+      updateDoc(doc(adminDb, "leads", "lead-1"), { emailStatus: "failed" })
+    );
+  });
+
+  it("hides leads from tutors, parents and anonymous visitors", async () => {
+    const tutorDb = authedDb("tutor-1", "tutor");
+    const parentDb = authedDb("parent-1", "parent");
+
+    await assertFails(getDoc(doc(tutorDb, "leads", "lead-1")));
+    await assertFails(getDoc(doc(parentDb, "leads", "lead-1")));
+    await assertFails(getDoc(doc(anonDb(), "leads", "lead-1")));
+    await assertFails(
+      updateDoc(doc(tutorDb, "leads", "lead-1"), { status: "called", note: "" })
+    );
+    await assertFails(
+      setDoc(doc(anonDb(), "leads", "lead-9"), { name: "Spam", status: "new" })
     );
   });
 

@@ -13,7 +13,7 @@ import {
   referralSourceOption,
   type ReferralSourceCode,
 } from "@lib/referralSources";
-import { sendEmailForm } from "@lib/utils/apiHelper";
+import { sendClassTimeRequest, sendEmailForm } from "@lib/utils/apiHelper";
 import { classSlotLimits, hasValidClassSelection } from "@lib/registrationSlots";
 import { collection, getDocs } from "firebase/firestore";
 import { useEffect } from "react";
@@ -859,7 +859,11 @@ const setupRegistrationRuntime = () => {
         ? `${selectedCount} ${selectedLabel} selected. You can continue${optionalSecond}.`
         : `${selectedCount} of ${min} ${requiredLabel} selected. Select ${remaining} more ${remainingLabel} to continue.`;
     }
-    nextBtn.disabled = isSubmitting || !canContinue;
+    // Continue stays pressable here: pressed too early, it says what is still
+    // needed instead of doing nothing (WEB-19).
+    nextBtn.disabled = isSubmitting;
+    nextBtn.setAttribute("aria-disabled", String(!canContinue));
+    if (canContinue) status?.classList.remove("err");
 
     if (!classSlots.length) {
       const empty = document.createElement("p");
@@ -885,6 +889,8 @@ const setupRegistrationRuntime = () => {
         draft.studentYear
       )} · ${draft.studentYear}</span></span><span class="slot-tag neutral">Ask us</span>`;
       slotList.appendChild(empty);
+      // Nothing to pick, so offer the call-back form without being asked.
+      openTimeRequest();
       return;
     }
 
@@ -943,6 +949,185 @@ const setupRegistrationRuntime = () => {
       slotList.appendChild(button);
     });
   };
+
+  // Continue was pressed without enough class times: say exactly what to do,
+  // where the family is looking.
+  const explainClassTimes = () => {
+    const status = getEl<HTMLElement>("slotSelectionStatus");
+    if (!status) return;
+    const { min } = slotLimits();
+    const remaining = Math.max(1, min - selectedClassIds().size);
+    const hasSlots = matchingSlots().length > 0;
+    status.textContent = hasSlots
+      ? `Tap ${remaining === 1 ? "a class time" : `${remaining} class times`} above to select ${
+          remaining === 1 ? "it" : "them"
+        }, then press Continue. If none suit, choose "None of these times suit?" below and we'll call you.`
+      : 'There are no class times left for this year and subject. Choose "None of these times suit?" below and we\'ll call you.';
+    status.classList.add("err");
+    status.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  };
+
+  // "None of these times suit" (WEB-19): the family leaves the days that
+  // would work and a contact, saved as a lead for the admin portal.
+  let timeRequestToken = "";
+  let timeRequestWidgetId: TurnstileWidgetId | null = null;
+  let timeRequestSending = false;
+  const timeRequestPanel = getEl<HTMLElement>("timeRequestPanel");
+  const timeRequestToggle = getEl<HTMLButtonElement>("timeRequestToggle");
+  // What a family types here never reaches analytics.
+  getEl<HTMLElement>("timeRequest")?.classList.add("ph-no-capture");
+
+  const renderTimeRequestTurnstile = () => {
+    const container = getEl<HTMLElement>("timeRequestTurnstileWidget");
+    const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY;
+    const box = getEl<HTMLElement>("timeRequestTurnstile");
+    if (!container || timeRequestWidgetId) return;
+    if (!siteKey) {
+      box?.classList.add("err");
+      const error = getEl<HTMLElement>("timeRequestTurnstileError");
+      if (error) error.textContent = "Verification is unavailable. Please call us instead.";
+      return;
+    }
+    if (!window.turnstile) {
+      window.setTimeout(renderTimeRequestTurnstile, 300);
+      return;
+    }
+    timeRequestWidgetId = window.turnstile.render(container, {
+      sitekey: siteKey,
+      callback: (token: string) => {
+        timeRequestToken = token;
+        box?.classList.remove("err");
+      },
+      "expired-callback": () => {
+        timeRequestToken = "";
+      },
+      "error-callback": () => {
+        timeRequestToken = "";
+        box?.classList.add("err");
+      },
+    });
+  };
+
+  const openTimeRequest = () => {
+    if (!timeRequestPanel || !timeRequestPanel.hidden) return;
+    // Already sent: the thank-you stays in its place.
+    if (timeRequestToggle?.hidden) return;
+    timeRequestPanel.hidden = false;
+    timeRequestToggle?.setAttribute("aria-expanded", "true");
+    renderTimeRequestTurnstile();
+    track("registration_time_request_opened", {
+      year: draft.studentYear,
+      subjects: [...draft.studentSubjects],
+      had_slots: matchingSlots().length > 0,
+    });
+  };
+
+  addListener(timeRequestToggle, "click", () => {
+    markStarted();
+    if (timeRequestPanel && !timeRequestPanel.hidden) {
+      timeRequestPanel.hidden = true;
+      timeRequestToggle?.setAttribute("aria-expanded", "false");
+      return;
+    }
+    openTimeRequest();
+    timeRequestPanel?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  });
+
+  addListener(getEl<HTMLButtonElement>("timeRequestSend"), "click", async () => {
+    if (timeRequestSending) return;
+    const button = getEl<HTMLButtonElement>("timeRequestSend");
+    const errorEl = getEl<HTMLElement>("timeRequestError");
+    const daysEl = getEl<HTMLElement>("timeRequestDays");
+    const value = (id: string) =>
+      getEl<HTMLInputElement>(id)?.value.trim() ?? "";
+    const days = Array.from(
+      daysEl?.querySelectorAll<HTMLInputElement>("input:checked") ?? []
+    ).map((input) => input.value);
+    const name = value("timeRequestName");
+    const phone = value("timeRequestPhone");
+    const email = value("timeRequestEmail");
+    const emailOk = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email);
+
+    daysEl?.classList.toggle("err", days.length === 0);
+    markErr("timeRequestName", !name);
+    markErr("timeRequestPhone", !phone);
+    markErr("timeRequestEmail", !emailOk);
+    getEl<HTMLElement>("timeRequestTurnstile")?.classList.toggle(
+      "err",
+      !timeRequestToken
+    );
+    const missing = missingOf([
+      ["days", days.length > 0],
+      ["name", Boolean(name)],
+      ["phone", Boolean(phone)],
+      ["email", emailOk],
+      ["turnstile", Boolean(timeRequestToken)],
+    ]);
+    if (errorEl) {
+      errorEl.hidden = missing.length === 0;
+      errorEl.textContent = missing.length
+        ? "Please choose at least one day and fill in your name, phone and email."
+        : "";
+    }
+    if (missing.length) {
+      track("registration_time_request_blocked", { missing_fields: missing });
+      return;
+    }
+
+    timeRequestSending = true;
+    if (button) {
+      button.disabled = true;
+      button.textContent = "Sending...";
+    }
+    track("registration_time_request_submitted", {
+      year: draft.studentYear,
+      subjects: [...draft.studentSubjects],
+      days,
+    });
+    try {
+      await sendClassTimeRequest({
+        name,
+        phone,
+        email,
+        studentYear: draft.studentYear,
+        subjects: [...draft.studentSubjects],
+        preferredDays: days,
+        preferredTimes: value("timeRequestTimes"),
+        website: getEl<HTMLInputElement>("timeRequestWebsite")?.value ?? "",
+        turnstileToken: timeRequestToken,
+      });
+      // The family has done what they came to do, so leaving now is not an
+      // abandoned registration.
+      abandonReported = true;
+      if (timeRequestPanel) timeRequestPanel.hidden = true;
+      if (timeRequestToggle) timeRequestToggle.hidden = true;
+      const done = getEl<HTMLElement>("timeRequestDone");
+      if (done) done.hidden = false;
+      track("registration_time_request_succeeded", {});
+    } catch (error) {
+      console.error("Failed to send class time request:", error);
+      const statusCode =
+        (error as { response?: { status?: number } })?.response?.status ?? null;
+      track("registration_time_request_failed", { status_code: statusCode });
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent =
+          statusCode === 403
+            ? "We couldn't verify you're human. Please complete the check again and resend."
+            : "We couldn't send that. Please try again, or call us on the number at the bottom of the page.";
+      }
+      timeRequestToken = "";
+      if (timeRequestWidgetId && window.turnstile) {
+        window.turnstile.reset(timeRequestWidgetId);
+      }
+      if (button) {
+        button.disabled = false;
+        button.textContent = "Ask for a call";
+      }
+    } finally {
+      timeRequestSending = false;
+    }
+  });
 
   const studentName = (student: StudentData) =>
     `${student.studentFirstName} ${student.studentLastName}`.trim();
@@ -1427,6 +1612,7 @@ const setupRegistrationRuntime = () => {
       nextBtn.setAttribute("aria-describedby", "slotSelectionStatus");
     } else {
       nextBtn.removeAttribute("aria-describedby");
+      nextBtn.removeAttribute("aria-disabled");
     }
     nextBtn.innerHTML =
       step === TOTAL_REG_STEPS
@@ -1594,6 +1780,7 @@ const setupRegistrationRuntime = () => {
     const missing = validate();
     if (missing.length) {
       warn();
+      if (step === 3) explainClassTimes();
       track("registration_step_blocked", {
         ...stepProps(),
         missing_fields: missing,
