@@ -23,7 +23,8 @@ export type DesignRuntimePage =
   | "programs"
   | "about"
   | "contact"
-  | "register";
+  | "register"
+  | "suburb";
 
 type DesignRuntimeProps = {
   page: DesignRuntimePage;

@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-03 | [Website has a page for each nearby suburb (WEB-21)](#2026-12-03--website-has-a-page-for-each-nearby-suburb-web-21) |
 | 2026-12-03 | [Xero "Pay now" payments mark invoices paid again (TP-50)](#2026-12-03--xero-pay-now-payments-mark-invoices-paid-again-tp-50) |
 | 2026-12-03 | [A saved email address can be corrected or removed (RES-147)](#2026-12-03--a-saved-email-address-can-be-corrected-or-removed-res-147) |
 | 2026-12-02 | [Long Custom resources, topic booklets, study guides and diagnostic tests finish: written in sections (RES-145)](#2026-12-02--long-custom-resources-topic-booklets-study-guides-and-diagnostic-tests-finish-written-in-sections-res-145) |
@@ -293,6 +294,21 @@ omitted, and open follow-ups are tracked at the bottom.
 
 ---
 
+## 2026-12-03 — Website has a page for each nearby suburb (WEB-21)
+
+**What changed**
+- Five new pages: tutoring in Narwee, and near Beverly Hills, Riverwood, Peakhurst and Kingsgrove, at `/tutoring/<suburb>`. Each says how far the centre is from that suburb, how to get there by train, on foot or by car, and which schools are close by, then shows the fees, a map and four questions.
+- The local detail is different on every page. For example, Narwee station is a six-minute walk, Riverwood is one train stop away, Kingsgrove is two, and Peakhurst has no station so the page leads with the drive.
+- The pages name the schools nearest each suburb and say students from any school are welcome. They do not say which schools Tenacity's students attend, because that is not recorded yet.
+- The footer of every main page now links to the five pages, and they are in the sitemap and `llms.txt`. Each carries its questions and answers as structured data.
+- Tests fail if two suburb pages share their local copy, or if a suburb is missing from the sitemap. `apps/website/docs/seo.md` says how to add a suburb.
+
+**Why:** Parents search for tutoring by suburb, and the site had one page that only mentioned Narwee. A nearby competitor has 45 suburb pages. This is proposal 16 of the "Software for growth" proposal in Confluence.
+
+**Status:** Live. The website deploys to production when merged.
+
+**Next steps**
+- Once the registration form records each student's school (WEB-18), add the schools Tenacity's students attend to each page. About an hour.
 ## 2026-12-03 — Xero "Pay now" payments mark invoices paid again (TP-50)
 
 **What changed**
