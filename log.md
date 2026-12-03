@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-03 | [Xero "Pay now" payments mark invoices paid again (TP-50)](#2026-12-03--xero-pay-now-payments-mark-invoices-paid-again-tp-50) |
 | 2026-12-03 | [A saved email address can be corrected or removed (RES-147)](#2026-12-03--a-saved-email-address-can-be-corrected-or-removed-res-147) |
 | 2026-12-02 | [Long Custom resources, topic booklets, study guides and diagnostic tests finish: written in sections (RES-145)](#2026-12-02--long-custom-resources-topic-booklets-study-guides-and-diagnostic-tests-finish-written-in-sections-res-145) |
 | 2026-12-02 | [A general AI repair behind the document build and the print check (RES-144)](#2026-12-02--a-general-ai-repair-behind-the-document-build-and-the-print-check-res-144) |
@@ -289,6 +290,26 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-03 — Xero "Pay now" payments mark invoices paid again (TP-50)
+
+**What changed**
+- The Stripe webhook now recognises both labels Xero uses for the invoice
+  number on a "Pay now" payment: the old `Invoice number` and the newer
+  `invoice`. Payments with either are matched to their invoice and marked
+  paid, as before.
+- Unit tests cover both shapes.
+
+**Why:** Around 22 October Xero started sending the invoice number as
+`invoice: "INV-448"`. The webhook only knew the old label, so five payments
+(invoices 421, 429, 431, 436 and 448) were recorded as unmatched and their
+invoices stayed unpaid in the app. Four were marked paid by hand; Tom is
+marking 436 paid.
+
+**Status:** Live. Functions deployed to production 2026-12-03. App payments
+and one-off bookings are unchanged; no app release needed.
 
 ---
 
