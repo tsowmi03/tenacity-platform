@@ -632,6 +632,12 @@ are in `src/resources/deliveryFunctions.js`.
   the addresses remembered for that student
   (`resourceStudentContacts/{studentId}`, the last five typed addresses,
   written only by Functions).
+- **`editResourceRecipient`** (RES-147) is **Edit**, **Remove** and **Undo**
+  on a saved address in the portal's Send to list: `update` corrects an
+  address in place, `remove` takes it off the list, and `restore` puts a
+  removed one back where it was. Any tutor or admin can do it. A wrong
+  address can also be removed by editing the `contacts` array of the
+  student's `resourceStudentContacts` document.
 
 Email goes through `src/email/sendGuard.js`, so nothing leaves a
 non-production project. It is sent from `resources@tenacitytutoring.com` as

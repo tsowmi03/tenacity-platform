@@ -329,6 +329,21 @@ export function listResourceRecipients(studentId) {
   return callFunction("listResourceRecipients", { studentId });
 }
 
+// RES-147. Corrects, removes or puts back an address saved for a student.
+// `action` is "update" (with `newEmail` and `name`), "remove", or "restore"
+// (with `name` and the `index` it was removed from). Returns the saved
+// addresses as they now stand, and for a removal the `index` it came from.
+export function editResourceRecipient({ studentId, action, email, newEmail, name, index }) {
+  return callFunction("editResourceRecipient", {
+    studentId,
+    action,
+    email,
+    ...(newEmail ? { newEmail } : {}),
+    ...(name ? { name } : {}),
+    ...(Number.isInteger(index) ? { index } : {}),
+  });
+}
+
 // Emails a finished resource. `recipient` is `{kind: "parent" | "staff", uid}`
 // or `{kind: "custom", email, name}`; the server looks the first two up.
 export function emailResource({ jobId, recipient, note = "" }) {

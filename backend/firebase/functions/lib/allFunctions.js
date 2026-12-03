@@ -28,6 +28,7 @@ const {
 // RES-141. Emailing a finished resource.
 const {
   deliverResourceOnChange,
+  editResourceRecipient,
   emailResource,
   listResourceRecipients,
   sweepResourceDeliveries,
@@ -200,6 +201,7 @@ module.exports.manageQuestionBank = manageQuestionBank;
 module.exports.recoverStuckResourceJobs = recoverStuckResourceJobs;
 module.exports.checkResourcePrintHealth = checkResourcePrintHealth;
 module.exports.deliverResourceOnChange = deliverResourceOnChange;
+module.exports.editResourceRecipient = editResourceRecipient;
 module.exports.emailResource = emailResource;
 module.exports.listResourceRecipients = listResourceRecipients;
 module.exports.sweepResourceDeliveries = sweepResourceDeliveries;

@@ -18,10 +18,12 @@ const { ValidationError, assertString } = require("../shared/validation");
 const {
   deliverOnComplete,
   deliveryActionFor,
+  editStudentContact,
   emailResourceNow,
   listRecipients,
   noticeOnFailure,
   sweepDeliveries,
+  validateContactEdit,
   validateDeliveryRequest,
 } = require("./delivery");
 
@@ -100,4 +102,17 @@ const listResourceRecipients = onCall(
   }
 );
 
-module.exports = { deliverResourceOnChange, emailResource, listResourceRecipients, sweepResourceDeliveries };
+// RES-147. Corrects or removes an address saved for a student.
+const editResourceRecipient = onCall(
+  { region: REGION, memory: "512MiB" },
+  async (request) => {
+    const actor = requireStaff(request);
+    const { studentId, edit } = validated(() => ({
+      studentId: assertString(request.data?.studentId, "studentId", { max: 160 }),
+      edit: validateContactEdit(request.data),
+    }));
+    return editStudentContact({ db: admin.firestore(), studentId, edit, actor });
+  }
+);
+
+module.exports = { deliverResourceOnChange, editResourceRecipient, emailResource, listResourceRecipients, sweepResourceDeliveries };
