@@ -129,6 +129,20 @@ export type AnalyticsEvents = {
   };
   registration_class_slots_failed: { error: string };
   registration_no_slots_available: { year: string; subjects: string[] };
+  // "None of these times suit" on the class-time step (WEB-19).
+  registration_time_request_opened: {
+    year: string;
+    subjects: string[];
+    had_slots: boolean;
+  };
+  registration_time_request_blocked: { missing_fields: string[] };
+  registration_time_request_submitted: {
+    year: string;
+    subjects: string[];
+    days: string[];
+  };
+  registration_time_request_succeeded: Record<string, never>;
+  registration_time_request_failed: { status_code: number | null };
   registration_class_slot_toggled: {
     day: string | null;
     start_time: string | null;
@@ -172,6 +186,13 @@ export type AnalyticsEvents = {
   };
   registration_redirected_to_year11: {
     source: "hero" | "hero_prefill" | "query_prefill";
+  };
+  // Server only: an enquiry or class-time request that was not both saved
+  // and emailed (AWP-29). A PostHog alert on this event emails Tom.
+  lead_delivery_failed: {
+    source: "enquiry" | "no_suitable_time";
+    lead_saved: boolean;
+    email_sent: boolean;
   };
   registration_completed: {
     enrolment_ids: string[];

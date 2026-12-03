@@ -910,6 +910,29 @@ h1.hero-eyebrow { font-weight: 400; line-height: 1.6; margin: 0; text-wrap: wrap
 .slot-requirement strong { display: block; font-size: 1.05rem; margin-bottom: .4rem; }
 .slot-requirement p { margin: 0; }
 .slot-selection-status { margin: 1.2rem 0 0; font-weight: 600; color: var(--ink); }
+.slot-selection-status.err { padding: 12px 16px; border-left: 4px solid #e0573a; border-radius: var(--r-sm); background: #fdf1ee; color: #8f3320; }
+
+/* None of these times suit (WEB-19) */
+.time-request { margin-top: 1.4rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
+.time-request-toggle { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--blue); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.time-request-toggle:hover { color: var(--navy); }
+.time-request-panel { margin-top: 1.2rem; padding: 20px; border: 1.5px solid var(--line); border-radius: var(--r); background: var(--cream); }
+.time-request-panel h3 { margin: 0 0 .4rem; font-size: 1.15rem; color: var(--navy); }
+.time-request-panel .step-sub { margin-bottom: 1.1rem; }
+.time-request-days { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 1.1rem; padding: 0; border: 0; }
+.time-request-days legend { width: 100%; padding: 0; margin-bottom: .5rem; font-size: .85rem; font-weight: 600; color: var(--navy); }
+.time-request-days legend .req { color: var(--blue); }
+.time-request-days.err legend { color: #b9442d; }
+.day-chip { position: relative; cursor: pointer; }
+.day-chip input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.day-chip span { display: inline-block; padding: 9px 16px; border: 1.5px solid var(--line); border-radius: 999px; background: #fff; font-size: .92rem; font-weight: 600; color: var(--text); transition: border-color .2s, background .2s, color .2s; }
+.day-chip input:checked + span { border-color: var(--blue); background: var(--blue); color: #fff; }
+.day-chip input:focus-visible + span { box-shadow: 0 0 0 3px var(--blue-100); }
+.time-request-panel .reg-human { margin-top: 1rem; }
+.time-request-panel .btn { margin-top: .6rem; }
+.time-request-error { margin: .4rem 0 0; color: #b9442d; font-size: .9rem; font-weight: 600; }
+.time-request-done { margin-top: 1.2rem; padding: 16px 20px; border-left: 4px solid var(--blue); border-radius: var(--r-sm); background: var(--blue-50); color: var(--ink); }
+.time-request-done p { margin: .3rem 0 0; }
 
 /* Form fields in wizard */
 .reg-form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }

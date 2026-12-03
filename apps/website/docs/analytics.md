@@ -13,7 +13,7 @@ enquiry and registration. The mobile app and admin portal are not covered.
 | Link clicks (every page) | One capture-phase click listener in `analytics.ts` classifies every `<a>` as `cta_clicked`, `contact_clicked`, `outbound_link_clicked`, `terms_opened` or `privacy_opened`, with a `location` (nav, hero, footer, mobile_menu, or the section id). |
 | Marketing pages and registration | [`DesignRuntime.tsx`](../src/modules/design/DesignRuntime.tsx). The static design HTML has no tracking attributes. |
 | React pages | `year-11-interest`, `parent-feedback`, `unsubscribe` and `privacy` call `track()` directly. |
-| Server events | [`src/lib/analyticsServer.ts`](../src/lib/analyticsServer.ts) (posthog-node). `registration_completed` from `/api/register` is the conversion of record, since ad blockers and closed tabs can't lose it. `referral_link_opened` comes from the `/r/<code>` redirect. |
+| Server events | [`src/lib/analyticsServer.ts`](../src/lib/analyticsServer.ts) (posthog-node). `registration_completed` from `/api/register` is the conversion of record, since ad blockers and closed tabs can't lose it. `referral_link_opened` comes from the `/r/<code>` redirect. `lead_delivery_failed` fires when an enquiry or class-time request was not both saved and emailed (AWP-29); a PostHog alert on it emails Tom, so it does not depend on SendGrid. |
 | Proxy | `/ingest/*` rewrites in `next.config.ts` send browser traffic to PostHog US through our own domain, so ad blockers don't drop it. |
 
 ## Privacy rules
@@ -95,6 +95,9 @@ Properties are listed in `AnalyticsEvents`. Grouped by page:
   `registration_back_clicked`, `registration_year_selected`,
   `registration_subject_toggled`, `registration_class_slots_loaded` /
   `_failed`, `registration_no_slots_available` (unmet demand),
+  `registration_time_request_opened` / `_blocked` / `_submitted` (year,
+  subjects and days asked for) / `_succeeded` / `_failed` ("None of these
+  times suit", WEB-19),
   `registration_class_slot_toggled`, `registration_child_added` / `_edited` /
   `_removed` / `_limit_reached`, `registration_same_as_parent_toggled`,
   `registration_referral_source_selected`, `registration_turnstile_result`,

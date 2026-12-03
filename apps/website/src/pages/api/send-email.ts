@@ -1,6 +1,7 @@
 import sendgrid from "@sendgrid/mail";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { sendGridConfig } from "@lib/adminNotification";
+import { deliverLead, isEmail } from "@lib/leads";
 import { requestIp, verifyTurnstile } from "@lib/turnstile";
 
 type EnquiryPayload = {
@@ -12,8 +13,6 @@ type EnquiryPayload = {
   website?: unknown;
   turnstileToken?: unknown;
 };
-
-const isEmail = (value: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value);
 
 const escapeHtml = (value: string) =>
   value
@@ -63,12 +62,6 @@ export default async function handler(
     return res.status(400).json({ error: "Invalid enquiry payload" });
   }
 
-  const { apiKey, to, from, missing } = sendGridConfig();
-  if (missing.length) {
-    console.error(`Missing SendGrid configuration for enquiry email: ${missing.join(", ")}`);
-    return res.status(500).json({ error: "Email is not configured" });
-  }
-
   try {
     const verified = await verifyTurnstile(turnstileToken, requestIp(req));
     if (!verified) {
@@ -80,9 +73,16 @@ export default async function handler(
     return res.status(500).json({ error: "Failed to send enquiry" });
   }
 
-  sendgrid.setApiKey(apiKey);
+  // Unset SendGrid settings count as a failed email, not a lost enquiry: the
+  // lead is saved first either way (AWP-29).
+  const sendEmail = async () => {
+    const { apiKey, to, from, missing } = sendGridConfig();
+    if (missing.length) {
+      console.error(`Missing SendGrid configuration for enquiry email: ${missing.join(", ")}`);
+      throw new Error("Email is not configured");
+    }
 
-  try {
+    sendgrid.setApiKey(apiKey);
     await sendgrid.send({
       to,
       from,
@@ -106,10 +106,24 @@ export default async function handler(
         </html>
       `,
     });
+  };
 
-    return res.status(200).json({ ok: true });
-  } catch (error) {
-    console.error("SendGrid enquiry email failed:", error);
+  const { saved, emailed } = await deliverLead(
+    {
+      source: "enquiry",
+      name: trimmed.name.slice(0, 200),
+      email: trimmed.email.slice(0, 200),
+      phone: trimmed.phoneNumber.slice(0, 60),
+      reason: trimmed.reason.slice(0, 200),
+      message: trimmed.additionalInfo.slice(0, 4000),
+    },
+    sendEmail,
+    req.cookies
+  );
+
+  // The family is only told it failed when the enquiry reached nobody.
+  if (!saved && !emailed) {
     return res.status(502).json({ error: "Failed to send enquiry" });
   }
+  return res.status(200).json({ ok: true });
 }

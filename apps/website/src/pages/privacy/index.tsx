@@ -96,6 +96,8 @@ export default function Privacy() {
             <li>
               <strong>Enquiry form:</strong> your name, phone number and
               email, your child&apos;s year and subject, and your message.
+              If no class time suits when you register, you can leave the
+              same contact details and the days that would work.
             </li>
             <li>
               <strong>Registration:</strong> your name, email and phone

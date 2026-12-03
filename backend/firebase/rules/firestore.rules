@@ -393,6 +393,20 @@ service cloud.firestore {
       allow create, delete: if false;
     }
 
+    // Website leads (AWP-29). The public website saves every enquiry through
+    // the admin SDK, which bypasses rules, so no client may create or delete
+    // one. Admins read them and may only set the status and a note - what the
+    // family submitted is never editable.
+    match /leads/{leadId} {
+      allow read: if isAdmin();
+      allow update: if isAdmin()
+        && onlyChangedKeys(['status', 'note', 'statusUpdatedAt'])
+        && request.resource.data.status in ['new', 'called', 'trial_booked', 'enrolled', 'not_going_ahead']
+        && request.resource.data.note is string
+        && request.resource.data.note.size() <= 2000;
+      allow create, delete: if false;
+    }
+
     // Referrals. Created only by adminAcceptEnrolment (admin SDK). Admins read
     // them and may only record their decision and whether the reward has been
     // applied - who referred whom is never editable from a client.

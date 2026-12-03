@@ -115,6 +115,41 @@
           </div>
           <div class="slot-list" id="slotList"></div>
           <p class="slot-selection-status" id="slotSelectionStatus" role="status" aria-live="polite" aria-atomic="true"></p>
+
+          <!-- None of these times suit (WEB-19) -->
+          <div class="time-request" id="timeRequest">
+            <button type="button" class="time-request-toggle" id="timeRequestToggle" aria-expanded="false" aria-controls="timeRequestPanel">None of these times suit?</button>
+            <div class="time-request-panel" id="timeRequestPanel" hidden>
+              <h3>Tell us what would work</h3>
+              <p class="step-sub">Leave the days that suit and a number, and we'll call you about a class time. You don't need to finish registering.</p>
+              <fieldset class="time-request-days" id="timeRequestDays">
+                <legend>Which days suit? <span class="req">*</span></legend>
+                <label class="day-chip"><input type="checkbox" value="Monday"><span>Monday</span></label>
+                <label class="day-chip"><input type="checkbox" value="Tuesday"><span>Tuesday</span></label>
+                <label class="day-chip"><input type="checkbox" value="Wednesday"><span>Wednesday</span></label>
+                <label class="day-chip"><input type="checkbox" value="Thursday"><span>Thursday</span></label>
+                <label class="day-chip"><input type="checkbox" value="Friday"><span>Friday</span></label>
+                <label class="day-chip"><input type="checkbox" value="Any day"><span>Any day</span></label>
+              </fieldset>
+              <div class="reg-form-grid">
+                <div class="reg-field full"><label for="timeRequestTimes">What times suit? <span style="color:var(--muted);font-weight:400">(optional)</span></label><input type="text" id="timeRequestTimes" placeholder="For example, after 5pm"></div>
+                <div class="reg-field full"><label for="timeRequestName">Your name <span class="req">*</span></label><input type="text" id="timeRequestName" placeholder="Parent or carer's name" autocomplete="name"></div>
+                <div class="reg-field"><label for="timeRequestPhone">Phone <span class="req">*</span></label><input type="tel" id="timeRequestPhone" placeholder="04xx xxx xxx" autocomplete="tel"></div>
+                <div class="reg-field"><label for="timeRequestEmail">Email <span class="req">*</span></label><input type="email" id="timeRequestEmail" placeholder="you@email.com" autocomplete="email"></div>
+              </div>
+              <div class="pf-honeypot" hidden aria-hidden="true"><label for="timeRequestWebsite">Website</label><input id="timeRequestWebsite" name="website" type="text" tabindex="-1" autocomplete="off"></div>
+              <div class="reg-human" id="timeRequestTurnstile">
+                <div id="timeRequestTurnstileWidget"></div>
+                <p class="reg-human-error" id="timeRequestTurnstileError">Please complete the verification before sending.</p>
+              </div>
+              <p class="time-request-error" id="timeRequestError" role="alert" hidden></p>
+              <button type="button" class="btn btn-navy" id="timeRequestSend">Ask for a call</button>
+            </div>
+            <div class="time-request-done" id="timeRequestDone" role="status" hidden>
+              <strong>Thanks, we have your details.</strong>
+              <p>We'll call you within one business day about a class time that works.</p>
+            </div>
+          </div>
         </div>
 
         <!-- STEP 4 - STUDENT -->
