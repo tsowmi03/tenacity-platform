@@ -309,6 +309,9 @@ omitted, and open follow-ups are tracked at the bottom.
 
 **Next steps**
 - Once the registration form records each student's school (WEB-18), add the schools Tenacity's students attend to each page. About an hour.
+
+---
+
 ## 2026-12-03 — Xero "Pay now" payments mark invoices paid again (TP-50)
 
 **What changed**
