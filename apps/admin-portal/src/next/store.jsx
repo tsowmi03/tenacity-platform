@@ -99,12 +99,18 @@ export function rosterCheck(s, c) {
   if (on.length < need) return { kind: "under", staff: w.off[0], text: `${n} coming: needs ${need === 2 ? "a second tutor" : "a Head Tutor"}` };
   return { kind: "ok", text: "Matches" };
 }
-export function staffHours(s) {
+// How long a class runs, in hours. A class with no times on it (the sample data) runs for one.
+const clockHours = (hhmm) => { const [h, m] = String(hhmm || "").split(":").map(Number); return Number.isFinite(h) ? h + (m || 0) / 60 : null; };
+export const classLength = (c) => { const from = clockHours(c.startTime), to = clockHours(c.endTime); return from !== null && to !== null && to > from ? to - from : 1; };
+// A week with no roll (the holidays) has no shifts to pay.
+const shifts = (s, size) => {
   const out = Object.fromEntries(Object.keys(s.staff).map((k) => [k, 0]));
-  // A week with no roll (the holidays) has no shifts to pay.
-  s.classes.filter((c) => !(s.week[c.id] && s.week[c.id].missing)).forEach((c) => rostered(s, c).forEach((t) => (out[t] += 1)));
+  s.classes.filter((c) => !(s.week[c.id] && s.week[c.id].missing)).forEach((c) => rostered(s, c).forEach((t) => (out[t] += size(c))));
   return out;
-}
+};
+// Paid hours this week: a two-hour senior class is two hours, not one.
+export const staffHours = (s) => shifts(s, classLength);
+export const staffClasses = (s) => shifts(s, () => 1);
 // ---------- families to check on ----------
 // Reasons a family may be drifting. Two or more puts them on the list.
 export function checkIn(s, fid) {

@@ -166,7 +166,7 @@ export default function Roster() {
             {CAL.inTerm && Object.values(STAFF).map((t) => (
               <div key={t.id} className="li">
                 <Avatar one name={t.name} />
-                <div className="grow"><span style={{ fontWeight: 600 }}>{t.name}</span><br /><span className="muted tiny">{t.role} · {hours[t.id]} hours at ${t.rate}</span></div>
+                <div className="grow"><span style={{ fontWeight: 600 }}>{t.name}</span><br /><span className="muted tiny">{t.role} · {hours[t.id]} {hours[t.id] === 1 ? "hour" : "hours"} at ${t.rate}</span></div>
                 <span style={{ fontWeight: 700 }}>{money(hours[t.id] * t.rate)}</span>
               </div>
             ))}

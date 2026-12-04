@@ -87,12 +87,20 @@ function Wants({ q }) {
   );
 }
 
+// The emergency contact as its three parts. The sample forms carry it as one line: "Name (relation), phone".
+const contactOf = (q) => {
+  if (q.emergencyName !== undefined) return { emergencyName: q.emergencyName, emergencyRelation: q.emergencyRelation || "", emergencyPhone: q.emergencyPhone || "" };
+  const [, name = "", relation = "", phone = ""] = String(q.emergency || "").match(/^(.*?)(?: \((.*?)\))?(?:, (.*))?$/) || [];
+  return { emergencyName: name, emergencyRelation: relation, emergencyPhone: phone };
+};
+const contactLine = (v) => [v.emergencyName.trim() && `${v.emergencyName.trim()}${v.emergencyRelation.trim() ? ` (${v.emergencyRelation.trim()})` : ""}`, v.emergencyPhone.trim()].filter(Boolean).join(", ");
+
 function EditForm({ q, onClose }) {
   const { act } = useStore();
-  const [v, setV] = useState({ student: q.student, year: q.year, subjects: q.subjects, school: q.school, allergies: q.allergies, leave: q.leave, emergency: q.emergency, carer: q.carer, phone: q.phone, email: q.email });
+  const [v, setV] = useState({ student: q.student, year: q.year, subjects: q.subjects, school: q.school, allergies: q.allergies, leave: q.leave, ...contactOf(q), carer: q.carer, phone: q.phone, email: q.email });
   const set = (patch) => setV({ ...v, ...patch });
   return (
-    <Modal title="Edit the form" sub="Fix anything the parent got wrong before you accept" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!v.student.trim() || !v.subjects.length} onClick={() => { act(A.queue(q.id, { ...v, year: Number(v.year) }), "Form saved"); onClose(); }}>Save</Btn></>}>
+    <Modal title="Edit the form" sub="Fix anything the parent got wrong before you accept" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!v.student.trim() || !v.subjects.length} onClick={() => { act(A.queue(q.id, { ...v, year: Number(v.year), emergency: contactLine(v) }), "Form saved"); onClose(); }}>Save</Btn></>}>
       <div className="row" style={{ alignItems: "flex-start" }}>
         <label className="field grow">Student<input className="input" value={v.student} onChange={(e) => set({ student: e.target.value })} /></label>
         <label className="field" style={{ flex: "0 0 120px" }}>Year<select className="input" value={v.year} onChange={(e) => set({ year: e.target.value })}>{[...new Set([...YEARS, Number(q.year)].filter(Boolean))].map((y) => <option key={y} value={y}>Year {y}</option>)}</select></label>
@@ -101,7 +109,11 @@ function EditForm({ q, onClose }) {
       <label className="field">School<input className="input" value={v.school} onChange={(e) => set({ school: e.target.value })} /></label>
       <label className="field">Allergies<input className="input" value={v.allergies} onChange={(e) => set({ allergies: e.target.value })} placeholder="None" /></label>
       <label className="row" style={{ cursor: "pointer" }}><input type="checkbox" className="check" checked={v.leave} onChange={(e) => set({ leave: e.target.checked })} />May leave on their own after class</label>
-      <label className="field">Emergency contact<input className="input" value={v.emergency} onChange={(e) => set({ emergency: e.target.value })} /></label>
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <label className="field grow">Emergency contact<input className="input" value={v.emergencyName} onChange={(e) => set({ emergencyName: e.target.value })} placeholder="Name" /></label>
+        <label className="field" style={{ flex: "0 0 130px" }}>Relation<input className="input" value={v.emergencyRelation} onChange={(e) => set({ emergencyRelation: e.target.value })} placeholder="Aunt" /></label>
+        <label className="field" style={{ flex: "0 0 150px" }}>Their phone<input className="input" value={v.emergencyPhone} onChange={(e) => set({ emergencyPhone: e.target.value })} /></label>
+      </div>
       <div className="row" style={{ alignItems: "flex-start" }}>
         <label className="field grow">Parent<input className="input" value={v.carer} onChange={(e) => set({ carer: e.target.value })} /></label>
         <label className="field grow">Phone<input className="input" value={v.phone} onChange={(e) => set({ phone: e.target.value })} /></label>

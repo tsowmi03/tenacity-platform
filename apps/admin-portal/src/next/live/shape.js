@@ -77,14 +77,25 @@ function familiesFrom(users, students, terms, referrals, now) {
 /** A family with no parent account behind it: a student nobody is linked to, or an old invoice's parent. */
 const blankFamily = (id, name, parent, more = {}) => ({ id, name: name || "Unknown", first: "", parent, phone: "", email: "", parent2: null, since: "", tokens: 0, referredBy: null, notes: [], studentIds: [], suburb: "", opened: undefined, unread: 0, checked: true, referralCode: "", hasAccount: false, ...more });
 
+// The first roll of a class each student is on, by date. A parent reporting a child away takes
+// them off that week's roll and leaves no mark, so a student missing from a roll was away only
+// if they were already in the class: before their first roll they had not joined yet.
+function firstRolls(docs) {
+  const first = {};
+  docs.forEach((d) => { if (d.dateIso) [...list(d.attendance), ...Object.keys(d.marks || {})].forEach((id) => { if (!first[id] || d.dateIso < first[id]) first[id] = d.dateIso; }); });
+  return first;
+}
+const wasAway = (doc, id, first) => { const mark = (doc.marks || {})[id]; return mark === "away" || mark === "absent" || Boolean(first[id] && first[id] < doc.dateIso); };
+
 function attendanceHistory(student, classes, attendance, today, termId) {
   const rows = [];
   classes.forEach((c) => {
+    const first = firstRolls(list(attendance[c.id]).filter((d) => !termId || d.termId === termId));
     list(attendance[c.id]).forEach((doc) => {
       if (!doc.dateIso || dayNumber(doc.dateIso) >= today || doc.cancelled === true || (termId && doc.termId !== termId)) return;
       const came = list(doc.attendance).includes(student.id);
       const enrolled = c.enrolledStudents.includes(student.id);
-      if (!came && !enrolled) return;
+      if (!came && !(enrolled && wasAway(doc, student.id, first))) return;
       const mark = doc.marks ? doc.marks[student.id] : undefined;
       rows.push({ at: doc.dateIso, here: came && mark !== "absent" && mark !== "away" ? 1 : 0 });
     });
@@ -162,6 +173,7 @@ function queueFrom(leads, enrolments, familyOfParent, referrals, now, classIds) 
       student: e.studentFirstName || e.studentName, studentLast: e.studentLastName || "", year: yearOf(e.studentYear || e.studentGrade), subjects: list(e.studentSubjects),
       school: e.school || "", dob: e.studentDOB || "", leave: e.permissionToLeave === true, allergies: e.allergies || "",
       emergency: [emergency && `${emergency}${e.emergencyContactRelation ? ` (${e.emergencyContactRelation})` : ""}`, e.emergencyContactPhone].filter(Boolean).join(", "),
+      emergencyName: emergency, emergencyRelation: e.emergencyContactRelation || "", emergencyPhone: e.emergencyContactPhone || "",
       heard: [referralSourceLabel(e.referralSource), e.referralSourceDetail].filter(Boolean).join(": "),
       info: e.additionalInfo || "", when: relativeDay(e.createdAtIso, now), createdIso: e.createdAtIso,
       referredBy: referral ? familyOfParent[referral.referrerParentId] || null : e.referrerParentId ? familyOfParent[e.referrerParentId] || null : null,
@@ -279,10 +291,11 @@ export function shape(raw, nowValue = new Date()) {
   const pastTermId = clock.pastTerm ? clock.pastTerm.id : null;
   const rolls = {};
   classes.forEach((c) => {
+    const first = firstRolls(list(attendance[c.id]).filter((d) => d.termId === pastTermId));
     rolls[c.id] = list(attendance[c.id]).filter((d) => d.dateIso && d.termId === pastTermId && dayNumber(d.dateIso) < clock.today)
       .sort((a, b) => b.dateIso.localeCompare(a.dateIso)).map((d) => {
         const coming = list(d.attendance).filter((id) => students[id]), marks = d.marks || {};
-        const away = c.enrolled.filter((id) => !coming.includes(id) && marks[id] === "away");
+        const away = c.enrolled.filter((id) => !coming.includes(id) && wasAway(d, id, first));
         return {
           id: d.id, week: Number(d.weekNumber) || 0, date: dayMonth(d.dateIso), cancelled: d.cancelled === true, marked: Boolean(d.rollCompletedAt), tutors: list(d.tutors).filter((id) => staff[id]),
           people: [...coming.map((id) => ({ id, first: students[id].first, here: marks[id] !== "away" && marks[id] !== "absent", oneOff: !c.enrolled.includes(id) })), ...away.map((id) => ({ id, first: students[id].first, here: false, oneOff: false }))],

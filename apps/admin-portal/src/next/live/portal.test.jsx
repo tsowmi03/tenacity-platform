@@ -4,7 +4,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App.jsx";
-import { A, Ctx, setRemotes, termAmount } from "../store.jsx";
+import { A, Ctx, setRemotes, staffClasses, staffHours, termAmount } from "../store.jsx";
 import { setCalendar } from "./calendar";
 import { CAN } from "./capabilities";
 import { remotes } from "./commands";
@@ -102,6 +102,25 @@ describe("what the pages are given", () => {
     const called = shape({ ...raw, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
     expect(s.queue.find((q) => q.id === "enrol-1").status).toBe("new");
     expect(called.queue.find((q) => q.id === "enrol-1").status).toBe("called");
+  });
+
+  it("counts a student a parent reported away, who is taken off the roll with no mark", () => {
+    const week3 = s.rolls["class-mon"].find((r) => r.week === 3);
+    expect(week3.people.map((p) => [p.id, p.here])).toEqual([["student-1", true], ["student-2", false]]);
+  });
+
+  it("does not count a student as away before the first roll they were on", () => {
+    const raw = rawData();
+    raw.classes.find((c) => c.id === "class-mon").enrolledStudents.push("student-3");
+    const joined = shape({ ...raw, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
+    expect(joined.rolls["class-mon"].every((r) => !r.people.some((p) => p.id === "student-3"))).toBe(true);
+    expect(joined.students["student-3"].att).toEqual(s.students["student-3"].att);
+  });
+
+  it("pays a tutor for how long each class runs, not one hour a class", () => {
+    const longer = { ...s, classes: s.classes.map((c) => (c.id === "class-mon" ? { ...c, endTime: "17:30" } : c)) };
+    expect(staffHours(longer)["tutor-1"]).toBe(staffHours(s)["tutor-1"] + 0.5);
+    expect(staffClasses(longer)).toEqual(staffClasses(s));
   });
 
   it("switches off everything the backend cannot do yet", () => {

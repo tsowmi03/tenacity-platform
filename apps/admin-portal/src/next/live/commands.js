@@ -125,6 +125,9 @@ function queueRemote(id, patch) {
     if (next.carer !== undefined) Object.assign(updates, (({ firstName, lastName }) => ({ carerFirstName: firstName, carerLastName: lastName }))(splitName(next.carer, q.family)));
     if (next.phone !== undefined) updates.carerPhone = next.phone;
     if (next.email !== undefined) updates.carerEmail = next.email;
+    if (next.emergencyName !== undefined) Object.assign(updates, (({ firstName, lastName }) => ({ emergencyContactFirstName: firstName, emergencyContactLastName: lastName }))(splitName(next.emergencyName)));
+    if (next.emergencyRelation !== undefined) updates.emergencyContactRelation = String(next.emergencyRelation).trim();
+    if (next.emergencyPhone !== undefined) updates.emergencyContactPhone = String(next.emergencyPhone).trim();
     if (Object.keys(updates).length) await updateEnrolment(id, updates);
     if (next.school !== undefined && next.school !== q.school) await updateDocument("enrolments", id, { school: next.school });
     if (next.discount !== undefined) await updateDocument("enrolments", id, { secondHourDiscount: next.discount === true });

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { A, CAL, DAYS, WEEK, dayMonth, health, staffHours, useStore } from "../store.jsx";
+import { A, CAL, DAYS, WEEK, dayMonth, health, staffClasses, useStore } from "../store.jsx";
 import { useConfirm } from "../dialogs.jsx";
 import { Avatar, Btn, Empty, Icon, LinkBtn, Menu, Modal, Seg, Status, Tabs } from "../ui.jsx";
 
@@ -113,7 +113,7 @@ function Team() {
   const { s, act, me } = useStore();
   const [edit, setEdit] = useState(null);
   const [ask, asking] = useConfirm();
-  const hours = staffHours(s);
+  const hours = staffClasses(s);
   const mine = (t) => !CAL.sample && me && (t.id === me.uid || t.email === me.email);
   return (
     <div className="stack-sm">
