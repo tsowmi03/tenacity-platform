@@ -5,6 +5,7 @@ import { Ctx, DAYS, HOURS, termLines } from "./store";
 
 // In the preview every panel is switched on.
 const ALL = new Proxy({}, { get: () => true });
+const MAIL_CLOSE = { eyebrow: "Stay connected", title: "Everything else, all in one place", body: "Open the Tenacity app for timetables, invoices and messages.", label: "", url: "" };
 const lineSum = (lines) => lines.reduce((n, l) => n + l.qty * l.unit, 0);
 // `days` is the days a tutor has said they can work.
 const STAFF = {
@@ -138,7 +139,7 @@ function build() {
       { id: "x5", student: "Year 9 student", when: "Term 3 2026", reason: "Cost" },
       { id: "x6", student: "Year 7 student", when: "Term 3 2026", reason: "Timetable clash" },
     ],
-    run: { sent: false, skip: [] },
+    run: { sent: false, skip: [], termId: "sample", due: null, count: 0, total: 0 },
     weekPaid: false,
     queue: [
       { id: "q1", kind: "lead", status: "new", emailFailed: true, family: "Farah", carer: "Rami Farah", phone: "0400 000 811", email: "rami.farah@example.com", student: "Year 8 student", year: 8, asked: ["Maths"], days: "Any day after 5pm", can: { days: ["mon", "tue", "wed", "thu"], from: 5 }, journey: { source: "Google search", device: "Phone", visits: 2, steps: ["Home page", "Subjects", "Enquiry form"], time: "4 minutes" }, when: "Yesterday 6:40pm", message: "Looking for Maths help for my son in Year 8. Any day after 5pm works.", notes: [], wants: [] },
@@ -169,8 +170,8 @@ function build() {
       { id: "a3", title: "Holiday homework", body: "Please bring holiday homework to the first lesson of term.", audience: "Parents", via: "App", when: "18 Jan", opened: 31, archived: true },
     ],
     emails: [
-      { id: "e1", status: "draft", subject: "Parent-teacher evening, plus a parking change", preview: "Bookings open Monday", headline: "", edited: "Today 8:05am", blocks: [{ id: "b1", type: "text", text: "Hi everyone, two quick things this week." }, { id: "b2", type: "announcement", ref: "a1" }, { id: "b3", type: "button", text: "Open the app", link: "https://example.com/app" }, { id: "b4", type: "signature", text: "Tom and Josh" }] },
-      { id: "e2", status: "sent", subject: "Welcome back to Term 1", preview: "Classes run as normal from this week", headline: "", edited: "1 Feb", when: "1 Feb, 5:30pm", recipients: 34, delivered: 34, blocks: [{ id: "b1", type: "announcement", ref: "a2" }, { id: "b2", type: "signature", text: "Tom and Josh" }] },
+      { id: "e1", status: "draft", subject: "Parent-teacher evening, plus a parking change", preheader: "Bookings open Monday", masthead: { eyebrow: "Weekly family update", title: "" }, cta: MAIL_CLOSE, edited: "Today 8:05am", blocks: [{ id: "b1", type: "text", tone: "plain", eyebrow: "", title: "", body: "Hi everyone, two quick things this week." }, { id: "b2", type: "announcement", announcementId: "a1", eyebrow: "" }, { id: "b3", type: "button", label: "Open the app", url: "https://example.com/app", align: "left" }, { id: "b4", type: "signature", name: "Tom and Josh", role: "", body: "Thanks," }] },
+      { id: "e2", status: "sent", subject: "Welcome back to Term 1", preheader: "Classes run as normal from this week", masthead: { eyebrow: "Weekly family update", title: "" }, cta: MAIL_CLOSE, edited: "1 Feb", when: "1 Feb, 5:30pm", recipients: 34, delivered: 34, blocks: [{ id: "b1", type: "announcement", announcementId: "a2", eyebrow: "" }, { id: "b2", type: "signature", name: "Tom and Josh", role: "", body: "Thanks," }] },
     ],
     survey: [
       { id: "s1", parent: "Mona Haddad", familyId: "haddad", year: "7 to 10", subject: "Maths", nps: 10, sat: 5, app: 4, use: "Weekly", agree: [1, 1, 1, 1], said: "Mina actually looks forward to Tuesdays now.", contact: false, when: "9 Feb" },

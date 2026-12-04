@@ -4,7 +4,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App.jsx";
-import { A, Ctx, setRemotes, staffClasses, staffHours, termAmount } from "../store.jsx";
+import { A, Ctx, health, setRemotes, staffClasses, staffHours, termAmount, termRunRows } from "../store.jsx";
 import { setCalendar } from "./calendar";
 import { CAN } from "./capabilities";
 import { remotes } from "./commands";
@@ -123,8 +123,50 @@ describe("what the pages are given", () => {
     expect(staffClasses(longer)).toEqual(staffClasses(s));
   });
 
-  it("switches off everything the backend cannot do yet", () => {
-    expect(Object.values(s.can).every((v) => v === false)).toBe(true);
+  it("leaves off only the panels that need website and app analytics", () => {
+    expect(Object.keys(s.can).filter((k) => !s.can[k]).sort()).toEqual(["appActivity", "funnel", "journey", "payHints"]);
+  });
+
+  it("checks its own records for what is not working, and makes nothing up", () => {
+    const lines = health(s);
+    expect(lines.map((h) => h.id)).toEqual(["enquiry", "xero", "email", "rolls", "terms"]);
+    expect(lines.find((h) => h.id === "xero")).toMatchObject({ ok: false, go: "/money" });
+    expect(lines.find((h) => h.id === "email").text).toBe("The last email reached all 2 parents");
+    expect(lines.find((h) => h.id === "rolls")).toMatchObject({ ok: false, text: "1 class has no roll this week, so tutors can't mark it" });
+    expect(lines.find((h) => h.id === "terms")).toMatchObject({ ok: true, text: "Term 2 2030 has its dates" });
+  });
+
+  it("prices a Year 11 class by the class, not by the hour", () => {
+    const rows = termRunRows(s, 10);
+    const quill = rows.find((r) => r.f.email === "quinn@example.test");
+    expect(quill.amount).toBe(1300);
+    expect(quill.off).toBe(0);
+    const ext = { ...s, classes: s.classes.map((c) => (c.id === "class-thu" ? { ...c, name: "Year 11 Maths Extension 1" } : c)) };
+    expect(termRunRows(ext, 10).find((r) => r.f.email === "quinn@example.test").amount).toBe(1000);
+  });
+
+  it("suggests one discount an hour for a family, and takes it off only while ticked", () => {
+    const parker = termRunRows(s, 10).find((r) => r.f.email === "pia@example.test");
+    expect(parker.amount).toBe(2000 - parker.off);
+    expect(parker.off).toBe(200);
+    const skipped = termRunRows({ ...s, run: { ...s.run, skip: [`disc-${parker.f.id}`] } }, 10).find((r) => r.f.id === parker.f.id);
+    expect(skipped.amount).toBe(2000);
+    expect(skipped.lines.every((l) => l.unit > 0)).toBe(true);
+  });
+
+  it("aims the invoice run at next term, and at the coming term in the holidays", () => {
+    expect(s.run).toMatchObject({ termId: "2030_T2", sent: false, count: 0 });
+    const raw = rawData();
+    raw.terms.find((t) => t.id === "2030_T2").invoicesGeneratedAt = { seconds: 1, nanoseconds: 0 };
+    expect(shape({ ...raw, me: { uid: "admin-1", name: "Avery" }, can: CAN }, HOLIDAYS).run).toMatchObject({ termId: "2030_T2", sent: true });
+  });
+
+  it("counts the parents an email can reach, and keeps a draft as the renderer stores it", () => {
+    expect(s.mail).toMatchObject({ eligible: 3, optedOut: 0, unusable: 0 });
+    const draft = s.emails.find((e) => e.status === "draft");
+    expect(draft.subject).toBe("");
+    expect(draft.masthead.eyebrow).toBe("Weekly family update");
+    expect(draft.cta.title).toBeTruthy();
   });
 
   it("shows the standing timetable in the holidays, with no week running", () => {
@@ -195,8 +237,8 @@ describe.each([["in term", IN_TERM], ["in the holidays", HOLIDAYS]])("every scre
 describe("what an admin does", () => {
   it("has a backend call behind every action a page can take, bar the ones still switched off", () => {
     const loose = Object.keys(A).filter((name) => !remotes[name]);
-    // Each of these sits behind a flag in capabilities.js, so no page shows it.
-    expect(loose.sort()).toEqual(["cover", "nudgeFeedback", "payWeek", "remind", "runSkip", "saveEmail", "sendEmail", "sendTermRun", "waitAdd"]);
+    // `cover` is only ever a step inside the time-off actions, which have their own calls.
+    expect(loose.sort()).toEqual(["cover"]);
   });
 
   it("marks a student away from the class drawer", () => {
@@ -212,12 +254,56 @@ describe("what an admin does", () => {
     expect(typeof act.mock.calls[0][0].remote).toBe("function");
   });
 
-  it("only offers what is connected: no reminder, pay-week or term-run buttons", () => {
+  it("offers reminders, the pay week and the term run, and hides the analytics panels", () => {
     const s = portal(IN_TERM);
     show(s, "/money");
-    expect(text()).not.toMatch(/Send reminder|Remind all/);
+    expect(text()).toMatch(/Term 2 invoice run/);
     document.body.innerHTML = "";
     show(s, "/roster");
-    expect(text()).not.toMatch(/Mark week paid/);
+    expect(text()).toMatch(/Mark week paid/);
+    document.body.innerHTML = "";
+    show(s, "/reports");
+    expect(text()).not.toMatch(/From a website visit to a seat|Where the registration form loses people/);
+  });
+
+  it("reminds the families holding tokens from the Families list", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    show(s, "/families", act);
+    fireEvent.click([...document.querySelectorAll("[role=tab], .seg button")].find((b) => /Has tokens/.test(b.textContent)));
+    fireEvent.click([...document.querySelectorAll("button")].find((b) => /Remind them to use them/.test(b.textContent)));
+    expect(typeof act.mock.calls[0][0].remote).toBe("function");
+  });
+
+  it("asks before the term run sends, and sends the rows on screen", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    show(s, "/money", act);
+    const tab = [...document.querySelectorAll("[role=tab]")].find((b) => /invoice run/.test(b.textContent));
+    fireEvent.click(tab);
+    expect(text()).toMatch(/A Year 11 class is \$130/);
+    fireEvent.click([...document.querySelectorAll("button")].find((b) => /^Send 2 invoices$/.test(b.textContent)));
+    expect(act).not.toHaveBeenCalled();
+    const total = termRunRows(s, 10).reduce((n, r) => n + r.amount, 0);
+    expect(text()).toContain(`2 families are invoiced $${total.toLocaleString("en-AU")} in total`);
+    fireEvent.click([...document.querySelectorAll("[role=dialog] button")].find((b) => /^Send 2 invoices$/.test(b.textContent)));
+    expect(typeof act.mock.calls[0][0].remote).toBe("function");
+  });
+
+  it("opens a draft email in the composer, and says what is missing before it can send", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    show(s, "/announcements", act);
+    fireEvent.click([...document.querySelectorAll("[role=tab]")].find((b) => /Email to parents/.test(b.textContent)));
+    fireEvent.click([...document.querySelectorAll("[role=button]")].find((b) => /No subject yet/.test(b.textContent)));
+    expect(text()).toMatch(/Subject line/);
+    expect(text()).toMatch(/Before it can send: Add a subject/);
+    expect(text()).toMatch(/Goes to 3 parents/);
+    const send = [...document.querySelectorAll("button")].find((b) => /^Send to 3 parents$/.test(b.textContent));
+    expect(send.disabled).toBe(true);
+    fireEvent.click([...document.querySelectorAll("button")].find((b) => /Add a block/.test(b.textContent)));
+    fireEvent.click([...document.querySelectorAll("button")].find((b) => b.textContent === "Button"));
+    expect(text()).toMatch(/Add a label\./);
+    expect(ODD.test(text())).toBe(false);
   });
 });

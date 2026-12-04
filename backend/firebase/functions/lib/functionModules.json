@@ -91,9 +91,29 @@
     "../src/reports/invoiceAgingReport",
     "adminInvoiceAgingReport"
   ],
+  "adminJoinWaitlist": [
+    "../src/portal/adminJoinWaitlist",
+    "adminJoinWaitlist"
+  ],
   "adminLinkStudentToParent": [
     "../src/users/linkStudent",
     "adminLinkStudentToParent"
+  ],
+  "adminMarkPayWeekPaid": [
+    "../src/portal/payWeeks",
+    "adminMarkPayWeekPaid"
+  ],
+  "adminNotifySessionChange": [
+    "../src/portal/sessionNotices",
+    "adminNotifySessionChange"
+  ],
+  "adminNotifyShiftCover": [
+    "../src/portal/sessionNotices",
+    "adminNotifyShiftCover"
+  ],
+  "adminNudgeTutorFeedback": [
+    "../src/portal/tutorFeedbackNudge",
+    "adminNudgeTutorFeedback"
   ],
   "adminPurgeEnrolment": [
     "../src/enrolments/deleteEnrolment",
@@ -102,6 +122,18 @@
   "adminRegenerateAttendanceForTerm": [
     "../src/classes/attendanceGeneration",
     "adminRegenerateAttendanceForTerm"
+  ],
+  "adminRemindTokenHolders": [
+    "../src/portal/tokenReminders",
+    "adminRemindTokenHolders"
+  ],
+  "adminRunTermInvoices": [
+    "../src/portal/termInvoiceRun",
+    "adminRunTermInvoices"
+  ],
+  "adminSendInvoiceReminders": [
+    "../src/portal/invoiceReminders",
+    "adminSendInvoiceReminders"
   ],
   "adminStudentEnrolmentReport": [
     "../src/reports/studentEnrolmentReport",

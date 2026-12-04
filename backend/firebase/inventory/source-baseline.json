@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "sha256": {
-    "backend/firebase/rules/firestore.rules": "3b5348501381ab1105d0c55de065fd455ff01841f69389e641a21950be63c506",
+    "backend/firebase/rules/firestore.rules": "71d1ee7a86b77d1d7cef05329634309e21ea07bd2873bf37c5d443adff3222d6",
     "backend/firebase/rules/storage.rules": "278d70fbbfd136fa4d00f7af676f950f95261be46e54c10497b025168a4c4dd0",
     "backend/firebase/indexes/firestore.indexes.json": "e8e7a180c50979a5cecfbb384ddc5119615cb8607912f80a8902f99f0f9a356f",
     "backend/firebase/storage.cors.json": "acf12b7cc980b15cf9f300cc27500292ff4ddc0468c6eb4191b2a636fed91025"

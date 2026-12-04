@@ -407,6 +407,14 @@ service cloud.firestore {
       allow create, delete: if false;
     }
 
+    // Pay weeks (AWP-35). Written only by adminMarkPayWeekPaid (admin SDK),
+    // which checks the week adds up. Admins read them; nobody edits one, so
+    // what a tutor was paid cannot be changed from a client.
+    match /payWeeks/{weekStart} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
     // Referrals. Created only by adminAcceptEnrolment (admin SDK). Admins read
     // them and may only record their decision and whether the reward has been
     // applied - who referred whom is never editable from a client.

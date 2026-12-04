@@ -43,7 +43,7 @@ function StudentList() {
 }
 
 export function Families() {
-  const { s, toast } = useStore();
+  const { s, act } = useStore();
   const go = useNavigate();
   const [params] = useSearchParams();
   const [q, setQ] = useState("");
@@ -80,7 +80,7 @@ export function Families() {
           {show === "tokens" && held.length > 0 && (
             <div className="note row between wrap" style={{ marginBottom: 14 }}>
               <span>{held.length} families hold {held.reduce((n, f) => n + f.tokens, 0)} tokens. Tokens carry across terms and run out on 31 December.</span>
-              {s.can.remind && <Btn size="sm" onClick={() => toast(`${held.length} families reminded in the app to use their tokens`)}>Remind them to use them</Btn>}
+              {s.can.remind && <Btn size="sm" onClick={() => act(A.remindTokens(held.map((f) => f.id)), "Families reminded in the app")}>Remind them to use them</Btn>}
             </div>
           )}
           {show === "check" && <p className="muted" style={{ margin: "0 0 14px" }}>Families with two or more signs of drifting: {s.can.appActivity ? "quiet in the app, " : ""}missing lessons, behind on an invoice, or unhappy in the survey. A call now is cheaper than a lost seat.</p>}

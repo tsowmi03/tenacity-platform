@@ -11,6 +11,7 @@ import { limitQuery, listDocuments, orderBy, timestampToIso, where } from "../..
 import { listInvoiceDrafts, listInvoices } from "../../backend/invoicesApi";
 import { listLeads } from "../../backend/leadsApi";
 import { listParentSurveyResponses } from "../../backend/parentSurveyApi";
+import { listPayWeeks } from "../../backend/portalApi";
 import { listReferrals } from "../../backend/referralsApi";
 import { normalizeAttendance } from "../../backend/schemas";
 import { listStudents } from "../../backend/studentsApi";
@@ -42,6 +43,7 @@ const READERS = {
   blasts: () => listWeeklyUpdates(),
   survey: () => listParentSurveyResponses(),
   audit: () => listRecentAuditLogs(80),
+  payWeeks: () => listPayWeeks(),
   feedback,
 };
 export const KEYS = Object.keys(READERS);
