@@ -294,7 +294,7 @@ export const remotes = {
   runSkip: (key) => ({ local: (kept) => { const skip = kept.runSkip || []; return { ...kept, runSkip: skip.includes(key) ? skip.filter((x) => x !== key) : [...skip, key] }; } }),
   sendTermRun: () => ({ optimistic: false, touch: ["invoices", "terms", "referrals"], remote: async ({ s }) => {
     if (!s.run.termId) throw new Error("There is no coming term to invoice. Add next year's terms in Settings first.");
-    const rows = termRunRows(s, CAL.nextWeeks).filter((r) => r.ready && r.amount > 0);
+    const rows = termRunRows(s, CAL.nextWeeks).filter((r) => r.send);
     if (!rows.length) throw new Error("No family is ready to invoice.");
     // Due before week 1, or in a week if the term has already begun.
     const start = s.run.due ? new Date(s.run.due) : null;

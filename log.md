@@ -303,13 +303,13 @@ omitted, and open follow-ups are tracked at the bottom.
 **What changed**
 - Eight things the new portal had hidden now work, each through its own admin-only Cloud Function:
   - **Invoice reminders on demand.** One family or everyone overdue, by app notification and email. The invoice then shows how many reminders have gone out and when the last one was.
-  - **The term invoice run.** Money shows every family's invoice for next term before anything is sent: classes, weeks, sibling and second-hour discounts, referral rewards, and Year 11 at its own price ($130 a class, $100 for Extension 1). Families can be left out. Sending asks first, and a term that has been invoiced cannot be invoiced twice.
+  - **The term invoice run.** Money shows every family's invoice for next term before anything is sent: classes, weeks, sibling and second-hour discounts, referral rewards, and Year 11 at its own price ($130 a class, $100 for Extension 1). Families can be left out. Sending asks first, and a term that has been invoiced cannot be invoiced twice. A family whose referral rewards cover the whole term gets a $0 invoice that is already paid, so the rewards are used up.
   - **Marking a pay week paid**, and undoing it.
   - **Reminding a tutor to write feedback**, and reminding families who hold unused tokens.
   - **Telling people about a session change.** Cancelling or restoring a session tells the families and tutors of that class; handing a shift to someone tells the tutor covering it.
   - **Adding a student to a waitlist** from the class.
   - **An announcement can also go to parents by email**, not only the app.
-  - **The email to parents is written in the new portal.** The composer has the same blocks as before (text, announcement, heading, button, links, sign-off), saves as you type, shows the real email beside it, sends a test, and will not send while something is missing. The classic portal is no longer needed for it.
+  - **The email to parents is written in the new portal.** The composer has the same blocks as before (text, announcement, heading, button, links, sign-off), saves as you type (and says so if a save fails, then saves again on the next edit or on leaving), shows the real email beside it, sends a test, and will not send while something is missing. The classic portal is no longer needed for it.
 - Every message says who it reached. If a family has no phone with the app and no usable email, the portal says "no reminder went out" and tells the admin to contact them. It never reports a send that did not happen.
 - Settings has a Health tab with checks the portal can make from its own records: enquiry emails, Xero, emails to parents, parent addresses that cannot be emailed, this week's rolls and next term's setup.
 - The activity log now records taking a tutor off a shift, time off and cover, family notes and check-ins, and enrolment follow-ups, and describes each in plain words.

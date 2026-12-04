@@ -17,6 +17,7 @@ vi.mock("../../backend/usersApi", async (orig) => ({ ...(await orig()), adjustLe
 import { callFunction } from "../../backend/callable";
 import * as api from "../../backend/portalApi";
 import * as mail from "../../backend/weeklyUpdateApi";
+import { termRunRows } from "../store.jsx";
 import { setCalendar } from "./calendar";
 import { CAN } from "./capabilities";
 import { remotes } from "./commands";
@@ -68,6 +69,20 @@ describe("the term invoice run", () => {
     expect(sent.invoices.map((i) => [i.parentId, i.amountDue])).toEqual([["parent-1", 1800], ["parent-2", 1300]]);
     expect(sent.invoices.every((i) => !("dueDate" in i) && i.weeks === 10 && Array.isArray(i.referralIds))).toBe(true);
     expect(out.msg).toBe("2 invoices sent for Term 2 2030");
+  });
+
+  it("still invoices a family whose referral rewards cover the whole term, for $0, so the rewards are used", async () => {
+    const s = portal();
+    const fam = termRunRows(s, 10).find((r) => r.f.id === "parent-2");
+    for (let n = 0; n < fam.amount / 100; n += 1) s.referrals.push({ id: `reward-${n}`, by: "parent-2", status: "successful", reward: "owed" });
+    const row = termRunRows(s, 10).find((r) => r.f.id === "parent-2");
+    expect([row.amount, row.covered, row.send]).toEqual([0, true, true]);
+    api.runTermInvoices.mockResolvedValue({ complete: true, created: ["a", "b"], already: [], failed: [] });
+    await run(remotes.sendTermRun(), s);
+    const sent = api.runTermInvoices.mock.calls[0][0].invoices.find((i) => i.parentId === "parent-2");
+    expect(sent.amountDue).toBe(0);
+    expect(sent.referralIds).toHaveLength(fam.amount / 100);
+    expect(sent.lineItems.reduce((n, l) => n + l.lineTotal, 0)).toBe(0);
   });
 
   it("names the families it could not invoice, and says nobody is invoiced twice", async () => {

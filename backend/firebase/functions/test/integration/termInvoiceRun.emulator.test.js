@@ -109,6 +109,30 @@ describe("term invoice run (firestore emulator)", () => {
     assert.equal(reward.updatedBy, "admin-1");
   });
 
+  it("makes a $0 invoice that is already paid when rewards cover the whole term, and uses the rewards up", async () => {
+    await Promise.all(["r1", "r2", "r3", "r4", "r5", "r6", "r7"].map((id) =>
+      db.collection("referrals").doc(id).set({ referrerParentId: "pia", newParentId: id, status: "successful", rewardApplied: false })
+    ));
+    const ids = ["r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+    const out = await run(db, [family("pia", ["ava"], {
+      amountDue: 0,
+      lineItems: [
+        { description: "Ava: Tuesday 4:00pm", quantity: 10, unitAmount: 70, lineTotal: 700 },
+        { description: "Referral rewards (7)", quantity: 7, unitAmount: -100, lineTotal: -700 },
+      ],
+      referralIds: ids,
+    }), family("quin", ["ben"])]);
+    assert.equal(out.complete, true);
+    const covered = (await db.collection("invoices").doc("term_2030-t2_pia").get()).data();
+    assert.equal(covered.amountDue, 0);
+    assert.equal(covered.status, "paid");
+    assert.equal(covered.paymentMethod, "Referral reward");
+    assert.ok(covered.paidAt);
+    const rewards = await Promise.all(ids.map((id) => db.collection("referrals").doc(id).get()));
+    assert.equal(rewards.every((r) => r.data().rewardApplied === true), true);
+    assert.equal((await db.collection("invoices").doc("term_2030-t2_quin").get()).data().status, "unpaid");
+  });
+
   it("will not take a run that lists a family twice or whose lines do not add up", async () => {
     assert.throws(() => validateTermInvoiceRun({ termId: "t", dueDate: "2030-04-22", invoices: [family("pia", ["ava"]), family("pia", ["ava"])] }), /each family once/);
     assert.throws(() => validateTermInvoiceRun({ termId: "t", dueDate: "2030-04-22", invoices: [] }), /at least one family/);

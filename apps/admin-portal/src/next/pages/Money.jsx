@@ -84,7 +84,7 @@ function TermRun() {
   const { s, act } = useStore();
   const [asking, setAsking] = useState(false);
   const every = termRunRows(s, CAL.nextWeeks);
-  const rows = every.filter((r) => r.ready && r.amount > 0), held = every.filter((r) => !r.ready);
+  const rows = every.filter((r) => r.send), held = every.filter((r) => !r.ready);
   const total = rows.reduce((n, r) => n + r.amount, 0);
   const saved = rows.reduce((n, r) => n + (r.useDisc ? r.off : 0) + (r.useRef ? r.ref : 0), 0);
   if (s.run.sent) return <section className="card pad">{CAL.nextTerm} invoices are out{s.run.count ? `: ${s.run.count} ${s.run.count === 1 ? "family was" : "families were"} invoiced ${money(s.run.total)} in total` : ""}. Each family was told in the app, and Xero emails them its copy. They are under All invoices.</section>;
@@ -99,6 +99,7 @@ function TermRun() {
               {r.off > 0 && <label className="row" style={{ cursor: "pointer", gap: 7 }}><input type="checkbox" className="check" checked={r.useDisc} onChange={() => act(A.runSkip(`disc-${r.f.id}`))} />{r.label}, {money(r.off)} off</label>}
               {r.ref > 0 && <label className="row" style={{ cursor: "pointer", gap: 7 }}><input type="checkbox" className="check" checked={r.useRef} onChange={() => act(A.runSkip(`ref-${r.f.id}`))} />Referral reward, {money(r.ref)} off</label>}
               {!r.off && !r.ref && <span className="muted tiny">None</span>}
+              {r.covered && <span className="muted tiny">Rewards cover the whole term, so this invoice is $0 and already paid.</span>}
             </span>
             <span style={{ flex: "0 0 80px", textAlign: "right", fontWeight: 600 }}>{money(r.amount)}</span>
           </div>

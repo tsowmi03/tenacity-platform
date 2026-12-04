@@ -26,6 +26,8 @@ const { portalCallable } = require("./callable");
  *    The term is only marked as invoiced once every family has one.
  *  - A referral reward taken off an invoice is recorded as applied in the
  *    same step, so it cannot be given twice.
+ *  - A family whose rewards cover the whole term gets a $0 invoice that is
+ *    already paid, so the rewards are used and nobody chases them for it.
  *
  * Each invoice is an ordinary `invoices` document, so the existing triggers
  * notify the family in the app and create and email the Xero invoice.
@@ -93,7 +95,10 @@ async function runTermInvoicesImpl({ payload, actor, deps }) {
         });
         const invoiceNumber = await allocateInvoiceNumber(txn, counterRef);
         const doc = buildInvoiceDoc(invoice, { actorUid: actor.uid, invoiceNumber, clock });
-        txn.set(ref, { ...doc, termId, termRun: true });
+        // Rewards can cover a whole term. That invoice is still made, so the
+        // rewards are used up and the family can see it, but nothing is owed.
+        const settled = doc.amountDue === 0 ? { status: "paid", paidAt: now(clock), paymentMethod: "Referral reward" } : {};
+        txn.set(ref, { ...doc, ...settled, termId, termRun: true });
         rewardRefs.forEach((r) =>
           txn.update(r, { rewardApplied: true, rewardAppliedAt: now(clock), updatedAt: now(clock), updatedBy: actor.uid })
         );

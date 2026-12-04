@@ -104,11 +104,15 @@ export function termRunRows(s, weeks) {
     const ref = owed.length * 100;
     const useRef = ref > 0 && !s.run.skip.includes(`ref-${f.id}`);
     const lines = [...all.filter((l) => l.unit > 0 || useDisc), ...(useRef ? [{ desc: owed.length === 1 ? "Referral reward" : `Referral rewards (${owed.length})`, qty: owed.length, unit: -100 }] : [])];
+    const amount = full - (useDisc ? off : 0) - (useRef ? ref : 0);
+    // An invoice goes to a parent's login. A family without one is invoiced by hand.
+    const ready = f.hasAccount !== false && Boolean(f.email);
     return {
       f, n: enrolmentsOf(s, f.id).length, off, ref, useDisc, useRef, lines, referralIds: useRef ? owed.map((r) => r.id) : [],
-      label: disc.some((l) => l.discount === "sibling") ? "Sibling" : "Second hour", amount: full - (useDisc ? off : 0) - (useRef ? ref : 0),
-      // An invoice goes to a parent's login. A family without one is invoiced by hand.
-      ready: f.hasAccount !== false && Boolean(f.email),
+      label: disc.some((l) => l.discount === "sibling") ? "Sibling" : "Second hour", amount, ready,
+      // Rewards that cover the whole term still make an invoice, for $0, so the rewards are used up.
+      covered: useRef && full > 0 && amount === 0,
+      send: ready && (amount > 0 || (useRef && full > 0 && amount === 0)),
     };
   });
 }

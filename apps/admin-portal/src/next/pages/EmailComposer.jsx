@@ -109,29 +109,46 @@ export default function EmailComposer({ id, onClose, onCopy }) {
   const saved = s.emails.find((x) => x.id === id);
   const [e, setE] = useState(() => ({ ...blankEmail(id), ...saved }));
   const [dirty, setDirty] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
   const [html, setHtml] = useState("");
   const [modal, setModal] = useState(null);
   const [adding, setAdding] = useState(false);
   const [test, setTest] = useState((me && me.email) || "");
-  const latest = useRef({ e, dirty }), turn = useRef(0);
+  const latest = useRef({ e, dirty }), turn = useRef(0), edits = useRef(0);
   latest.current = { e, dirty };
   const sent = e.status !== "draft";
 
-  const set = (patch) => { setE((old) => ({ ...old, ...patch })); setDirty(true); };
-  // Called before anything that saves, sends or deletes, so leaving does not save a second time.
-  const settle = () => { latest.current.dirty = false; setDirty(false); };
+  const mark = (on) => { latest.current.dirty = on; setDirty(on); };
+  const set = (patch) => { edits.current += 1; setUnsaved(false); setE((old) => ({ ...old, ...patch })); setDirty(true); };
+  // The draft counts as saved only once a save has worked, and only if nothing was typed while it ran.
+  // A save that fails leaves it unsaved, so the next edit or leaving the page tries again.
+  const saving = (work) => {
+    const at = edits.current;
+    return Promise.resolve(work).then((out) => {
+      if (out || sample) { if (at === edits.current) mark(false); } else setUnsaved(true);
+      return out;
+    });
+  };
+  // Sending, testing and deleting save or remove the draft themselves, so the timed save stands down
+  // while they run. If they fail, whatever was unsaved is unsaved again.
+  const hold = (work) => {
+    const was = latest.current.dirty;
+    mark(false);
+    return Promise.resolve(work).then((out) => { if (!(out || sample) && was) mark(true); return out; });
+  };
   const setBlock = (i, patch) => set({ blocks: e.blocks.map((b, n) => (n === i ? { ...b, ...patch } : b)) });
 
   // The email as it will really look, from the same renderer that sends it.
   const render = (draft, save) => {
     const mine = ++turn.current;
-    return Promise.resolve(act(A.previewEmail(draft, save))).then((out) => { if (out && out.html !== undefined && mine === turn.current) setHtml(out.html); });
+    const work = act(A.previewEmail(draft, save));
+    return (save ? saving(work) : Promise.resolve(work)).then((out) => { if (out && out.html !== undefined && mine === turn.current) setHtml(out.html); });
   };
   useEffect(() => { if (saved) render(e, false); }, []);
   // Saves itself a moment after the typing stops, and redraws the preview.
   useEffect(() => {
     if (!dirty || sent) return undefined;
-    const t = setTimeout(() => { settle(); render(e, true); }, 1200);
+    const t = setTimeout(() => { render(e, true); }, 1200);
     return () => clearTimeout(t);
   }, [e, dirty]);
   // Leaving with something unsaved saves it on the way out.
@@ -222,16 +239,16 @@ export default function EmailComposer({ id, onClose, onCopy }) {
             </div>
           </section>
           <section className="card pad stack-sm">
-            <div className="field">Send yourself a test<div className="row"><input className="input" value={test} onChange={(x) => setTest(x.target.value)} aria-label="Test address" /><Btn disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(test.trim()) || !e.subject.trim()} onClick={() => { settle(); act(A.testEmail(e, test.trim()), `Test sent to ${test.trim()}`); }}>Send test</Btn></div><span className="muted tiny" style={{ fontWeight: 400 }}>Goes to this one address. Parents are not emailed.</span></div>
+            <div className="field">Send yourself a test<div className="row"><input className="input" value={test} onChange={(x) => setTest(x.target.value)} aria-label="Test address" /><Btn disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(test.trim()) || !e.subject.trim()} onClick={() => { hold(act(A.testEmail(e, test.trim()), `Test sent to ${test.trim()}`)); }}>Send test</Btn></div><span className="muted tiny" style={{ fontWeight: 400 }}>Goes to this one address. Parents are not emailed.</span></div>
           </section>
         </div>
         <section style={{ position: "sticky", top: 24 }}>
-          <div className="section-head"><h2 className="h2">Preview</h2><span className="muted tiny">{dirty ? "Saving…" : html ? "Saved. This is the email parents get." : sample ? "" : "A rough sketch until the first save."}</span></div>
+          <div className="section-head"><h2 className="h2">Preview</h2><span className="muted tiny">{unsaved && dirty ? "Not saved. It saves when you next type, or when you leave this page." : dirty ? "Saving…" : html ? "Saved. This is the email parents get." : sample ? "" : "A rough sketch until the first save."}</span></div>
           <Preview e={e} html={html} s={s} />
         </section>
       </div>
-      {modal === "send" && <Confirm title={`Send to ${people(mail.eligible)}?`} text={`"${e.subject}" goes to every parent's email now. It can't be unsent.`} confirm="Send the email" onConfirm={() => { settle(); Promise.resolve(act(A.sendEmail(e), "Email sent to every parent")).then((out) => after(out, onClose)); }} onClose={() => setModal(null)} />}
-      {modal === "delete" && <Confirm danger title="Delete this draft?" text="The draft is deleted for good. Nothing has been sent." confirm="Delete the draft" onConfirm={() => { settle(); Promise.resolve(act(A.deleteEmail(e.id), "Draft deleted")).then((out) => after(out, onClose)); }} onClose={() => setModal(null)} />}
+      {modal === "send" && <Confirm title={`Send to ${people(mail.eligible)}?`} text={`"${e.subject}" goes to every parent's email now. It can't be unsent.`} confirm="Send the email" onConfirm={() => { hold(act(A.sendEmail(e), "Email sent to every parent")).then((out) => after(out, onClose)); }} onClose={() => setModal(null)} />}
+      {modal === "delete" && <Confirm danger title="Delete this draft?" text="The draft is deleted for good. Nothing has been sent." confirm="Delete the draft" onConfirm={() => { hold(act(A.deleteEmail(e.id), "Draft deleted")).then((out) => after(out, onClose)); }} onClose={() => setModal(null)} />}
     </>
   );
 }

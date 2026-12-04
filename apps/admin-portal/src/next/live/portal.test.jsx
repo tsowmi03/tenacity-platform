@@ -290,6 +290,24 @@ describe("what an admin does", () => {
     expect(typeof act.mock.calls[0][0].remote).toBe("function");
   });
 
+  it("keeps a draft email unsaved when the save fails, and saves it on the way out", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = portal(IN_TERM);
+      const act = vi.fn(() => Promise.resolve(null));
+      const page = show(s, "/announcements", act);
+      fireEvent.click([...document.querySelectorAll("[role=tab]")].find((b) => /Email to parents/.test(b.textContent)));
+      fireEvent.click([...document.querySelectorAll("[role=button]")].find((b) => /No subject yet/.test(b.textContent)));
+      act.mockClear();
+      fireEvent.change(document.querySelector("input[placeholder^='Exam timetables']"), { target: { value: "Holiday hours" } });
+      await vi.advanceTimersByTimeAsync(1300);
+      expect(act).toHaveBeenCalledTimes(1);
+      expect(text()).toMatch(/Not saved\./);
+      page.unmount();
+      expect(act).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("opens a draft email in the composer, and says what is missing before it can send", () => {
     const s = portal(IN_TERM);
     const act = vi.fn(() => Promise.resolve({}));
