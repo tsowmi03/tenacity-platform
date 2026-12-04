@@ -9,7 +9,9 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:rules": "firebase --config ../../firebase.json emulators:exec --only firestore,storage --project demo-tenacity-rules-test \"vitest run --config vitest.rules.config.js\"",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "dev:next": "vite --config vite.next.config.js",
+    "build:next": "vite build --config vite.next.config.js"
   },
   "dependencies": {
     "firebase": "^10.14.1",

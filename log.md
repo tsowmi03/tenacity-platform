@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-04 | [The admin portal is redesigned and runs on the live data (AWP-33, AWP-34)](#2026-12-04--the-admin-portal-is-redesigned-and-runs-on-the-live-data-awp-33-awp-34) |
 | 2026-12-04 | [Registration offers "None of these times suit" (WEB-19)](#2026-12-04--registration-offers-none-of-these-times-suit-web-19) |
 | 2026-12-04 | [Every website enquiry is saved as a lead (AWP-29)](#2026-12-04--every-website-enquiry-is-saved-as-a-lead-awp-29) |
 | 2026-12-03 | [Website has a page for each nearby suburb (WEB-21)](#2026-12-03--website-has-a-page-for-each-nearby-suburb-web-21) |
@@ -293,6 +294,29 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-04 — The admin portal is redesigned and runs on the live data (AWP-33, AWP-34)
+
+**What changed**
+- The admin portal has a new look and a new layout, built around what an admin does in a day. Nine pages: Today (what needs doing now), New families (enquiries, enrolment forms, referrals, Year 11 interest), Families, Classes (the week as a timetable), Money, Roster and pay, Announcements, Reports and Settings. Search with Cmd-K finds any family, student, class or invoice. It works on a phone and has a dark theme.
+- It reads and writes the live data through the Cloud Functions and Firestore rules that were already there. Nothing in the backend changed. Enrolling, swapping and removing students, marking away, one-off lessons, cancelling a session, invoices (draft, send, mark paid, delete), tokens, notes, tutors on a class, time off and cover, terms and rolls, announcements and the New families queue all save from the new pages.
+- Things the old portal could not do: add next year's terms and their rolls in one step, record a tutor's day off and hand their shifts to someone, see who opened an announcement, keep notes on a family, record why a student left a class or why an enquiry did not go ahead, and download any report as a spreadsheet.
+- Anything the backend cannot do yet is hidden, not faked: sending an invoice reminder on demand, the term invoice run, marking a pay week paid, reminding a tutor to write feedback, emailing an announcement, adding to a waitlist from the portal, and the website-funnel and app-activity panels. Each is one flag in `apps/admin-portal/src/next/live/capabilities.js`.
+- The old portal is still there at `/classic`, linked from Settings. It keeps the weekly email composer, rolls from past terms, people with no login and the full activity log. Old bookmarks go to the matching new page.
+- Removing a student or tutor, deleting anything, accepting an enrolment and sending an announcement all ask first.
+- Marking an invoice paid from the portal now records the date it was paid, so income by paid date is right.
+- Tests draw every page on live-shaped data and click every button on it, in term and in the holidays. They fail if a page shows a blank or broken value, or if a page action has no backend call behind it.
+- `npm run dev:next` in `apps/admin-portal` opens the same pages on made-up data, with every hidden feature switched on, for design work.
+
+**Why:** The old portal was a set of tables, one per collection. Admins had to know where each record lived, and the daily jobs (who is away, which class needs a tutor, who owes money, which enquiry is waiting) were spread over many pages.
+
+**Status:** Live. The portal deploys to production when merged. Admins who have the old portal open see a notice that a new version is ready and get the new one when they reload. Every flow was run against staging before the merge, except the three that create a login (a new family, a new team member, accepting an enrolment): the staging service account is not allowed to create logins, so those were checked against the functions' own validation instead.
+
+**Next steps**
+- Build the backend for the hidden features and switch them on (AWP-35). Several days of work.
+- Give the staging service account permission to create logins, so the three flows above can be run there. A few minutes, once Tom approves the grant.
 
 ---
 

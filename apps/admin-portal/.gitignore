@@ -3,6 +3,7 @@ node_modules/
 
 # production
 dist/
+dist-next/
 
 # misc
 .DS_Store

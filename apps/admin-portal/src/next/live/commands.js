@@ -1,0 +1,387 @@
+// What each portal action does on the backend.
+//
+// `store.jsx` holds the actions as pure state changes, which is what the admin
+// sees straight away. Here each one gets `remote`, the calls that make it
+// real, and `touch`, the collections to read again afterwards. An action with
+// no entry here is not connected, and the page that offers it stays hidden.
+//
+// Anything with rules of its own (enrolling, invoices, tokens, accounts) goes
+// through the Cloud Function that already enforces them and writes the audit
+// log. Plain fields an admin may already edit under the Firestore rules are
+// written directly.
+import { arrayUnion } from "firebase/firestore";
+import { callFunction } from "../../backend/callable";
+import { createClass, deleteClass, updateClass } from "../../backend/classesApi";
+import { regenerateAttendanceForTerm } from "../../backend/attendanceApi";
+import { acceptEnrolment, archiveEnrolment, deleteEnrolment, unarchiveEnrolment, updateEnrolment } from "../../backend/enrolmentsApi";
+import { createDocument, deleteDocument, serverTimestamp, updateDocument } from "../../backend/firestoreWrites";
+import { backfillXeroInvoices, createInvoice, createInvoiceDraft, deleteInvoice, getInvoicePdf, updateInvoice } from "../../backend/invoicesApi";
+import { updateLead } from "../../backend/leadsApi";
+import { setParentSurveyResponseArchived } from "../../backend/parentSurveyApi";
+import { setReferralRewardApplied, setReferralStatus } from "../../backend/referralsApi";
+import { createStudent, deleteStudent, updateStudent } from "../../backend/studentsApi";
+import { createTermsForYear, updateTerm } from "../../backend/termsApi";
+import { adjustLessonTokens, createUser, deleteUser, updateUser } from "../../backend/usersApi";
+import { promoteWaitlistEntry, updateWaitlistEntryStatus } from "../../backend/waitlistApi";
+import { deleteWeeklyUpdate } from "../../backend/weeklyUpdateApi";
+import { setYear11InterestArchived, setYear11InterestStatus } from "../../backend/year11InterestApi";
+import { isoDay } from "../store.jsx";
+import { dayNameOf, dayNumber, shortDate } from "./dates";
+import { LEAD_STATUS_CODE } from "./shape";
+
+const WEEKLY = ["classes", "attendance"];
+const pad = (n) => String(n).padStart(2, "0");
+// The app shows a senior class only to students taking that course, so the class carries the course's code.
+function seniorType(name) {
+  const n = String(name || "").toLowerCase();
+  const level = /extension 2/.test(n) ? "ex2" : /extension/.test(n) ? "ex1" : /advanced/.test(n) ? "adv" : "std";
+  return `${level}${/english/.test(n) ? "eng" : "math"}${/12/.test(n) ? 12 : 11}`;
+}
+// Weekly classes run an hour. Year 11 groups run two, Extension 1 an hour and a half.
+const lengthOf = (c) => (!c.y11 ? 1 : /extension/i.test(c.name || "") ? 1.5 : 2);
+const hhmm = (hour) => `${pad(Math.floor(hour))}:${pad(Math.round((hour % 1) * 60))}`;
+const classOf = (s, id) => s.classes.find((c) => c.id === id);
+const label = (s, cid) => { const c = classOf(s, cid); return c ? `${dayNameOf(c.day)} ${c.time}` : "the class"; };
+const parentOf = (s, sid) => s.students[sid] && s.students[sid].familyId;
+
+/** The roll for a class in the week on screen. Week actions cannot run without one. */
+function roll(s, cid) {
+  const w = s.week[cid];
+  if (!w || w.missing || !w.attId) throw new Error("There is no roll for this class this week. Make the rolls in Settings first.");
+  return w;
+}
+const rollPath = (cid) => `classes/${cid}/attendance`;
+const giveToken = (s, sid, delta, reason) => { const p = parentOf(s, sid); return p ? adjustLessonTokens(p, "delta", delta, reason) : null; };
+
+const splitName = (full, surname) => {
+  const text = String(full || "").trim();
+  if (surname && text.toLowerCase().endsWith(` ${surname.toLowerCase()}`)) return { firstName: text.slice(0, -surname.length).trim(), lastName: surname };
+  const parts = text.split(/\s+/);
+  return parts.length > 1 ? { firstName: parts.slice(0, -1).join(" "), lastName: parts[parts.length - 1] } : { firstName: text, lastName: surname || "" };
+};
+
+/** "Name, 4 Dec: text", the line format a lead's single note field keeps. */
+const noteLine = (me, text) => `${me || "Admin"}, ${shortDate(new Date())}: ${String(text).replace(/\s*\n\s*/g, " ").trim()}`;
+const withLine = (existing, line) => [String(existing || "").trim(), line].filter(Boolean).join("\n").slice(-2000);
+
+function dueDate(inv) {
+  const m = /^in (\d+) days?$/.exec(String(inv.due || "").trim());
+  if (m) return new Date(Date.now() + Number(m[1]) * 86400000).toISOString();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(inv.due || "")) return new Date(`${inv.due}T12:00:00`).toISOString();
+  return inv.dueIso || new Date(Date.now() + 7 * 86400000).toISOString();
+}
+const lineItems = (lines) => lines.map((l) => ({ description: l.desc, quantity: Number(l.qty), unitAmount: Number(l.unit), lineTotal: Number(l.qty) * Number(l.unit), ...(l.studentName ? { studentName: l.studentName } : {}) }));
+function invoicePayload(s, inv) {
+  const f = s.families[inv.familyId];
+  if (!f) throw new Error("Choose a family for this invoice.");
+  if (!f.studentIds.length) throw new Error(`Add a student to the ${f.name} family before invoicing them.`);
+  const items = lineItems(inv.lines);
+  const total = Math.max(0, items.reduce((n, l) => n + l.lineTotal, 0));
+  return { parentId: f.id, parentName: f.parent, parentEmail: f.email, studentIds: inv.studentIds && inv.studentIds.length ? inv.studentIds : f.studentIds, weeks: Number(inv.weeks) || 0, amountDue: total, dueDate: dueDate(inv), lineItems: items, ...(inv.note ? { adminNotes: inv.note } : {}) };
+}
+
+/** Swap one tutor for another on a day's rolls in the week on screen. */
+// Swap one tutor for another on every roll held that day (a day number).
+async function coverDay(raw, n, from, to) {
+  const jobs = [];
+  Object.entries(raw.attendance || {}).forEach(([classId, docs]) => (docs || []).forEach((d) => {
+    if (!d.dateIso || dayNumber(d.dateIso) !== n || !(d.tutors || []).includes(from)) return;
+    jobs.push(updateDocument(rollPath(classId), d.id, { tutors: [...new Set(d.tutors.map((t) => (t === from ? to : t)))], updatedAt: serverTimestamp() }));
+  }));
+  await Promise.all(jobs);
+  return jobs.length;
+}
+const timeOffOf = (raw, uid) => { const u = (raw.users || []).find((x) => x.id === uid); return Array.isArray(u?.timeOff) ? u.timeOff : []; };
+
+function queueRemote(id, patch) {
+  return async ({ s, me }) => {
+    const q = s.queue.find((x) => x.id === id);
+    if (!q) throw new Error("That enquiry is no longer here. Refresh the page.");
+    const next = typeof patch === "function" ? patch(q) : patch;
+    const added = next.notes ? next.notes.slice(q.notes.length).map((n) => noteLine(me.name, n.text)) : [];
+    if (q.kind === "lead") {
+      let note = q.rawNote || "";
+      added.forEach((line) => { note = withLine(note, line); });
+      if (next.trial && next.trial !== q.trial) note = withLine(note, `Trial booked: ${next.trial}`);
+      if (next.outcome && next.outcome !== q.outcome) note = withLine(note, `After the trial: ${next.outcome}`);
+      const status = LEAD_STATUS_CODE[next.status || q.status] || "new";
+      await updateLead(id, { status, note });
+      return;
+    }
+    // An enrolment form.
+    if (next.status && next.status !== q.status) {
+      if (next.status === "archived") await archiveEnrolment(id);
+      else if (q.status === "archived") await unarchiveEnrolment(id);
+      if (next.status === "called" || next.status === "new") await updateDocument("enrolments", id, { contactedAt: next.status === "called" ? serverTimestamp() : null });
+    }
+    if (added.length) await updateDocument("enrolments", id, { adminNote: added.reduce((text, line) => withLine(text, line), (s.queue.find((x) => x.id === id).notes || []).map((n) => (n.by ? `${n.by}, ${n.when}: ${n.text}` : n.text)).join("\n")) });
+    const updates = {};
+    if (next.wants) updates.classes = next.wants.map((w) => { const c = classOf(s, w.classId); return { id: w.classId, day: c ? dayNameOf(c.day) : "", startTime: c ? c.startTime : "" }; });
+    if (next.student !== undefined) updates.studentFirstName = String(next.student).trim();
+    if (next.year !== undefined) updates.studentYear = `Year ${next.year}`;
+    if (next.subjects !== undefined) updates.studentSubjects = next.subjects;
+    if (next.allergies !== undefined) updates.allergies = next.allergies;
+    if (next.leave !== undefined) updates.permissionToLeave = next.leave === true;
+    if (next.carer !== undefined) Object.assign(updates, (({ firstName, lastName }) => ({ carerFirstName: firstName, carerLastName: lastName }))(splitName(next.carer, q.family)));
+    if (next.phone !== undefined) updates.carerPhone = next.phone;
+    if (next.email !== undefined) updates.carerEmail = next.email;
+    if (Object.keys(updates).length) await updateEnrolment(id, updates);
+    if (next.school !== undefined && next.school !== q.school) await updateDocument("enrolments", id, { school: next.school });
+    if (next.discount !== undefined) await updateDocument("enrolments", id, { secondHourDiscount: next.discount === true });
+  };
+}
+
+export const remotes = {
+  // ----- this week -----
+  markAway: (cid, sid) => ({ touch: [...WEEKLY, "users"], remote: async ({ s }) => {
+    const w = roll(s, cid);
+    const out = await callFunction("cancelStudentForWeek", { classId: cid, studentId: sid, attendanceDocId: w.attId });
+    if (out && out.removed) await giveToken(s, sid, 1, `Away from ${label(s, cid)}`);
+  } }),
+  undoAway: (cid, sid) => ({ touch: [...WEEKLY, "users"], remote: async ({ s }) => {
+    const w = roll(s, cid);
+    await callFunction("enrollStudentOneOff", { classId: cid, attendanceDocId: w.attId, studentId: sid });
+    const f = s.families[parentOf(s, sid)];
+    if (f && f.tokens > 0) await giveToken(s, sid, -1, `Coming to ${label(s, cid)} after all`);
+  } }),
+  addOneOff: (cid, sid, pay) => ({ touch: [...WEEKLY, "users", "drafts"], remote: async ({ s }) => {
+    const w = roll(s, cid), st = s.students[sid];
+    if (pay !== "token" && pay !== "invoice") {
+      await callFunction("rescheduleStudentToDifferentClass", { oldClassId: pay, oldAttendanceDocId: roll(s, pay).attId, newClassId: cid, newAttendanceDocId: w.attId, studentId: sid });
+      return;
+    }
+    await callFunction("enrollStudentOneOff", { classId: cid, attendanceDocId: w.attId, studentId: sid });
+    if (pay === "token") { await giveToken(s, sid, -1, `One-off lesson, ${label(s, cid)}`); return; }
+    const rate = st.year <= 6 ? 60 : 70;
+    await createInvoiceDraft(invoicePayload(s, { familyId: st.familyId, studentIds: [sid], lines: [{ desc: `${st.first}: one-off lesson, ${label(s, cid)}`, qty: 1, unit: rate, studentName: `${st.first} ${st.last}` }], note: "One-off lesson added in the portal.", due: "in 7 days" }));
+    return { msg: `${st.first} added to ${label(s, cid)} this week. A draft invoice for $${rate} is in Money` };
+  } }),
+  removeOneOff: (cid, sid) => ({ touch: WEEKLY, remote: async ({ s }) => { await callFunction("cancelStudentForWeek", { classId: cid, studentId: sid, attendanceDocId: roll(s, cid).attId }); } }),
+  cancelSession: (cid) => ({ touch: [...WEEKLY, "users"], remote: async ({ s, me }) => {
+    const w = roll(s, cid), c = classOf(s, cid);
+    const here = [...c.enrolled.filter((x) => !w.away.includes(x)), ...w.oneOff];
+    await updateDocument(rollPath(cid), w.attId, { cancelled: true, cancelledAt: serverTimestamp(), cancelledBy: me.uid, updatedAt: serverTimestamp() });
+    const families = [...new Set(here.map((sid) => parentOf(s, sid)).filter(Boolean))];
+    await Promise.all(families.map((fid) => adjustLessonTokens(fid, "delta", 1, `${label(s, cid)} cancelled`)));
+    return { msg: `${label(s, cid)} cancelled this week. ${families.length} ${families.length === 1 ? "family" : "families"} got a token. The app shows it as cancelled` };
+  } }),
+  restoreSession: (cid) => ({ touch: WEEKLY, remote: async ({ s }) => { await updateDocument(rollPath(cid), roll(s, cid).attId, { cancelled: false, updatedAt: serverTimestamp() }); } }),
+  takeOff: (cid, staff) => ({ touch: WEEKLY, remote: async ({ s }) => { const w = roll(s, cid); await updateDocument(rollPath(cid), w.attId, { tutors: w.tutors.filter((t) => t !== staff), updatedAt: serverTimestamp() }); } }),
+  putBack: (cid, staff) => ({ touch: WEEKLY, remote: async ({ s }) => { const w = roll(s, cid); await updateDocument(rollPath(cid), w.attId, { tutors: [...new Set([...w.tutors, staff])], updatedAt: serverTimestamp() }); } }),
+  addTutor: (cid, staff) => ({ touch: WEEKLY, remote: async ({ s }) => {
+    const c = classOf(s, cid), w = s.week[cid];
+    await updateClass(cid, { tutors: [...new Set([...c.tutors, staff])] });
+    if (w && !w.missing && !w.tutors.includes(staff)) await updateDocument(rollPath(cid), w.attId, { tutors: [...w.tutors, staff], updatedAt: serverTimestamp() });
+    return { msg: `${s.staff[staff].name} added to ${label(s, cid)}` };
+  } }),
+
+  // ----- enrolling -----
+  enrol: (sid, cid) => ({ touch: [...WEEKLY, "waitlist"], remote: async () => { await callFunction("enrollStudentPermanent", { classId: cid, studentId: sid }); } }),
+  unenrol: (sid, cid, reason) => ({ touch: [...WEEKLY, "students"], remote: async ({ s }) => {
+    await callFunction("unenrollStudentPermanent", { classId: cid, studentId: sid });
+    if (reason) await updateDocument("students", sid, { leftClasses: arrayUnion({ classId: cid, reason, at: new Date().toISOString(), year: s.students[sid].year || null }) });
+  } }),
+  move: (sid, from, to, week) => ({ touch: [...WEEKLY, "waitlist"], remote: async () => {
+    const m = /week (\d+)/.exec(String(week || ""));
+    await callFunction("enrollStudentPermanent", { classId: to, studentId: sid, ...(m ? { startWeek: Number(m[1]) } : {}) });
+    await callFunction("unenrollStudentPermanent", { classId: from, studentId: sid, swapToClassId: to });
+  } }),
+  saveClass: (c) => ({ optimistic: false, touch: WEEKLY, remote: async ({ s }) => {
+    const old = classOf(s, c.id);
+    const times = { day: dayNameOf(c.day), startTime: hhmm(c.hour), endTime: hhmm(c.hour + (old ? Math.max(0.5, (Number(String(old.endTime).split(":")[0]) + Number(String(old.endTime).split(":")[1] || 0) / 60) - old.hour) : lengthOf(c))) };
+    if (old) {
+      await updateClass(c.id, { ...times, capacity: c.cap, tutors: c.tutors });
+      if ((c.name || "") !== (old.name || "")) await updateDocument("classes", c.id, { name: c.name || "" });
+      return;
+    }
+    const made = await createClass({ type: c.y11 ? seniorType(c.name) : "5-10", ...times, capacity: c.cap, tutors: c.tutors, generateAttendance: true });
+    if (made && made.classId && c.name) await updateDocument("classes", made.classId, { name: c.name });
+  } }),
+  deleteClass: (id) => ({ touch: [...WEEKLY, "waitlist"], remote: async () => { await deleteClass(id, id, true); } }),
+
+  // ----- money -----
+  markPaid: (id, method) => ({ touch: ["invoices"], remote: async () => {
+    await updateInvoice(id, { status: "paid" });
+    // The day it was paid feeds the income report; the backend only stamps card payments.
+    await updateDocument("invoices", id, { paymentMethod: method, paidAt: serverTimestamp() }).catch(() => {});
+  } }),
+  saveInvoice: (inv) => ({ optimistic: false, touch: ["invoices", "drafts"], remote: async ({ s }) => {
+    const old = inv.id && s.invoices.find((i) => i.id === inv.id);
+    if (!old) { await (inv.status === "draft" ? createInvoiceDraft : createInvoice)(invoicePayload(s, inv)); return; }
+    if (old.status === "draft") {
+      if (inv.status === "draft") { await updateDocument("invoiceDrafts", old.id, { ...invoicePayload(s, inv), dueDate: new Date(dueDate(inv)), updatedAt: serverTimestamp() }); return; }
+      await createInvoice(invoicePayload(s, inv));
+      await deleteDocument("invoiceDrafts", old.id);
+      return;
+    }
+    const moved = inv.due && inv.due !== old.due && !(old.dueIso && inv.due === isoDay(old.dueIso));
+    await updateInvoice(old.id, { lineItems: lineItems(inv.lines), adminNotes: inv.note || "", ...(moved ? { dueDate: dueDate(inv) } : {}) });
+  } }),
+  sendDraft: (id) => ({ optimistic: false, touch: ["invoices", "drafts"], remote: async ({ s }) => {
+    const inv = s.invoices.find((i) => i.id === id);
+    await createInvoice(invoicePayload(s, { ...inv, due: "in 7 days" }));
+    await deleteDocument("invoiceDrafts", id);
+  } }),
+  // The tab is opened on the click itself, so the browser doesn't block it.
+  invoicePdf: (id) => {
+    const tab = window.open("", "_blank");
+    return { optimistic: false, touch: [], remote: async () => {
+      try {
+        const out = await getInvoicePdf(id);
+        if (tab) { tab.opener = null; tab.location = out.downloadUrl; } else window.location.assign(out.downloadUrl);
+      } catch (error) { if (tab) tab.close(); throw error; }
+    } };
+  },
+  deleteInvoice: (id) => ({ touch: ["invoices", "drafts"], remote: async ({ s }) => {
+    const inv = s.invoices.find((i) => i.id === id);
+    if (inv && inv.status === "draft") await deleteDocument("invoiceDrafts", id);
+    else await deleteInvoice(id, id, true);
+  } }),
+  xeroSync: (ids) => ({ optimistic: false, touch: ["invoices"], remote: async () => {
+    const out = await backfillXeroInvoices({ dryRun: false, sendEmail: false, limit: ids.length, invoiceIds: ids });
+    const failed = Number(out?.failed ?? out?.failedCount ?? 0);
+    if (failed) throw new Error(`${failed} of ${ids.length} could not be sent to Xero. Open Xero sync in the classic portal for the detail.`);
+  } }),
+  tokens: (fid, d, reason) => ({ touch: ["users"], remote: async () => { await adjustLessonTokens(fid, "delta", d, reason); } }),
+
+  // ----- people -----
+  addNote: (fid, text) => ({ touch: ["users"], remote: async ({ me }) => { await updateDocument("users", fid, { adminNotes: arrayUnion({ by: me.name, at: new Date().toISOString(), text }) }); } }),
+  checkedIn: (fid, text) => ({ touch: ["users"], remote: async ({ me }) => {
+    await updateDocument("users", fid, { checkedInAt: serverTimestamp(), ...(text ? { adminNotes: arrayUnion({ by: me.name, at: new Date().toISOString(), text }) } : {}) });
+  } }),
+  saveFamily: (f) => ({ optimistic: false, touch: ["users"], remote: async ({ s }) => {
+    const old = s.families[f.id] && s.families[f.id].hasAccount ? s.families[f.id] : null;
+    const names = splitName(f.parent, f.name);
+    const extra = { suburb: f.suburb || "", secondContact: f.parent2 && f.parent2.name ? { name: f.parent2.name, phone: f.parent2.phone || "", email: f.parent2.email || "" } : null };
+    if (old) {
+      await updateUser(old.id, { firstName: names.firstName, lastName: f.name, phone: f.phone });
+      if (!old.parent2 || !old.parent2.id) await updateDocument("users", old.id, extra);
+      else await updateDocument("users", old.id, { suburb: extra.suburb });
+      if (f.email && f.email.toLowerCase() !== old.email.toLowerCase()) return { msg: "Saved. The login email was not changed: that is done from Firebase, so the parent can still sign in" };
+      return;
+    }
+    const made = await createUser({ role: "parent", firstName: names.firstName, lastName: f.name, email: f.email, phone: f.phone, sendWelcomeEmail: true });
+    if (made && made.uid) await updateDocument("users", made.uid, extra);
+    return { id: made && made.uid };
+  } }),
+  saveStudent: (st) => ({ optimistic: false, touch: ["students", "users"], remote: async ({ s }) => {
+    const fields = { firstName: st.first, lastName: st.last, grade: `Year ${st.year}`, subjects: st.subjects };
+    if (s.students[st.id]) { await updateStudent(st.id, fields); if ((st.school || "") !== (s.students[st.id].school || "")) await updateDocument("students", st.id, { school: st.school || "" }); return; }
+    const made = await createStudent({ ...fields, parents: [st.familyId], primaryParentId: st.familyId });
+    if (made && made.studentId && st.school) await updateDocument("students", made.studentId, { school: st.school });
+  } }),
+  // The backend checks the name or email it is sent against the record, so a wrong id deletes nothing.
+  removeStudent: (id) => ({ optimistic: false, touch: [...WEEKLY, "students", "users", "waitlist"], remote: async ({ s }) => { const st = s.students[id]; await deleteStudent(id, `${st.first} ${st.last}`); } }),
+  deleteFamily: (id) => ({ optimistic: false, touch: ["users"], remote: async ({ s }) => { await deleteUser(id, s.families[id].email.trim().toLowerCase()); } }),
+  removeStaff: (id) => ({ optimistic: false, touch: [...WEEKLY, "users"], remote: async ({ s }) => { await deleteUser(id, s.staff[id].email.trim().toLowerCase()); } }),
+  saveStaff: (p) => ({ optimistic: false, touch: ["users"], remote: async ({ s }) => {
+    const extra = { staffRole: p.role, hourlyRate: Number(p.rate) || 0, availableDays: p.days || [] };
+    const old = s.staff[p.id];
+    if (old) {
+      const names = splitName(p.name, "");
+      await updateUser(old.id, { firstName: names.firstName || p.name, ...(names.lastName ? { lastName: names.lastName } : {}), phone: p.phone || "" });
+      await updateDocument("users", old.id, extra);
+      return;
+    }
+    const names = splitName(p.name, "");
+    const made = await createUser({ role: p.admin ? "admin" : "tutor", firstName: names.firstName || p.name, lastName: names.lastName || "-", email: p.email, phone: p.phone || "-", sendWelcomeEmail: true });
+    if (made && made.uid) await updateDocument("users", made.uid, extra);
+  } }),
+
+  // ----- time off -----
+  // `ahead` is how many weeks past the one on screen the day falls in.
+  addLeave: (staff, day, note, to, ahead = 0) => ({ optimistic: false, touch: ["users", "attendance"], remote: async ({ s, raw, me }) => {
+    const d = s.clock.days.find((x) => x.k === day), n = d ? d.n + 7 * ahead : null;
+    // The cover only counts once a roll has actually changed hands.
+    const swapped = to && n ? await coverDay(raw, n, staff, to) : 0;
+    const entry = { id: `lv${Date.now()}`, day: n, note: note || "", askedAt: new Date().toISOString(), by: me.name, coveredBy: swapped ? to : null };
+    await updateDocument("users", staff, { timeOff: arrayUnion(entry) });
+    const who = s.staff[staff].name, when = `${dayNameOf(day)}${ahead ? " next week" : ""}`;
+    if (to && !swapped) return { msg: `${who} is away on ${when}. There is no roll with ${who} on it that day, so no shifts were swapped` };
+    return { msg: to ? `${s.staff[to].name} is covering ${who} on ${when}. Let them both know` : `${who} is away on ${when}. Needs cover` };
+  } }),
+  coverLeave: (id, to) => ({ optimistic: false, touch: ["users", "attendance"], remote: async ({ s, raw }) => {
+    const lv = s.leave.find((l) => l.id === id);
+    const swapped = await coverDay(raw, lv.n, lv.staff, to);
+    if (!swapped) throw new Error(`There is no roll with ${s.staff[lv.staff].name} on it that day, so there are no shifts to give away.`);
+    await updateDocument("users", lv.staff, { timeOff: timeOffOf(raw, lv.staff).map((x) => (x.id === id ? { ...x, coveredBy: to } : x)) });
+    return { msg: `${s.staff[to].name} is covering ${s.staff[lv.staff].name}. Let them both know` };
+  } }),
+  undoCover: (id) => ({ optimistic: false, touch: ["users", "attendance"], remote: async ({ s, raw }) => {
+    const lv = s.leave.find((l) => l.id === id);
+    await coverDay(raw, lv.n, lv.to, lv.staff);
+    await updateDocument("users", lv.staff, { timeOff: timeOffOf(raw, lv.staff).filter((x) => x.id !== id) });
+  } }),
+  cancelLeave: (id) => ({ touch: ["users"], remote: async ({ s, raw }) => {
+    const lv = s.leave.find((l) => l.id === id);
+    await updateDocument("users", lv.staff, { timeOff: timeOffOf(raw, lv.staff).filter((x) => x.id !== id) });
+  } }),
+
+  // ----- new families -----
+  queue: (id, patch) => ({ touch: ["leads", "enrolments"], remote: queueRemote(id, patch) }),
+  closeLead: (id, reason) => ({ touch: ["leads", "enrolments"], remote: async ({ s }) => {
+    const q = s.queue.find((x) => x.id === id);
+    if (q.kind === "lead") { await updateLead(id, { status: "not_going_ahead", note: withLine(q.rawNote, `Not going ahead: ${reason}`) }); return; }
+    await archiveEnrolment(id);
+    await updateDocument("enrolments", id, { closeReason: reason });
+  } }),
+  deleteQueue: (id) => ({ touch: ["enrolments"], remote: async ({ s }) => {
+    const q = s.queue.find((x) => x.id === id);
+    if (q.kind === "lead") throw new Error("An enquiry can't be deleted. Close it as not going ahead instead.");
+    await deleteEnrolment(id, "Deleted in the portal");
+  } }),
+  acceptEnrolment: (id) => ({ optimistic: false, touch: ["enrolments", "users", "students", "classes", "attendance", "invoices", "drafts", "referrals", "audit"], remote: async () => { await acceptEnrolment(id); } }),
+  referral: (id, patch) => ({ touch: ["referrals"], remote: async ({ s }) => {
+    const r = s.referrals.find((x) => x.id === id);
+    if (patch.status && patch.status !== r.status) await setReferralStatus(id, patch.status);
+    if (patch.reward === "applied") await setReferralRewardApplied(id, true);
+    else if (r.reward === "applied" && patch.reward !== undefined) await setReferralRewardApplied(id, false);
+  } }),
+  waitOffer: (id) => ({ touch: ["waitlist", "classes"], remote: async () => { await updateWaitlistEntryStatus(id, "offered", { offerExpiresAt: new Date(Date.now() + 2 * 86400000).toISOString() }); } }),
+  waitRemove: (id) => ({ touch: ["waitlist", "classes"], remote: async () => { await updateWaitlistEntryStatus(id, "cancelled"); } }),
+  waitPromote: (id) => ({ touch: [...WEEKLY, "waitlist"], remote: async () => { await promoteWaitlistEntry(id); } }),
+  y11: (id, patch) => ({ touch: ["y11"], remote: async () => {
+    if (patch.archived !== undefined) await setYear11InterestArchived(id, patch.archived);
+    if (patch.status) await setYear11InterestStatus(id, patch.status);
+  } }),
+
+  // ----- announcements and emails -----
+  announce: (a) => ({ optimistic: false, touch: ["announcements"], remote: async () => {
+    const audience = { Everyone: "all", Parents: "parent", Tutors: "tutor", Admins: "admin" }[a.audience] || "all";
+    await callFunction("createAnnouncement", { title: a.title, body: a.body, audience });
+  } }),
+  announcement: (id, patch) => ({ touch: ["announcements"], remote: async () => { await updateDocument("announcements", id, { archived: patch.archived === true }); } }),
+  deleteEmail: (id) => ({ touch: ["blasts"], remote: async () => { await deleteWeeklyUpdate(id); } }),
+  survey: (id, patch) => (patch.archived !== undefined
+    ? { touch: ["survey"], remote: async () => { await setParentSurveyResponseArchived(id, patch.archived); } }
+    : { local: (kept) => ({ ...kept, replied: [...new Set([...(kept.replied || []), id])] }) }),
+
+  // ----- settings -----
+  saveTerm: (t) => ({ optimistic: false, touch: ["terms", "attendance"], remote: async ({ s }) => {
+    const old = s.terms.find((x) => x.id === t.id);
+    const updates = {};
+    if (t.startDate && t.startDate !== old.startDate) updates.startDate = t.startDate;
+    if (t.endDate && t.endDate !== old.endDate) updates.endDate = t.endDate;
+    if (Number(t.weeks) !== Number(old.weeks)) updates.weeksNum = Number(t.weeks);
+    if (!Object.keys(updates).length) return { msg: "Nothing changed" };
+    await updateTerm(t.id, updates);
+  } }),
+  // Creates the terms, then every class's rolls for them, so the year is ready in one step.
+  addTerms: (year, terms) => ({ optimistic: false, touch: ["terms", "attendance"], remote: async () => {
+    await createTermsForYear(year, terms.map((t) => ({ termNum: t.n, weeksNum: t.weeks, startDate: t.startDate, endDate: t.endDate })));
+    try {
+      for (const t of terms) await regenerateAttendanceForTerm({ termId: `${year}_T${t.n}`, overwrite: false });
+    } catch (error) {
+      console.error("[portal] rolls not made", error);
+      return { msg: `Terms created for ${year}. The rolls were not made: use Make the rolls on each term` };
+    }
+    return { msg: `${terms.length} ${terms.length === 1 ? "term" : "terms"} created for ${year}, with the rolls` };
+  } }),
+  createRolls: (id) => ({ optimistic: false, touch: ["attendance"], remote: async () => { await regenerateAttendanceForTerm({ termId: id, overwrite: false }); } }),
+
+  // ----- kept on this computer -----
+  dismiss: (id) => ({ local: (kept) => ({ ...kept, dismissed: [...new Set([...(kept.dismissed || []), id])] }) }),
+};
+
+/** New weekly email: the composer lives in the classic portal for now. */
+export const createEmailDraft = () => createDocument("parentEmailBlasts", { subject: "", status: "draft", blocks: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
