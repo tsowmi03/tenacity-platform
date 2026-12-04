@@ -45,6 +45,8 @@ export const isoDay = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "Austr
 export const dayMonth = (day) => new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 export const byNewest = (a, b) => (a.createdIso && b.createdIso ? b.createdIso.localeCompare(a.createdIso) : Number(b.no) - Number(a.no));
 export const rateFor = (year) => (year <= 6 ? 60 : 70);
+// A lesson's price. A Year 11 class is two hours for $130, or an hour and a half of Extension 1 for $100.
+export const classPrice = (c, year) => (c.y11 ? (/extension/i.test(c.name || "") ? 100 : 130) : rateFor(year));
 export const subjectText = (list) => (list && list.length ? list.join(" and ") : "No subject set");
 const lineSum = (lines) => lines.reduce((n, l) => n + l.qty * l.unit, 0);
 
@@ -76,12 +78,43 @@ export function termLines(s, fid, weeks, discounts = true) {
     const st = s.students[sid];
     const hours = s.classes.filter((c) => c.enrolled.includes(sid));
     if (hours.length) k += 1;
-    hours.forEach((c) => lines.push({ desc: `${st.first}: ${DAYS.find((d) => d.k === c.day).long} ${c.time}`, qty: weeks, unit: rateFor(st.year) }));
+    hours.forEach((c) => lines.push({ desc: `${st.first}: ${DAYS.find((d) => d.k === c.day).long} ${c.time}`, qty: weeks, unit: classPrice(c, st.year) }));
     if (!discounts) return;
-    if (k > 0 && hours.length) lines.push({ desc: `Sibling discount, ${st.first}`, qty: weeks * hours.length, unit: -10, discount: "sibling" });
-    else if (hours.length > 1) lines.push({ desc: `Second hour discount, ${st.first}`, qty: weeks * (hours.length - 1), unit: -10, discount: "second" });
+    // A Year 11 price already has its second hour taken off, so only the weekly hours count here.
+    const weekly = hours.filter((c) => !c.y11).length;
+    if (k > 0 && weekly) lines.push({ desc: `Sibling discount, ${st.first}`, qty: weeks * weekly, unit: -10, discount: "sibling" });
+    else if (weekly > 1) lines.push({ desc: `Second hour discount, ${st.first}`, qty: weeks * (weekly - 1), unit: -10, discount: "second" });
   });
   return lines;
+}
+/**
+ * The coming term's invoice for every family with a child in a class: the
+ * lines, with the discounts and referral rewards an admin has left ticked.
+ * The page shows these rows and the run sends exactly them.
+ */
+export function termRunRows(s, weeks) {
+  return Object.values(s.families).filter((f) => enrolmentsOf(s, f.id).length).sort((a, b) => a.name.localeCompare(b.name)).map((f) => {
+    const all = termLines(s, f.id, weeks);
+    const full = all.filter((l) => l.unit > 0).reduce((n, l) => n + l.qty * l.unit, 0);
+    const disc = all.filter((l) => l.unit < 0);
+    const off = disc.reduce((n, l) => n - l.qty * l.unit, 0);
+    const useDisc = off > 0 && !s.run.skip.includes(`disc-${f.id}`);
+    // A reward only comes off while there is something left to take it from.
+    const owed = rewardsOwed(s, f.id).slice(0, Math.max(0, Math.floor((full - (useDisc ? off : 0)) / 100)));
+    const ref = owed.length * 100;
+    const useRef = ref > 0 && !s.run.skip.includes(`ref-${f.id}`);
+    const lines = [...all.filter((l) => l.unit > 0 || useDisc), ...(useRef ? [{ desc: owed.length === 1 ? "Referral reward" : `Referral rewards (${owed.length})`, qty: owed.length, unit: -100 }] : [])];
+    const amount = full - (useDisc ? off : 0) - (useRef ? ref : 0);
+    // An invoice goes to a parent's login. A family without one is invoiced by hand.
+    const ready = f.hasAccount !== false && Boolean(f.email);
+    return {
+      f, n: enrolmentsOf(s, f.id).length, off, ref, useDisc, useRef, lines, referralIds: useRef ? owed.map((r) => r.id) : [],
+      label: disc.some((l) => l.discount === "sibling") ? "Sibling" : "Second hour", amount, ready,
+      // Rewards that cover the whole term still make an invoice, for $0, so the rewards are used up.
+      covered: useRef && full > 0 && amount === 0,
+      send: ready && (amount > 0 || (useRef && full > 0 && amount === 0)),
+    };
+  });
 }
 export const termAmount = (s, fid, weeks, discounts = true) => lineSum(termLines(s, fid, weeks, discounts));
 export const owing = (s, fid) => s.invoices.filter((i) => i.familyId === fid && (i.status === "unpaid" || i.status === "overdue")).reduce((n, i) => n + i.amount, 0);
@@ -162,20 +195,25 @@ export function seatMatches(s, c) {
 }
 // ---------- is everything working ----------
 export function health(s) {
+  // Each line is a check the portal can make from its own records, so none of it is assumed.
   const open = (i) => i.status === "unpaid" || i.status === "overdue";
   const mail = s.queue.filter((q) => q.emailFailed && q.status === "new");
-  const cards = s.invoices.filter((i) => open(i) && i.pay && i.pay.failed);
   const xero = s.invoices.filter((i) => open(i) && i.xero !== "synced");
+  const sent = s.emails.find((e) => e.status === "sent"), stuck = s.emails.find((e) => e.status === "sending" || e.status === "failed");
+  const missed = sent ? Math.max(0, (sent.recipients ?? 0) - (sent.delivered ?? 0)) : 0;
+  const inTerm = s.clock ? Boolean(s.clock.week) : CAL.inTerm;
+  const rolls = inTerm ? s.classes.filter((c) => s.week[c.id] && s.week[c.id].missing) : [];
+  const unusable = s.mail ? s.mail.unusable : 0;
+  const cards = s.invoices.filter((i) => open(i) && i.pay && i.pay.failed);
   return [
-    { id: "enquiry", name: "Website enquiry form", ok: !mail.length, text: mail.length ? `${mail.length === 1 ? "An enquiry was" : `${mail.length} enquiries were`} saved, but the email never arrived` : "Every enquiry this week was saved and emailed", go: mail.length ? `/new/${mail[0].id}` : null, label: "Open the enquiry" },
-    { id: "register", name: "Website registration form", ok: true, text: "2 forms sent this week and both arrived" },
-    { id: "cards", name: "Card payments", ok: !cards.length, text: cards.length ? `${cards.reduce((n, i) => n + i.pay.failed, 0)} card payments failed for the ${cards.map((i) => s.families[i.familyId].name).join(" and ")} family` : "No card payment has failed this week", go: cards.length ? "/money" : null, label: "Open Money" },
+    { id: "enquiry", name: "Website enquiry form", ok: !mail.length, text: mail.length ? `${mail.length === 1 ? "An enquiry was" : `${mail.length} enquiries were`} saved, but the email about it never arrived` : "No open enquiry is missing its email", go: mail.length ? `/new/${mail[0].id}` : null, label: "Open the enquiry" },
     { id: "xero", name: "Xero", ok: !xero.length, text: xero.length ? `${xero.length} unpaid ${xero.length === 1 ? "invoice is" : "invoices are"} not in Xero` : "Every unpaid invoice is in Xero", go: xero.length ? "/money" : null, label: "Open Money" },
-    { id: "app", name: "The app", ok: true, text: "No crashes in the last 7 days" },
-    { id: "push", name: "Notifications", ok: true, text: "This morning's 9am reminders were delivered" },
-    { id: "email", name: "Emails to parents", ok: true, text: "The last weekly email reached every parent" },
-    { id: "jobs", name: "Daily jobs", ok: true, text: "9am reminders ran today. Tutor shifts go out at 10am" },
-  ];
+    { id: "email", name: "Emails to parents", ok: !stuck && !missed, text: stuck ? `"${stuck.subject || "An email"}" did not finish sending` : !sent ? "No email has been sent to parents yet" : missed ? `The last email missed ${missed} of ${sent.recipients} parents` : `The last email reached all ${sent.recipients} parents`, go: stuck || missed ? "/announcements" : null, label: "Open Announcements" },
+    unusable > 0 && { id: "addresses", name: "Parent email addresses", ok: false, text: `${unusable} ${unusable === 1 ? "parent has" : "parents have"} no email address that works, so emails to parents miss them`, go: "/families", label: "Open Families" },
+    inTerm && { id: "rolls", name: "This week's rolls", ok: !rolls.length, text: rolls.length ? `${rolls.length} ${rolls.length === 1 ? "class has" : "classes have"} no roll this week, so tutors can't mark it` : "Every class has its roll for this week", go: rolls.length ? "/settings" : null, label: "Add the missing rolls" },
+    { id: "terms", name: "Next term", ok: Boolean(s.run.termId), text: s.run.termId ? `${CAL.nextTermFull} has its dates` : "There is no term after this one. Add next year's terms so its rolls and invoices can be made", go: s.run.termId ? null : "/settings", label: "Open Terms" },
+    s.can.payHints && { id: "cards", name: "Card payments", ok: !cards.length, text: cards.length ? `${cards.reduce((n, i) => n + i.pay.failed, 0)} card payments failed for the ${cards.map((i) => s.families[i.familyId].name).join(" and ")} family` : "No card payment has failed on an unpaid invoice", go: cards.length ? "/money" : null, label: "Open Money" },
+  ].filter(Boolean);
 }
 // Sample website and enquiry figures for this term (the real ones come from analytics).
 export const FUNNEL = {
@@ -317,11 +355,21 @@ const local = {
   dismiss: (id) => (s) => ({ ...s, dismissed: [...s.dismissed, id] }),
   runSkip: (key) => (s) => ({ ...s, run: { ...s.run, skip: s.run.skip.includes(key) ? s.run.skip.filter((x) => x !== key) : [...s.run.skip, key] } }),
   sendTermRun: () => (s) => log({ ...s, run: { ...s.run, sent: true }, referrals: s.referrals.map((r) => (r.status === "successful" && r.reward === "owed" && !s.run.skip.includes(`ref-${r.by}`) ? { ...r, reward: "applied" } : r)) }, "Term 2 invoices sent to every family."),
-  payWeek: () => (s) => ({ ...s, weekPaid: true }),
+  // `which` is "last" for the week just taught, once the roster has moved on to next week.
+  payWeek: (which) => (s) => (which === "last" ? { ...s, lastWeek: s.lastWeek && { ...s.lastWeek, paid: true } } : { ...s, weekPaid: true }),
+  unpayWeek: (which) => (s) => (which === "last" ? { ...s, lastWeek: s.lastWeek && { ...s.lastWeek, paid: false } } : { ...s, weekPaid: false }),
+  remindTokens: () => (s) => s,
   announce: (a) => (s) => ({ ...s, announcements: [{ id: `a${s.announcements.length + 1}`, when: "Just now", opened: 0, archived: false, ...a }, ...s.announcements] }),
   announcement: (id, patch) => (s) => mapList(s, "announcements", id, patch),
   saveEmail: (e) => (s) => (s.emails.some((x) => x.id === e.id) ? mapList(s, "emails", e.id, { ...e, edited: "Just now" }) : { ...s, emails: [{ ...e, edited: "Just now" }, ...s.emails] }),
-  sendEmail: (id) => (s) => log(mapList(s, "emails", id, { status: "sent", when: "Just now", recipients: Object.keys(s.families).length, delivered: Object.keys(s.families).length }), "Email sent to every parent."),
+  // A new draft: empty, or a sent email's layout without its subject and its announcements.
+  newEmail: (id, from) => (s) => {
+    const src = from && s.emails.find((e) => e.id === from);
+    return { ...s, emails: [{ ...(src ? { ...src, subject: "", blocks: src.blocks.filter((b) => b.type !== "announcement") } : {}), id, status: "draft", edited: "Just now", when: undefined, recipients: undefined, delivered: undefined, failed: undefined }, ...s.emails] };
+  },
+  previewEmail: (e, save = true) => (s) => (save ? local.saveEmail(e)(s) : s),
+  testEmail: (e) => (s) => local.saveEmail(e)(s),
+  sendEmail: (e) => (s) => log(mapList(local.saveEmail(e)(s), "emails", e.id, { status: "sent", when: "Just now", recipients: Object.keys(s.families).length, delivered: Object.keys(s.families).length }), "Email sent to every parent."),
   deleteEmail: (id) => (s) => ({ ...s, emails: s.emails.filter((e) => e.id !== id) }),
   y11: (id, patch) => (s) => mapList(s, "y11", id, patch),
   survey: (id, patch) => (s) => mapList(s, "survey", id, patch),

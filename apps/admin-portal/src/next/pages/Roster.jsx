@@ -173,7 +173,11 @@ export default function Roster() {
             {CAL.inTerm && <div className="li"><span className="grow" style={{ fontWeight: 600 }}>Total</span><span className="num" style={{ fontSize: 22 }}>{money(wages)}</span></div>}
             {CAL.inTerm && <div className="card-foot">
               <LinkBtn onClick={paySheet}>Download pay sheet</LinkBtn>
-              {s.can.payWeek && <Btn tone="primary" disabled={s.weekPaid} onClick={() => act(A.payWeek(), "Week marked as paid. Payslips sent")}>{s.weekPaid ? "Paid" : "Mark week paid"}</Btn>}
+              {s.can.payWeek && (s.weekPaid ? <LinkBtn onClick={() => act(A.unpayWeek(), "Week is no longer marked as paid")}>Undo paid</LinkBtn> : <Btn tone="primary" disabled={!wages} onClick={() => act(A.payWeek(), "Week marked as paid")}>Mark week paid</Btn>)}
+            </div>}
+            {s.can.payWeek && s.lastWeek && <div className="card-foot">
+              <span className="muted tiny">Last week, from the rolls: {money(s.lastWeek.total)} for {s.lastWeek.lines.length} {s.lastWeek.lines.length === 1 ? "person" : "people"}</span>
+              {s.lastWeek.paid ? <span className="row" style={{ gap: 10 }}><Status tone="green">Paid</Status><LinkBtn onClick={() => act(A.unpayWeek("last"), "Last week is no longer marked as paid")}>Undo paid</LinkBtn></span> : <Btn size="sm" onClick={() => act(A.payWeek("last"), "Last week marked as paid")}>Mark last week paid</Btn>}
             </div>}
           </div>
           <div className="section-head" style={{ marginTop: 24 }}><h2 className="h2">Tutor feedback</h2></div>

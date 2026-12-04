@@ -4,6 +4,7 @@
 // this is where the portal's reading of the data is tested. Nothing here
 // writes, and nothing invents a value Firestore does not have: a figure the
 // backend cannot supply yet is left `undefined` and the page hides it.
+import { recipientSummary } from "../../pages/weeklyUpdateDigest";
 import { referralSourceLabel } from "../../backend/referralSources";
 import { courseLabel, preferredDayLabel } from "../../backend/year11Courses";
 import { ALL_STATEMENTS, APP_USAGE_OPTIONS, appUsageLabel, studentYearLabel, subjectLabel } from "../../backend/parentSurvey";
@@ -17,6 +18,44 @@ const dayMonth = (iso) => { if (!iso) return ""; const p = sydney(iso); return `
 const HEAD = "Head Tutor", TUTOR = "Tutor";
 const toIso = (v) => (v && typeof v.toDate === "function" ? v.toDate().toISOString() : v);
 const isoDay = (iso) => { if (!iso) return ""; const p = sydney(iso); return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`; };
+
+const isoOfDay = (n) => new Date(n * 86400000).toISOString().slice(0, 10);
+const clockHours = (hhmm) => { const [h, m] = String(hhmm || "").split(":").map(Number); return Number.isFinite(h) ? h + (m || 0) / 60 : null; };
+const hoursOf = (c) => { const from = clockHours(c.startTime), to = clockHours(c.endTime); return from !== null && to !== null && to > from ? to - from : 1; };
+
+/**
+ * Whether the week on screen has been marked as paid, and the week before it.
+ * After the last class of a week the roster moves on to next week, so the
+ * week just taught is paid from here: its hours come from the rolls, which
+ * hold who really took each class.
+ */
+function payWeeksOf(raw, clock, classes, attendance, staff, now) {
+  const paid = (start) => list(raw.payWeeks).find((w) => w.id === start) || null;
+  const start = isoOfDay(clock.monday), doc = paid(start);
+  const out = { weekPaid: Boolean(doc), payWeek: { start, paidOn: doc && doc.paidAtIso ? shortDate(doc.paidAtIso, now) : "" }, lastWeek: null };
+  if (!clock.viewingNextWeek) return out;
+  const from = clock.monday - 7, hours = {};
+  classes.forEach((c) => list(attendance[c.id]).forEach((d) => {
+    const n = d.dateIso ? dayNumber(d.dateIso) : null;
+    if (n === null || n < from || n >= clock.monday || d.cancelled === true) return;
+    list(d.tutors).filter((id) => staff[id]).forEach((id) => { hours[id] = (hours[id] || 0) + hoursOf(c); });
+  }));
+  const lines = Object.keys(hours).sort().map((id) => ({ staffId: id, name: staff[id].name, role: staff[id].role, hours: hours[id], rate: staff[id].rate, amount: Math.round(hours[id] * staff[id].rate * 100) / 100 }));
+  if (!lines.length) return out;
+  const before = paid(isoOfDay(from));
+  out.lastWeek = { start: isoOfDay(from), lines, total: Math.round(lines.reduce((n, l) => n + l.amount, 0) * 100) / 100, paid: Boolean(before) };
+  return out;
+}
+
+/** The term the invoice run is for: the next one in term time, the coming one in the holidays. */
+function runOf(raw, clock) {
+  const next = clock.inTerm ? clock.nextTerm : clock.term;
+  const sent = list(raw.invoices).filter((i) => next && i.termRun === true && i.termId === next.id);
+  return {
+    termId: next ? next.id : null, due: next ? next.startDateIso || null : null, skip: list(raw.runSkip),
+    sent: Boolean(next && next.invoicesGeneratedAt), count: sent.length, total: sent.reduce((n, i) => n + (Number(i.amountDue) || 0), 0),
+  };
+}
 
 /** A class whose type marks it as a senior group sits outside the weekly Years 5 to 10 seats. */
 const isSenior = (c) => /1[12]/.test(String(c.type || "")) || c.y11 === true;
@@ -212,6 +251,7 @@ const SAY = {
   "class.update": (who, x) => `${who} edited ${x.cls}.`,
   "class.delete": (who, x) => `${who} deleted ${x.cls}.`,
   "enrolment.accept": (who, x) => `${who} accepted the enrolment for ${x.target || "a student"}.`,
+  "enrolment.unarchive": (who, x) => `${who} reopened the enrolment for ${x.target || "a student"}.`,
   "enrolment.archive": (who, x) => `${who} archived the enrolment for ${x.target || "a student"}.`,
   "user.adjust_lesson_tokens": (who, x) => `${who} changed the tokens for ${x.target || "a family"}.`,
   "user.create": (who, x) => `${who} added ${x.target || "an account"}.`,
@@ -223,6 +263,26 @@ const SAY = {
   "invoiceDraft.create": (who, x) => `${who} started a draft invoice${x.name ? ` for ${x.name}` : ""}.`,
   "invoice.xero.backfill": (who) => `${who} sent invoices to Xero.`,
   "parent.create": (who, x) => `${who} added ${x.target || "a parent"}.`,
+  "enrolment.contacted": (who, x) => `${who} phoned about the enrolment for ${x.target || "a student"}.`,
+  "enrolment.note": (who, x) => `${who} added a note to the enrolment for ${x.target || "a student"}.`,
+  "roster.take_off": (who, x) => `${who} took ${x.staff || "a tutor"} off ${x.cls} for the week.`,
+  "roster.put_back": (who, x) => `${who} put ${x.staff || "a tutor"} back on ${x.cls}.`,
+  "staff.time_off_add": (who, x) => `${who} marked ${x.target || "a tutor"} away${x.day ? ` on ${x.day}` : ""}${x.cover ? `, with ${x.cover} covering` : ""}.`,
+  "staff.time_off_cover": (who, x) => `${who} put ${x.cover || "a tutor"} on to cover ${x.target || "a tutor"}${x.day ? ` on ${x.day}` : ""}.`,
+  "staff.time_off_remove": (who, x) => `${who} removed ${x.target ? `${x.target}'s` : "a tutor's"} time off${x.day ? ` on ${x.day}` : ""}.`,
+  "family.note": (who, x) => `${who} added a note on the ${x.target || "a"} family.`,
+  "family.check_in": (who, x) => `${who} checked in with the ${x.target || "a"} family.`,
+  "announcement.archive": (who, x) => `${who} archived the announcement${x.target ? ` "${x.target}"` : ""}.`,
+  "announcement.restore": (who, x) => `${who} published the announcement${x.target ? ` "${x.target}"` : ""} again.`,
+  "invoice.remind": (who, x) => `${who} sent an invoice reminder${x.name ? ` to ${x.name}` : ""}.`,
+  "invoice.term_run": (who, x) => `${who} sent the ${x.target || "term"} invoices${x.count ? ` to ${x.count} ${x.count === 1 ? "family" : "families"}` : ""}.`,
+  "user.token_reminder": (who, x) => `${who} reminded ${x.target || "families"} to use their tokens.`,
+  "student.feedback_reminder": (who, x) => `${who} reminded ${x.count === 1 ? "a tutor" : "tutors"} to write feedback${x.target ? ` for ${x.target}${x.more ? ` and ${x.more} more` : ""}` : ""}.`,
+  "waitlist.add": (who, x) => `${who} put ${x.student || x.studentName || "a student"} on the waitlist for ${x.cls}.`,
+  "attendance.cancel_notice": (who, x) => `${who} told families and tutors that ${x.cls} is cancelled.`,
+  "attendance.restore_notice": (who, x) => `${who} told families and tutors that ${x.cls} is back on.`,
+  "pay.week_paid": (who, x) => `${who} marked the ${x.week || "week"} as paid${x.total ? ` (${x.total})` : ""}.`,
+  "pay.week_unpaid": (who, x) => `${who} undid the paid mark on the ${x.week || "week"}.`,
   "enrolment.update": (who, x) => `${who} edited the enrolment for ${x.target || "a student"}.`,
   "enrolment.delete": (who, x) => `${who} deleted the enrolment for ${x.target || "a student"}.`,
   "enrolment.purge": (who, x) => `${who} deleted the enrolment for ${x.target || "a student"} for good.`,
@@ -332,16 +392,18 @@ export function shape(raw, nowValue = new Date()) {
   const ROLE = { parent: "Parent", tutor: "Tutor", admin: "Admin" };
   const sentTo = (code) => users.filter((u) => ROLE[u.role] && (!code || code === "all" || u.role === code));
   const reach = { Everyone: sentTo("all").length, Parents: sentTo("parent").length, Tutors: sentTo("tutor").length };
+  // An announcement that also went out as an email on its own.
+  const emailed = new Set(list(raw.blasts).filter((b) => b.status === "sent" && list(b.blocks).length === 1 && list(b.announcementIds).length === 1).map((b) => b.announcementIds[0]));
   const announcements = list(raw.announcements).map((a) => {
     const people = sentTo(a.audience).map((u) => ({ id: u.id, name: u.displayName || u.firstName || "No name", role: ROLE[u.role], opened: list(u.readAnnouncements).includes(a.id) })).sort((x, y) => x.name.localeCompare(y.name));
     return {
-      id: a.id, title: a.title, body: a.body, audience: AUDIENCE[a.audience] || "Everyone", audienceCode: a.audience, via: "App", when: shortDate(a.createdAtIso, now),
+      id: a.id, title: a.title, body: a.body, audience: AUDIENCE[a.audience] || "Everyone", audienceCode: a.audience, via: emailed.has(a.id) ? "App and email" : "App", when: shortDate(a.createdAtIso, now),
       people, opened: people.filter((p) => p.opened).length, of: people.length, archived: a.archived,
     };
   });
 
   const emails = list(raw.blasts).map((b) => ({
-    id: b.id, status: b.status === "sending" ? "sending" : b.status, subject: b.subject || "No subject yet", preview: b.preheader || "", headline: b.masthead?.title || "",
+    id: b.id, status: b.status, subject: b.subject || "", preheader: b.preheader || "", masthead: b.masthead, cta: b.cta,
     edited: relativeTime(b.updatedAtIso || b.createdAtIso, now), when: b.sentAtIso ? relativeTime(b.sentAtIso, now) : "",
     recipients: b.recipientCount, delivered: b.successCount, failed: b.failureCount, blocks: b.blocks,
   }));
@@ -375,7 +437,9 @@ export function shape(raw, nowValue = new Date()) {
     const p = a.payloadSummary || {};
     const st = p.studentId && students[p.studentId];
     const say = SAY[a.action];
-    const x = { name: p.parentName || "", amount: dollars(p.amountDue), student: st ? `${st.first} ${st.last}` : "", cls: classFromAudit(p.className || (a.targetType === "class" ? a.targetName : "")), target: a.targetName || "" };
+    const x = { name: p.parentName || "", amount: dollars(p.amountDue), student: st ? `${st.first} ${st.last}` : "", cls: classFromAudit(p.className || (a.targetType === "class" || a.targetType === "attendance" ? a.targetName : "")), target: a.targetName || "",
+      staff: p.staffName || "", cover: p.coverName || "", day: p.day || "", studentName: p.studentName || "", total: dollars(p.total), week: a.targetType === "payWeek" ? `week of ${dayMonth(a.targetId)}` : "",
+      count: p.tutors || p.created || 0, more: p.students > 1 ? p.students - 1 : 0 };
     const parentId = p.parentId || (a.targetType === "user" ? a.targetId : actor && actor.role === "parent" ? actor.id : null);
     const day = relativeDay(a.createdAtIso, now);
     return { id: a.id, when: day === "Today" ? relativeTime(a.createdAtIso, now).replace("Today ", "") : day, atIso: a.createdAtIso, who, role: a.actorRole || "", text: say ? say(who, x) : `${who}: ${String(a.action || "change").replace(/[._]/g, " ")}${a.targetName ? `, ${a.targetName}` : ""}.`, action: a.action, familyId: (st && st.familyId) || familyOfParent[parentId] || null, before: flat(a.before), after: flat(a.after) };
@@ -396,12 +460,12 @@ export function shape(raw, nowValue = new Date()) {
     clock, me: raw.me || null,
     families, students, classes, staff, invoices, week, rolls, waitlist,
     queue: queueFrom(list(raw.leads), list(raw.enrolments), familyOfParent, referralsRaw, now, new Set(classes.map((c) => c.id))),
-    referrals, y11, announcements, reach, emails, survey, surveyMeta: { statements: ALL_STATEMENTS.map((q) => q.text), uses: APP_USAGE_OPTIONS.map((o) => o.label) }, terms: termRows, activity,
+    referrals, y11, announcements, reach, emails, mail: recipientSummary(users), survey, surveyMeta: { statements: ALL_STATEMENTS.map((q) => q.text), uses: APP_USAGE_OPTIONS.map((o) => o.label) }, terms: termRows, activity,
     // Kept by the features that arrive with the ops backend. Empty until then.
     leave, left, dismissed: list(raw.dismissed),
     // Days still to come that have a roll, as day numbers: where time off can be booked.
     rollDays: [...new Set(Object.values(attendance).flatMap((docs) => list(docs).filter((d) => d.dateIso && d.cancelled !== true).map((d) => dayNumber(d.dateIso))))].filter((n) => n >= clock.today),
-    run: { sent: Boolean(clock.nextTerm && clock.nextTerm.invoicesGeneratedAt), skip: list(raw.runSkip) }, weekPaid: raw.weekPaid === true,
+    run: runOf(raw, clock), ...payWeeksOf(raw, clock, classes, attendance, staff, now),
     can: raw.can || {},
   };
 }

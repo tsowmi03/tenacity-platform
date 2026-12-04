@@ -143,7 +143,7 @@ function Health() {
   const bad = list.filter((h) => !h.ok);
   return (
     <div className="stack-sm" style={{ maxWidth: 820 }}>
-      <div className={`note ${bad.length ? "warn" : ""}`}>{bad.length ? `${bad.length} ${bad.length === 1 ? "thing needs" : "things need"} a look. The rest is working.` : "Everything is working."} Checked a minute ago.</div>
+      <div className={`note ${bad.length ? "warn" : ""}`}>{bad.length ? `${bad.length} ${bad.length === 1 ? "thing needs" : "things need"} a look. The rest is working.` : "Everything checked here is working."}</div>
       <section className="card">
         {[...bad, ...list.filter((h) => h.ok)].map((h) => (
           <div key={h.id} className="li wrap">
@@ -153,7 +153,7 @@ function Health() {
           </div>
         ))}
       </section>
-      <p className="muted tiny">If the enquiry form or a payment breaks, Tom is also emailed within the hour.</p>
+      <p className="muted tiny">These are the checks the portal can make from its own records, as of when this page loaded.</p>
     </div>
   );
 }
@@ -215,7 +215,7 @@ export default function Settings({ theme, setTheme }) {
           <div className="li"><span className="grow">Look<br /><span className="muted tiny">Saved on this computer.</span></span><Seg value={theme} onChange={setTheme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} /></div>
           {sample && <div className="li"><span className="grow">Sample data<br /><span className="muted tiny">Made-up families. Nothing is saved or sent.</span></span><Btn onClick={reset}>Reset</Btn></div>}
           {!sample && <div className="li"><span className="grow">Fresh data<br /><span className="muted tiny">The portal reads again when you come back to this tab. Use this if another admin has just changed something.</span></span><Btn onClick={refresh}>Read again</Btn></div>}
-          {!sample && <div className="li"><span className="grow">The classic portal<br /><span className="muted tiny">The portal this one replaced. It keeps the weekly email composer, the full activity log and old rolls.</span></span><a className="btn" href="/classic/">Open it</a></div>}
+          {!sample && <div className="li"><span className="grow">The classic portal<br /><span className="muted tiny">The portal this one replaced. It keeps the full activity log and old rolls.</span></span><a className="btn" href="/classic/">Open it</a></div>}
           {!sample && <div className="li"><span className="grow">Signed in as {me ? me.email : ""}</span><Btn onClick={signOut}>Sign out</Btn></div>}
         </div>
       )}

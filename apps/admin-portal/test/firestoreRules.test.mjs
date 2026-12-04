@@ -1017,6 +1017,18 @@ describe("firestore rules", () => {
     );
   });
 
+  it("lets admins read pay weeks, and nobody write one", async () => {
+    const adminDb = authedDb("admin-1", "admin");
+
+    await assertSucceeds(getDocs(collection(adminDb, "payWeeks")));
+    await assertSucceeds(getDoc(doc(adminDb, "payWeeks", "2030-03-11")));
+    // Only adminMarkPayWeekPaid writes them, through the admin SDK.
+    await assertFails(setDoc(doc(adminDb, "payWeeks", "2030-03-11"), { total: 1 }));
+    await assertFails(deleteDoc(doc(adminDb, "payWeeks", "2030-03-11")));
+    await assertFails(getDoc(doc(authedDb("tutor-1", "tutor"), "payWeeks", "2030-03-11")));
+    await assertFails(getDoc(doc(authedDb("parent-1", "parent"), "payWeeks", "2030-03-11")));
+  });
+
   it("lets admins read leads and set a status and note, and nothing else", async () => {
     const adminDb = authedDb("admin-1", "admin");
 

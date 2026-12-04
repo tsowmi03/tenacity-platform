@@ -18,18 +18,54 @@ import { createDocument, deleteDocument, serverTimestamp, updateDocument } from 
 import { backfillXeroInvoices, createInvoice, createInvoiceDraft, deleteInvoice, getInvoicePdf, updateInvoice } from "../../backend/invoicesApi";
 import { updateLead } from "../../backend/leadsApi";
 import { setParentSurveyResponseArchived } from "../../backend/parentSurveyApi";
+import { adminJoinWaitlist, runTermInvoices, markPayWeekPaid, notifySessionChange, notifyShiftCover, nudgeTutorFeedback, remindTokenHolders, sendInvoiceReminders } from "../../backend/portalApi";
 import { setReferralRewardApplied, setReferralStatus } from "../../backend/referralsApi";
 import { createStudent, deleteStudent, updateStudent } from "../../backend/studentsApi";
 import { createTermsForYear, updateTerm } from "../../backend/termsApi";
 import { adjustLessonTokens, createUser, deleteUser, updateUser } from "../../backend/usersApi";
 import { promoteWaitlistEntry, updateWaitlistEntryStatus } from "../../backend/waitlistApi";
-import { deleteWeeklyUpdate } from "../../backend/weeklyUpdateApi";
+import { createWeeklyUpdate, deleteWeeklyUpdate, duplicateWeeklyUpdate, previewWeeklyUpdate, saveWeeklyUpdate, sendWeeklyUpdate, sendWeeklyUpdateTest } from "../../backend/weeklyUpdateApi";
+import { DEFAULT_CTA, DEFAULT_MASTHEAD_EYEBROW, newBlock } from "../../backend/weeklyUpdateBlocks";
 import { setYear11InterestArchived, setYear11InterestStatus } from "../../backend/year11InterestApi";
-import { isoDay } from "../store.jsx";
-import { dayNameOf, dayNumber, shortDate } from "./dates";
+import { CAL, isoDay, staffHours, termRunRows } from "../store.jsx";
+import { dayNameOf, dayNumber, dayParts, shortDate } from "./dates";
 import { LEAD_STATUS_CODE } from "./shape";
 
 const WEEKLY = ["classes", "attendance"];
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const andList = (names) => (names.length <= 1 ? names[0] || "" : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+const cents = (n) => Math.round(n * 100) / 100;
+
+/** Tell the families and tutors of a session what happened to it, and say who could not be reached. */
+async function tellSession(s, cid, kind, tokenGiven) {
+  if (!s.can.sessionNotify) return "";
+  try {
+    const out = await notifySessionChange({ classId: cid, attendanceId: s.week[cid].attId, kind, tokenGiven });
+    const told = out.families.filter((f) => f.push || f.email).length + out.tutors.filter((t) => t.push).length;
+    if (!out.missed.length) return told ? " Everyone was told" : "";
+    return ` ${told ? `${count(told, "person was", "people were")} told. ` : ""}Could not reach ${andList(out.missed)}, so let them know`;
+  } catch (error) {
+    console.error("[portal] session notice failed", error);
+    return " The messages did not go out, so let the families and tutors know";
+  }
+}
+
+/** Tell two tutors about a cover. Says who still needs telling. */
+async function tellCover(s, away, cover, n) {
+  const both = `${s.staff[cover].name} and ${s.staff[away].name}`;
+  if (!s.can.sessionNotify) return `Let ${both} know`;
+  try {
+    const d = dayParts(n);
+    const out = await notifyShiftCover({ awayUid: away, coverUid: cover, day: `${d.long} ${d.d} ${d.month}` });
+    if (out.coverTold && out.awayTold) return "Both were told in the app";
+    if (out.coverTold) return `${s.staff[cover].name} was told in the app. Let ${s.staff[away].name} know`;
+    if (out.awayTold) return `${s.staff[away].name} was told in the app. Let ${s.staff[cover].name} know`;
+    return `Neither has the app on a phone, so let ${both} know`;
+  } catch (error) {
+    console.error("[portal] cover notice failed", error);
+    return `The messages did not go out, so let ${both} know`;
+  }
+}
 const pad = (n) => String(n).padStart(2, "0");
 // The app shows a senior class only to students taking that course, so the class carries the course's code.
 function seniorType(name) {
@@ -81,6 +117,13 @@ function invoicePayload(s, inv) {
 }
 
 /** Swap one tutor for another on a day's rolls in the week on screen. */
+// A line in the activity feed for a change the portal writes straight to a
+// document. A change the backend makes records its own. Never holds the change up.
+const record = (action, targetType, targetId, targetName, payloadSummary) => Promise.resolve()
+  .then(() => callFunction("recordAuditEvent", { action, targetType, targetId: String(targetId), ...(targetName ? { targetName } : {}), ...(payloadSummary ? { payloadSummary } : {}) }))
+  .catch((error) => { console.error("[portal] activity not recorded", error); });
+const dateOf = (n) => { const d = dayParts(n); return `${d.long} ${d.d} ${d.month}`; };
+
 // Swap one tutor for another on every roll held that day (a day number).
 async function coverDay(raw, n, from, to) {
   const jobs = [];
@@ -113,7 +156,9 @@ function queueRemote(id, patch) {
       if (next.status === "archived") await archiveEnrolment(id);
       else if (q.status === "archived") await unarchiveEnrolment(id);
       if (next.status === "called" || next.status === "new") await updateDocument("enrolments", id, { contactedAt: next.status === "called" ? serverTimestamp() : null });
+      if (next.status === "called") await record("enrolment.contacted", "enrolment", id, q.student || q.family);
     }
+    if (added.length) await record("enrolment.note", "enrolment", id, q.student || q.family);
     if (added.length) await updateDocument("enrolments", id, { adminNote: added.reduce((text, line) => withLine(text, line), (s.queue.find((x) => x.id === id).notes || []).map((n) => (n.by ? `${n.by}, ${n.when}: ${n.text}` : n.text)).join("\n")) });
     const updates = {};
     if (next.wants) updates.classes = next.wants.map((w) => { const c = classOf(s, w.classId); return { id: w.classId, day: c ? dayNameOf(c.day) : "", startTime: c ? c.startTime : "" }; });
@@ -166,11 +211,24 @@ export const remotes = {
     await updateDocument(rollPath(cid), w.attId, { cancelled: true, cancelledAt: serverTimestamp(), cancelledBy: me.uid, updatedAt: serverTimestamp() });
     const families = [...new Set(here.map((sid) => parentOf(s, sid)).filter(Boolean))];
     await Promise.all(families.map((fid) => adjustLessonTokens(fid, "delta", 1, `${label(s, cid)} cancelled`)));
-    return { msg: `${label(s, cid)} cancelled this week. ${families.length} ${families.length === 1 ? "family" : "families"} got a token. The app shows it as cancelled` };
+    const told = await tellSession(s, cid, "cancelled", families.length > 0);
+    return { msg: `${label(s, cid)} cancelled this week. ${count(families.length, "family", "families")} got a token.${told || " The app shows it as cancelled"}` };
   } }),
-  restoreSession: (cid) => ({ touch: WEEKLY, remote: async ({ s }) => { await updateDocument(rollPath(cid), roll(s, cid).attId, { cancelled: false, updatedAt: serverTimestamp() }); } }),
-  takeOff: (cid, staff) => ({ touch: WEEKLY, remote: async ({ s }) => { const w = roll(s, cid); await updateDocument(rollPath(cid), w.attId, { tutors: w.tutors.filter((t) => t !== staff), updatedAt: serverTimestamp() }); } }),
-  putBack: (cid, staff) => ({ touch: WEEKLY, remote: async ({ s }) => { const w = roll(s, cid); await updateDocument(rollPath(cid), w.attId, { tutors: [...new Set([...w.tutors, staff])], updatedAt: serverTimestamp() }); } }),
+  restoreSession: (cid) => ({ touch: WEEKLY, remote: async ({ s }) => {
+    await updateDocument(rollPath(cid), roll(s, cid).attId, { cancelled: false, updatedAt: serverTimestamp() });
+    const told = await tellSession(s, cid, "restored", false);
+    return { msg: `${label(s, cid)} is back on.${told}` };
+  } }),
+  takeOff: (cid, staff) => ({ touch: WEEKLY, remote: async ({ s }) => {
+    const w = roll(s, cid);
+    await updateDocument(rollPath(cid), w.attId, { tutors: w.tutors.filter((t) => t !== staff), updatedAt: serverTimestamp() });
+    await record("roster.take_off", "class", cid, label(s, cid), { staffId: staff, staffName: s.staff[staff].name });
+  } }),
+  putBack: (cid, staff) => ({ touch: WEEKLY, remote: async ({ s }) => {
+    const w = roll(s, cid);
+    await updateDocument(rollPath(cid), w.attId, { tutors: [...new Set([...w.tutors, staff])], updatedAt: serverTimestamp() });
+    await record("roster.put_back", "class", cid, label(s, cid), { staffId: staff, staffName: s.staff[staff].name });
+  } }),
   addTutor: (cid, staff) => ({ touch: WEEKLY, remote: async ({ s }) => {
     const c = classOf(s, cid), w = s.week[cid];
     await updateClass(cid, { tutors: [...new Set([...c.tutors, staff])] });
@@ -203,6 +261,63 @@ export const remotes = {
   deleteClass: (id) => ({ touch: [...WEEKLY, "waitlist"], remote: async () => { await deleteClass(id, id, true); } }),
 
   // ----- money -----
+  // ----- reminders. Each says what went out, and never claims a message that did not. -----
+  remind: (ids) => ({ optimistic: false, touch: ["invoices"], remote: async ({ s }) => {
+    const out = await sendInvoiceReminders(ids);
+    const family = (r) => { const i = s.invoices.find((x) => x.id === r.invoiceId); return i && s.families[i.familyId] ? s.families[i.familyId].name : "one"; };
+    const hit = out.results.filter((r) => r.push || r.email), missed = out.results.filter((r) => !r.push && !r.email && !r.skipped);
+    if (!hit.length && !missed.length) throw new Error("There was nothing to remind about: these invoices are no longer owing.");
+    if (!hit.length) throw new Error(`No reminder went out. The ${andList(missed.map(family))} ${missed.length === 1 ? "family has" : "families have"} no phone with the app and no email that works, so call them.`);
+    if (ids.length === 1) return { msg: hit[0].push && hit[0].email ? "Reminder sent in the app and by email" : hit[0].push ? "Reminder sent in the app. The email did not go" : "Reminder sent by email. They have no phone with the app" };
+    return { msg: `${count(hit.length, "family", "families")} reminded${missed.length ? `. Could not reach the ${andList(missed.map(family))} ${missed.length === 1 ? "family" : "families"}, so call them` : ""}` };
+  } }),
+  remindTokens: (ids) => ({ optimistic: false, touch: [], remote: async () => {
+    const out = await remindTokenHolders(ids);
+    if (!out.reminded) throw new Error("No reminder went out. None of these families has a phone with the app.");
+    return { msg: `${count(out.reminded, "family", "families")} reminded in the app to use their tokens${out.missed ? `. ${out.missed} could not be reached` : ""}` };
+  } }),
+  nudgeFeedback: (ids) => ({ optimistic: false, touch: ["students"], remote: async () => {
+    const out = await nudgeTutorFeedback(ids);
+    if (!out.tutorsReminded) throw new Error("No reminder went out. Their tutors have no phone with the app, so ask them yourself.");
+    const left = ids.length - out.studentsReminded;
+    return { msg: `${count(out.tutorsReminded, "tutor", "tutors")} reminded in the app${left ? `. Nobody could be reached for ${count(left, "student", "students")}` : ""}` };
+  } }),
+  waitAdd: (sid, cid, from, reason) => ({ optimistic: false, touch: ["waitlist", "classes"], remote: async ({ s }) => {
+    const out = await adminJoinWaitlist({ classId: cid, studentId: sid, ...(from ? { fromClassId: from } : {}), ...(reason ? { note: reason } : {}) });
+    const first = s.students[sid].first;
+    if (!out.joined) return { msg: `${first} is already on that waitlist` };
+    return { msg: `${first} is on the waitlist for ${label(s, cid)}. ${out.parentTold ? "The family was told in the app" : "The family has no phone with the app, so let them know"}` };
+  } }),
+
+  // ----- the term invoice run -----
+  // Which suggested discounts are unticked is this admin's working state, so it stays in the browser.
+  runSkip: (key) => ({ local: (kept) => { const skip = kept.runSkip || []; return { ...kept, runSkip: skip.includes(key) ? skip.filter((x) => x !== key) : [...skip, key] }; } }),
+  sendTermRun: () => ({ optimistic: false, touch: ["invoices", "terms", "referrals"], remote: async ({ s }) => {
+    if (!s.run.termId) throw new Error("There is no coming term to invoice. Add next year's terms in Settings first.");
+    const rows = termRunRows(s, CAL.nextWeeks).filter((r) => r.send);
+    if (!rows.length) throw new Error("No family is ready to invoice.");
+    // Due before week 1, or in a week if the term has already begun.
+    const start = s.run.due ? new Date(s.run.due) : null;
+    const due = start && start.getTime() > Date.now() ? start : new Date(Date.now() + 7 * 86400000);
+    const out = await runTermInvoices({
+      termId: s.run.termId, dueDate: due.toISOString(),
+      invoices: rows.map((r) => { const { dueDate: _each, ...inv } = invoicePayload(s, { familyId: r.f.id, lines: r.lines, weeks: CAL.nextWeeks, due: "in 7 days" }); return { ...inv, referralIds: r.referralIds }; }),
+    });
+    const sent = out.created.length + out.already.length;
+    if (!out.complete) throw new Error(`${count(sent, "invoice", "invoices")} sent. ${andList(out.failed.map((f) => f.parentName))} could not be invoiced: ${out.failed[0].message}. Fix that, then send again. Nobody is invoiced twice.`);
+    return { msg: `${count(sent, "invoice", "invoices")} sent for ${CAL.nextTermFull}` };
+  } }),
+
+  // ----- pay -----
+  payWeek: (which) => ({ optimistic: false, touch: ["payWeeks"], remote: async ({ s }) => {
+    const hours = staffHours(s);
+    const lines = which === "last" ? s.lastWeek.lines
+      : Object.values(s.staff).filter((t) => hours[t.id] > 0).map((t) => ({ staffId: t.id, name: t.name, role: t.role, hours: hours[t.id], rate: t.rate, amount: cents(hours[t.id] * t.rate) }));
+    if (!lines.length) throw new Error("Nobody has hours that week, so there is nothing to mark as paid.");
+    await markPayWeekPaid({ weekStart: which === "last" ? s.lastWeek.start : s.payWeek.start, lines, total: cents(lines.reduce((n, l) => n + l.amount, 0)) });
+  } }),
+  unpayWeek: (which) => ({ optimistic: false, touch: ["payWeeks"], remote: async ({ s }) => { await markPayWeekPaid({ weekStart: which === "last" ? s.lastWeek.start : s.payWeek.start, paid: false }); } }),
+
   markPaid: (id, method) => ({ touch: ["invoices"], remote: async () => {
     await updateInvoice(id, { status: "paid" });
     // The day it was paid feeds the income report; the backend only stamps card payments.
@@ -248,9 +363,13 @@ export const remotes = {
   tokens: (fid, d, reason) => ({ touch: ["users"], remote: async () => { await adjustLessonTokens(fid, "delta", d, reason); } }),
 
   // ----- people -----
-  addNote: (fid, text) => ({ touch: ["users"], remote: async ({ me }) => { await updateDocument("users", fid, { adminNotes: arrayUnion({ by: me.name, at: new Date().toISOString(), text }) }); } }),
-  checkedIn: (fid, text) => ({ touch: ["users"], remote: async ({ me }) => {
+  addNote: (fid, text) => ({ touch: ["users"], remote: async ({ s, me }) => {
+    await updateDocument("users", fid, { adminNotes: arrayUnion({ by: me.name, at: new Date().toISOString(), text }) });
+    await record("family.note", "user", fid, s.families[fid].name);
+  } }),
+  checkedIn: (fid, text) => ({ touch: ["users"], remote: async ({ s, me }) => {
     await updateDocument("users", fid, { checkedInAt: serverTimestamp(), ...(text ? { adminNotes: arrayUnion({ by: me.name, at: new Date().toISOString(), text }) } : {}) });
+    await record("family.check_in", "user", fid, s.families[fid].name);
   } }),
   saveFamily: (f) => ({ optimistic: false, touch: ["users"], remote: async ({ s }) => {
     const old = s.families[f.id] && s.families[f.id].hasAccount ? s.families[f.id] : null;
@@ -299,25 +418,29 @@ export const remotes = {
     const swapped = to && n ? await coverDay(raw, n, staff, to) : 0;
     const entry = { id: `lv${Date.now()}`, day: n, note: note || "", askedAt: new Date().toISOString(), by: me.name, coveredBy: swapped ? to : null };
     await updateDocument("users", staff, { timeOff: arrayUnion(entry) });
+    if (n) await record("staff.time_off_add", "user", staff, s.staff[staff].name, { day: dateOf(n), ...(swapped ? { coverName: s.staff[to].name } : {}) });
     const who = s.staff[staff].name, when = `${dayNameOf(day)}${ahead ? " next week" : ""}`;
     if (to && !swapped) return { msg: `${who} is away on ${when}. There is no roll with ${who} on it that day, so no shifts were swapped` };
-    return { msg: to ? `${s.staff[to].name} is covering ${who} on ${when}. Let them both know` : `${who} is away on ${when}. Needs cover` };
+    return { msg: to ? `${s.staff[to].name} is covering ${who} on ${when}. ${await tellCover(s, staff, to, n)}` : `${who} is away on ${when}. Needs cover` };
   } }),
   coverLeave: (id, to) => ({ optimistic: false, touch: ["users", "attendance"], remote: async ({ s, raw }) => {
     const lv = s.leave.find((l) => l.id === id);
     const swapped = await coverDay(raw, lv.n, lv.staff, to);
     if (!swapped) throw new Error(`There is no roll with ${s.staff[lv.staff].name} on it that day, so there are no shifts to give away.`);
     await updateDocument("users", lv.staff, { timeOff: timeOffOf(raw, lv.staff).map((x) => (x.id === id ? { ...x, coveredBy: to } : x)) });
-    return { msg: `${s.staff[to].name} is covering ${s.staff[lv.staff].name}. Let them both know` };
+    await record("staff.time_off_cover", "user", lv.staff, s.staff[lv.staff].name, { day: dateOf(lv.n), coverName: s.staff[to].name });
+    return { msg: `${s.staff[to].name} is covering ${s.staff[lv.staff].name}. ${await tellCover(s, lv.staff, to, lv.n)}` };
   } }),
   undoCover: (id) => ({ optimistic: false, touch: ["users", "attendance"], remote: async ({ s, raw }) => {
     const lv = s.leave.find((l) => l.id === id);
     await coverDay(raw, lv.n, lv.to, lv.staff);
     await updateDocument("users", lv.staff, { timeOff: timeOffOf(raw, lv.staff).filter((x) => x.id !== id) });
+    await record("staff.time_off_remove", "user", lv.staff, s.staff[lv.staff].name, { day: dateOf(lv.n) });
   } }),
   cancelLeave: (id) => ({ touch: ["users"], remote: async ({ s, raw }) => {
     const lv = s.leave.find((l) => l.id === id);
     await updateDocument("users", lv.staff, { timeOff: timeOffOf(raw, lv.staff).filter((x) => x.id !== id) });
+    await record("staff.time_off_remove", "user", lv.staff, s.staff[lv.staff].name, { day: dateOf(lv.n) });
   } }),
 
   // ----- new families -----
@@ -349,11 +472,48 @@ export const remotes = {
   } }),
 
   // ----- announcements and emails -----
-  announce: (a) => ({ optimistic: false, touch: ["announcements"], remote: async () => {
+  announce: (a) => ({ optimistic: false, touch: ["announcements", "blasts"], remote: async () => {
     const audience = { Everyone: "all", Parents: "parent", Tutors: "tutor", Admins: "admin" }[a.audience] || "all";
-    await callFunction("createAnnouncement", { title: a.title, body: a.body, audience });
+    const made = await callFunction("createAnnouncement", { title: a.title, body: a.body, audience });
+    if (a.via !== "App and email" || !["all", "parent"].includes(audience)) return undefined;
+    // The email is the announcement on its own, sent the way every parent email is.
+    let out;
+    try {
+      const draft = await createWeeklyUpdate({ subject: a.title, preheader: "", masthead: { eyebrow: "Announcement", title: "" }, cta: DEFAULT_CTA, blocks: [{ id: "b1", type: "announcement", announcementId: made.announcementId, eyebrow: "" }] });
+      out = await sendWeeklyUpdate(draft.id);
+    } catch (error) {
+      throw new Error("The announcement went out in the app, but the email to parents did not send. Send it from Email to parents instead");
+    }
+    if (!out || !out.successCount) throw new Error("The announcement went out in the app, but the email could not be delivered to any parent");
+    return { msg: `Sent in the app, and emailed to ${count(out.successCount, "parent", "parents")}${out.failureCount ? `. ${count(out.failureCount, "email", "emails")} could not be delivered` : ""}` };
   } }),
-  announcement: (id, patch) => ({ touch: ["announcements"], remote: async () => { await updateDocument("announcements", id, { archived: patch.archived === true }); } }),
+  newEmail: (_id, from) => ({ optimistic: false, touch: ["blasts"], remote: async () => {
+    const made = from ? await duplicateWeeklyUpdate(from) : await createWeeklyUpdate({ subject: "", preheader: "", masthead: { eyebrow: DEFAULT_MASTHEAD_EYEBROW, title: "" }, cta: DEFAULT_CTA, blocks: [newBlock("text")] });
+    return { id: made.id };
+  } }),
+  saveEmail: (e) => ({ optimistic: false, touch: ["blasts"], remote: async () => { await saveWeeklyUpdate(e.id, e); } }),
+  // The email as the renderer draws it. Saving first is what makes the preview the draft on screen.
+  previewEmail: (e, save = true) => ({ optimistic: false, touch: save ? ["blasts"] : [], remote: async () => {
+    if (save) await saveWeeklyUpdate(e.id, e);
+    const out = await previewWeeklyUpdate(e.id);
+    return { html: (out && out.html) || "" };
+  } }),
+  testEmail: (e, address) => ({ optimistic: false, touch: ["blasts"], remote: async () => {
+    await saveWeeklyUpdate(e.id, e);
+    const out = await sendWeeklyUpdateTest(e.id, [address]);
+    if (!out || !out.successCount) throw new Error(`The test to ${address} was not delivered`);
+  } }),
+  sendEmail: (e) => ({ optimistic: false, touch: ["blasts"], remote: async () => {
+    await saveWeeklyUpdate(e.id, e);
+    const out = (await sendWeeklyUpdate(e.id)) || {};
+    const ok = out.successCount || 0, bad = out.failureCount || 0, all = count(out.recipientCount || 0, "parent", "parents");
+    if (!ok) throw new Error(`The email could not be delivered: 0 of ${all} emailed`);
+    return { msg: bad ? `${ok} of ${all} emailed. ${bad} could not be delivered` : `Email sent to ${count(ok, "parent", "parents")}` };
+  } }),
+  announcement: (id, patch) => ({ touch: ["announcements"], remote: async ({ s }) => {
+    await updateDocument("announcements", id, { archived: patch.archived === true });
+    await record(patch.archived === true ? "announcement.archive" : "announcement.restore", "announcement", id, (s.announcements.find((a) => a.id === id) || {}).title);
+  } }),
   deleteEmail: (id) => ({ touch: ["blasts"], remote: async () => { await deleteWeeklyUpdate(id); } }),
   survey: (id, patch) => (patch.archived !== undefined
     ? { touch: ["survey"], remote: async () => { await setParentSurveyResponseArchived(id, patch.archived); } }
@@ -385,6 +545,3 @@ export const remotes = {
   // ----- kept on this computer -----
   dismiss: (id) => ({ local: (kept) => ({ ...kept, dismissed: [...new Set([...(kept.dismissed || []), id])] }) }),
 };
-
-/** New weekly email: the composer lives in the classic portal for now. */
-export const createEmailDraft = () => createDocument("parentEmailBlasts", { subject: "", status: "draft", blocks: [], createdAt: serverTimestamp(), updatedAt: serverTimestamp() });

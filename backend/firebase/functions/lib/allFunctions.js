@@ -100,6 +100,17 @@ const {
   adminUpdateTerm,
 } = require("../src/terms/manageTerms");
 const { recordAuditEvent } = require("../src/audit/recordAuditEvent");
+// AWP-35. What the redesigned admin portal sends and records.
+const { adminSendInvoiceReminders } = require("../src/portal/invoiceReminders");
+const { adminNudgeTutorFeedback } = require("../src/portal/tutorFeedbackNudge");
+const { adminJoinWaitlist } = require("../src/portal/adminJoinWaitlist");
+const { adminMarkPayWeekPaid } = require("../src/portal/payWeeks");
+const {
+  adminNotifySessionChange,
+  adminNotifyShiftCover,
+} = require("../src/portal/sessionNotices");
+const { adminRemindTokenHolders } = require("../src/portal/tokenReminders");
+const { adminRunTermInvoices } = require("../src/portal/termInvoiceRun");
 const { sendParentEmailBlast } = require("../src/email/parentEmailBlast");
 const {
   previewParentEmailBlast,
@@ -173,6 +184,14 @@ module.exports = Object.assign(
     adminCreateTermsForYear,
     adminUpdateTerm,
     recordAuditEvent,
+    adminSendInvoiceReminders,
+    adminNudgeTutorFeedback,
+    adminJoinWaitlist,
+    adminMarkPayWeekPaid,
+    adminNotifySessionChange,
+    adminNotifyShiftCover,
+    adminRemindTokenHolders,
+    adminRunTermInvoices,
     sendParentEmailBlast,
     previewParentEmailBlast,
     syncGoogleCalendar,

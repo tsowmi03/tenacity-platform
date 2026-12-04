@@ -192,6 +192,7 @@ export function normalizeStudent(id, data = {}) {
     displayName: fullName(data.firstName, data.lastName) || id,
     createdAtIso: timestampToIso(data.createdAt),
     updatedAtIso: timestampToIso(data.updatedAt),
+    feedbackNudgedAtIso: timestampToIso(data.feedbackNudgedAt),
   };
 }
 
@@ -238,6 +239,7 @@ export function normalizeInvoice(id, data = {}, { draft = false } = {}) {
     updatedAtIso: timestampToIso(data.updatedAt),
     dueDateIso: timestampToIso(data.dueDate),
     paidAtIso: timestampToIso(data.paidAt),
+    lastReminderAtIso: timestampToIso(data.lastReminderAt),
   };
 }
 

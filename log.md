@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-05 | [The admin portal sends reminders, term invoices and emails itself (AWP-35)](#2026-12-05--the-admin-portal-sends-reminders-term-invoices-and-emails-itself-awp-35) |
 | 2026-12-04 | [The admin portal is redesigned and runs on the live data (AWP-33, AWP-34)](#2026-12-04--the-admin-portal-is-redesigned-and-runs-on-the-live-data-awp-33-awp-34) |
 | 2026-12-04 | [Registration offers "None of these times suit" (WEB-19)](#2026-12-04--registration-offers-none-of-these-times-suit-web-19) |
 | 2026-12-04 | [Every website enquiry is saved as a lead (AWP-29)](#2026-12-04--every-website-enquiry-is-saved-as-a-lead-awp-29) |
@@ -294,6 +295,33 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-05 — The admin portal sends reminders, term invoices and emails itself (AWP-35)
+
+**What changed**
+- Eight things the new portal had hidden now work, each through its own admin-only Cloud Function:
+  - **Invoice reminders on demand.** One family or everyone overdue, by app notification and email. The invoice then shows how many reminders have gone out and when the last one was.
+  - **The term invoice run.** Money shows every family's invoice for next term before anything is sent: classes, weeks, sibling and second-hour discounts, referral rewards, and Year 11 at its own price ($130 a class, $100 for Extension 1). Families can be left out. Sending asks first, and a term that has been invoiced cannot be invoiced twice. A family whose referral rewards cover the whole term gets a $0 invoice that is already paid, so the rewards are used up.
+  - **Marking a pay week paid**, and undoing it.
+  - **Reminding a tutor to write feedback**, and reminding families who hold unused tokens.
+  - **Telling people about a session change.** Cancelling or restoring a session tells the families and tutors of that class; handing a shift to someone tells the tutor covering it.
+  - **Adding a student to a waitlist** from the class.
+  - **An announcement can also go to parents by email**, not only the app.
+  - **The email to parents is written in the new portal.** The composer has the same blocks as before (text, announcement, heading, button, links, sign-off), saves as you type (and says so if a save fails, then saves again on the next edit or on leaving), shows the real email beside it, sends a test, and will not send while something is missing. The classic portal is no longer needed for it.
+- Every message says who it reached. If a family has no phone with the app and no usable email, the portal says "no reminder went out" and tells the admin to contact them. It never reports a send that did not happen.
+- Settings has a Health tab with checks the portal can make from its own records: enquiry emails, Xero, emails to parents, parent addresses that cannot be emailed, this week's rolls and next term's setup.
+- The activity log now records taking a tutor off a shift, time off and cover, family notes and check-ins, and enrolment follow-ups, and describes each in plain words.
+- New Firestore rule: admins can read pay weeks; only the Cloud Function writes them.
+- A button on the Families page that reminded token holders was broken (it did nothing). Found on staging, fixed, and covered by a test.
+
+**Why:** The redesigned portal went live on 4 December with these features hidden, because the backend could not do them. Admins still had to chase invoices by hand, run term invoices outside the portal and open the classic portal to write the email to parents.
+
+**Status:** Live. The Cloud Functions and the Firestore rule were deployed to production, then the portal. Everything was run on staging first, except sending the email to parents (the send function is deliberately not on staging) and session-change messages (staging is in the holidays, so there were no sessions to cancel); both are covered by tests.
+
+**Next steps**
+- Four panels stay hidden because they need PostHog data the backend cannot read yet: when a family last opened the app, what a family did with an unpaid invoice, how an enquiry found the website, and website visits to enrolments (AWP-36). Needs a PostHog key with read access saved as a Functions secret, then about a day.
 
 ---
 

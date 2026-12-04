@@ -242,7 +242,7 @@ export function InvoiceDrawer({ invoiceId, onClose }) {
         </div>
         <div className="row wrap">
           {open && <Btn tone="primary" onClick={() => setModal("pay")}>Mark paid</Btn>}
-          {open && s.can.remind && <Btn onClick={() => act(A.remind([inv.id]), "Reminder sent by email and app")}>Send a reminder now</Btn>}
+          {open && s.can.remind && <Btn onClick={() => act(A.remind([inv.id]), "Reminder sent")}>Send a reminder now</Btn>}
           {inv.status === "draft" && <Btn tone="primary" icon="send" onClick={() => act(A.sendDraft(inv.id), `Invoice ${inv.no} sent`)}>Send to the family</Btn>}
           {inv.status !== "draft" && (CAL.sample || inv.xero === "synced") && <Btn icon="download" onClick={pdf}>PDF</Btn>}
         </div>
@@ -385,7 +385,7 @@ function ThisWeek({ c, onAdd }) {
   const chk = rosterCheck(s, c);
   const free = freeThisWeek(s, c);
   if (w.missing) return <div className="note">{CAL.inTerm ? "There is no roll for this class this week. Make the rolls in Settings, under Terms." : `No classes this week. ${CAL.holiday}`}</div>;
-  if (w.cancelled) return <div className="stack-sm"><div className="note warn">{s.can.sessionNotify ? "Cancelled this week. Families were told by app and email, and each got a token." : "Cancelled this week. Each family got a token, and the app shows the class as cancelled."}</div><div><LinkBtn onClick={() => act(A.restoreSession(c.id), "Session is back on")}>Put it back on</LinkBtn></div></div>;
+  if (w.cancelled) return <div className="stack-sm"><div className="note warn">{s.can.sessionNotify ? "Cancelled this week. Families and tutors were told, and each family got a token." : "Cancelled this week. Each family got a token, and the app shows the class as cancelled."}</div><div><LinkBtn onClick={() => act(A.restoreSession(c.id), "Session is back on")}>Put it back on</LinkBtn></div></div>;
   return (
     <>
       <div className="table4">
@@ -571,7 +571,7 @@ export function ClassDrawer({ classId, onClose }) {
       {modal === "add" && <AddStudentModal classId={c.id} onClose={() => setModal(null)} />}
       {modal === "edit" && <ClassModal classId={c.id} onClose={() => setModal(null)} />}
       {modal === "cancel" && (
-        <Confirm title={CAL.nextWeek ? "Cancel next week's session?" : "Cancel this week's session?"} text={s.can.sessionNotify ? `${attending(s, c)} ${attending(s, c) === 1 ? "family is" : "families are"} told by app and email, and each gets a token. The tutors are taken off the roster.` : `Each family coming gets a token and the app shows the class as cancelled. Nobody is messaged, so let the ${attending(s, c)} ${attending(s, c) === 1 ? "family" : "families"} and the tutors know.`}
+        <Confirm title={CAL.nextWeek ? "Cancel next week's session?" : "Cancel this week's session?"} text={s.can.sessionNotify ? `${attending(s, c)} ${attending(s, c) === 1 ? "family is" : "families are"} told by app and email, and each gets a token. The tutors are told in the app. Anyone who can't be reached is named afterwards, so you know who to call.` : `Each family coming gets a token and the app shows the class as cancelled. Nobody is messaged, so let the ${attending(s, c)} ${attending(s, c) === 1 ? "family" : "families"} and the tutors know.`}
           confirm="Cancel the session" onConfirm={() => act(A.cancelSession(c.id), `${slot(c)} cancelled`)} onClose={() => setModal(null)} />
       )}
       {modal === "delete" && (

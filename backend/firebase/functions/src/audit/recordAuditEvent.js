@@ -33,10 +33,36 @@ const ALLOWED_ACTIONS = new Set([
   "announcement.restore",
 ]);
 
+// What an admin changes from the portal by writing a document directly: the
+// week's roster, a tutor's time off, a note on a family or an enrolment form
+// (AWP-35). Only an admin may record these, so nobody else can put a line in
+// the portal's activity feed under these names.
+const ADMIN_ACTIONS = new Set([
+  "roster.take_off",
+  "roster.put_back",
+  "staff.time_off_add",
+  "staff.time_off_cover",
+  "staff.time_off_remove",
+  "family.note",
+  "family.check_in",
+  "enrolment.contacted",
+  "enrolment.note",
+  "invoiceDraft.update",
+  "invoiceDraft.delete",
+]);
+ADMIN_ACTIONS.forEach((action) => ALLOWED_ACTIONS.add(action));
+
+function assertMayRecord(action, actor) {
+  if (ADMIN_ACTIONS.has(action) && actor?.role !== "admin") {
+    throw new HttpsError("permission-denied", "Only an admin can record this");
+  }
+}
+
 const ALLOWED_TARGET_TYPES = new Set([
   "announcement",
   "attendance",
   "class",
+  "enrolment",
   "invoice",
   "invoiceDraft",
   "payment",
@@ -157,6 +183,7 @@ const recordAuditEvent = onCall({ region: "us-central1" }, async (request) => {
   const db = admin.firestore();
   const payload = validateAuditPayload(request.data || {});
   const actor = await actorForRequest(request, db);
+  assertMayRecord(payload.action, actor);
   const { id, duplicate } = await recordAuditEventImpl({
     payload,
     actor,
@@ -166,7 +193,9 @@ const recordAuditEvent = onCall({ region: "us-central1" }, async (request) => {
 });
 
 module.exports = {
+  ADMIN_ACTIONS,
   ALLOWED_ACTIONS,
+  assertMayRecord,
   ALLOWED_TARGET_TYPES,
   compactValue,
   recordAuditEvent,

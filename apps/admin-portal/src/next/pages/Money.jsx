@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { A, CAL, byNewest, enrolmentsOf, payHint, rewardsOwed, termLines, useStore } from "../store.jsx";
-import { InvoiceDrawer, InvoiceModal, MarkPaidModal } from "../dialogs.jsx";
+import { A, CAL, byNewest, payHint, termRunRows, useStore } from "../store.jsx";
+import { Confirm, InvoiceDrawer, InvoiceModal, MarkPaidModal } from "../dialogs.jsx";
 import { Avatar, Btn, Empty, Seg, Status, Tabs, money } from "../ui.jsx";
 
 const sum = (list) => list.reduce((n, i) => n + i.amount, 0);
@@ -23,7 +23,7 @@ function Owed({ onPay, onOpen }) {
             <input type="checkbox" className="check" checked={ids.length === list.length} onChange={(e) => setPicked(e.target.checked ? list.map((i) => i.id) : [])} />
             {ids.length ? `${ids.length} selected, ${money(sum(list.filter((i) => ids.includes(i.id))))}` : "Select all"}
           </label>
-          <Btn size="sm" disabled={!ids.length} onClick={() => { act(A.remind(ids), `${ids.length} ${ids.length === 1 ? "reminder" : "reminders"} sent by email and app`); setPicked([]); }}>Send a reminder now</Btn>
+          <Btn size="sm" disabled={!ids.length} onClick={() => { act(A.remind(ids), "Reminders sent"); setPicked([]); }}>Send a reminder now</Btn>
         </div>}
         {list.map((i) => {
           const f = s.families[i.familyId];
@@ -82,30 +82,24 @@ function All({ onOpen }) {
 
 function TermRun() {
   const { s, act } = useStore();
-  const rows = Object.values(s.families).filter((f) => enrolmentsOf(s, f.id).length).sort((a, b) => a.name.localeCompare(b.name)).map((f) => {
-    const lines = termLines(s, f.id, CAL.nextWeeks);
-    const full = lines.filter((l) => l.unit > 0).reduce((n, l) => n + l.qty * l.unit, 0);
-    const disc = lines.filter((l) => l.unit < 0);
-    const off = -disc.reduce((n, l) => n + l.qty * l.unit, 0);
-    const ref = rewardsOwed(s, f.id).length * 100;
-    const useDisc = off > 0 && !s.run.skip.includes(`disc-${f.id}`);
-    const useRef = ref > 0 && !s.run.skip.includes(`ref-${f.id}`);
-    return { f, n: enrolmentsOf(s, f.id).length, off, ref, useDisc, useRef, label: disc.some((l) => l.discount === "sibling") ? "Sibling" : "Second hour", amount: full - (useDisc ? off : 0) - (useRef ? ref : 0) };
-  });
+  const [asking, setAsking] = useState(false);
+  const every = termRunRows(s, CAL.nextWeeks);
+  const rows = every.filter((r) => r.send), held = every.filter((r) => !r.ready);
   const total = rows.reduce((n, r) => n + r.amount, 0);
   const saved = rows.reduce((n, r) => n + (r.useDisc ? r.off : 0) + (r.useRef ? r.ref : 0), 0);
-  if (s.run.sent) return <section className="card pad">{CAL.nextTerm} invoices are out: {rows.length} families were invoiced {money(total)} in total, by email and in the app, and copied to Xero.</section>;
+  if (s.run.sent) return <section className="card pad">{CAL.nextTerm} invoices are out{s.run.count ? `: ${s.run.count} ${s.run.count === 1 ? "family was" : "families were"} invoiced ${money(s.run.total)} in total` : ""}. Each family was told in the app, and Xero emails them its copy. They are under All invoices.</section>;
   return (
     <div className="cols">
       <section className="card" style={{ overflow: "auto", maxHeight: 640 }}>
         <div className="li th"><span style={{ flex: "1 1 150px" }}>Family</span><span style={{ flex: "2 1 250px" }}>Discounts to apply</span><span style={{ flex: "0 0 80px", textAlign: "right" }}>{CAL.nextTerm}</span></div>
         {rows.map((r) => (
           <div key={r.f.id} className="li wrap">
-            <span style={{ flex: "1 1 150px" }}><Link to={`/families/${r.f.id}`}>{r.f.name}</Link><span className="muted tiny"> · {r.n} {r.n === 1 ? "hour" : "hours"} a week</span></span>
+            <span style={{ flex: "1 1 150px" }}><Link to={`/families/${r.f.id}`}>{r.f.name}</Link><span className="muted tiny"> · {r.n} {r.n === 1 ? "class" : "classes"} a week</span></span>
             <span className="row wrap" style={{ flex: "2 1 250px", gap: "4px 16px" }}>
               {r.off > 0 && <label className="row" style={{ cursor: "pointer", gap: 7 }}><input type="checkbox" className="check" checked={r.useDisc} onChange={() => act(A.runSkip(`disc-${r.f.id}`))} />{r.label}, {money(r.off)} off</label>}
               {r.ref > 0 && <label className="row" style={{ cursor: "pointer", gap: 7 }}><input type="checkbox" className="check" checked={r.useRef} onChange={() => act(A.runSkip(`ref-${r.f.id}`))} />Referral reward, {money(r.ref)} off</label>}
               {!r.off && !r.ref && <span className="muted tiny">None</span>}
+              {r.covered && <span className="muted tiny">Rewards cover the whole term, so this invoice is $0 and already paid.</span>}
             </span>
             <span style={{ flex: "0 0 80px", textAlign: "right", fontWeight: 600 }}>{money(r.amount)}</span>
           </div>
@@ -119,8 +113,10 @@ function TermRun() {
           <span>Total</span><span style={{ fontWeight: 700 }}>{money(total)}</span>
           <span>Due</span><span>Before week 1</span>
         </div>
-        <p className="muted tiny">Years 5 to 6 are $60 a lesson and Years 7 to 10 are $70. A second child or a second hour is $10 an hour off, never both on the same hour. Discounts are suggested here and nothing is applied until you send, so untick any that shouldn't apply.</p>
-        <div><Btn tone="primary" onClick={() => act(A.sendTermRun(), `${rows.length} ${CAL.nextTerm} invoices sent`)}>Send {rows.length} invoices</Btn></div>
+        {held.length > 0 && <div className="note warn">{held.map((r) => r.f.name).join(", ")} {held.length === 1 ? "has" : "have"} no parent login, so {held.length === 1 ? "it is" : "they are"} left out. Invoice {held.length === 1 ? "that family" : "them"} by hand with New invoice.</div>}
+        <p className="muted tiny">Years 5 to 6 are $60 a lesson and Years 7 to 10 are $70. A Year 11 class is $130, or $100 for Extension 1. A second child or a second hour is $10 an hour off, never both on the same hour. Discounts are suggested here and nothing is applied until you send, so untick any that shouldn't apply.</p>
+        <div><Btn tone="primary" disabled={!rows.length} onClick={() => setAsking(true)}>Send {rows.length} {rows.length === 1 ? "invoice" : "invoices"}</Btn></div>
+        {asking && <Confirm title={`Send ${rows.length} ${CAL.nextTerm} ${rows.length === 1 ? "invoice" : "invoices"}?`} text={`${rows.length} ${rows.length === 1 ? "family is" : "families are"} invoiced ${money(total)} in total. Each one is told in the app straight away and Xero emails them its copy. This can't be undone in one go: a wrong invoice has to be fixed or deleted one at a time.`} confirm={`Send ${rows.length} ${rows.length === 1 ? "invoice" : "invoices"}`} danger={false} onConfirm={() => act(A.sendTermRun(), `${rows.length} ${CAL.nextTerm} invoices sent`)} onClose={() => setAsking(false)} />}
       </section>
     </div>
   );
@@ -186,7 +182,7 @@ export default function Money() {
           </div>
         </div>
       </section>
-      <Tabs value={tab} onChange={setTab} options={[["owed", `Owed (${unpaid.length})`], ["all", "All invoices"], s.can.termRun && ["term", `${CAL.nextTerm} invoice run`], ["xero", `Xero${missing ? ` (${missing})` : ""}`]].filter(Boolean)} />
+      <Tabs value={tab} onChange={setTab} options={[["owed", `Owed (${unpaid.length})`], ["all", "All invoices"], s.can.termRun && s.run.termId && ["term", `${CAL.nextTerm} invoice run`], ["xero", `Xero${missing ? ` (${missing})` : ""}`]].filter(Boolean)} />
       {tab === "owed" && <Owed onPay={setPaying} onOpen={setOpen} />}
       {tab === "all" && <All onOpen={setOpen} />}
       {tab === "term" && <TermRun />}

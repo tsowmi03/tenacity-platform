@@ -4,9 +4,38 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 
 const {
+  ADMIN_ACTIONS,
+  assertMayRecord,
   compactValue,
   validateAuditPayload,
 } = require("../../src/audit/recordAuditEvent");
+
+describe("recordAuditEvent portal actions", () => {
+  it("accepts what an admin changes from the portal", () => {
+    const payload = validateAuditPayload({
+      action: "staff.time_off_add",
+      targetType: "user",
+      targetId: "tutor-1",
+      targetName: "Tessa",
+      payloadSummary: { day: "Monday 4 March" },
+    });
+    assert.equal(payload.action, "staff.time_off_add");
+    assert.equal(validateAuditPayload({ action: "enrolment.note", targetType: "enrolment", targetId: "e1" }).targetType, "enrolment");
+  });
+
+  it("lets only an admin record a portal action", () => {
+    for (const action of ADMIN_ACTIONS) {
+      assert.doesNotThrow(() => assertMayRecord(action, { uid: "a", role: "admin" }));
+      assert.throws(() => assertMayRecord(action, { uid: "p", role: "parent" }), /Only an admin/);
+      assert.throws(() => assertMayRecord(action, { uid: "t", role: null }), /Only an admin/);
+    }
+  });
+
+  it("still lets anyone signed in record what the app records", () => {
+    assert.doesNotThrow(() => assertMayRecord("attendance.mark", { uid: "t", role: "tutor" }));
+    assert.doesNotThrow(() => assertMayRecord("class.book_one_off", { uid: "p", role: "parent" }));
+  });
+});
 
 describe("recordAuditEvent payload validation", () => {
   it("accepts allowlisted app audit events", () => {
