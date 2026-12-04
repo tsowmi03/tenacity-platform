@@ -103,6 +103,11 @@ function Sidebar({ onDisabledRoute, onNavigate, onRequestClose }) {
       </div>
 
       <nav aria-label="Primary" className="sidebar-nav">
+        {/* This is the portal the redesign replaced. A plain link, so the new one loads fresh. */}
+        <a className="nav-item" href="/">
+          <span className="nav-icon"><Icon name="logout" /></span>
+          <span className="nav-label">Back to the new portal</span>
+        </a>
         {NAV.map((section) => {
           const visibleItems = section.items.filter((item) => !item.adminOnly || isAdmin);
           if (!visibleItems.length) return null;

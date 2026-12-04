@@ -28,11 +28,13 @@ import ParentFeedbackPage from "./pages/ParentFeedbackPage";
 import WeeklyUpdatesPage from "./pages/WeeklyUpdatesPage";
 import WeeklyUpdateComposePage from "./pages/WeeklyUpdateComposePage";
 
-export default function App() {
+// `basename` is "/classic" when the redesigned portal owns the site root and
+// this one is kept as the fallback behind it.
+export default function App({ basename }) {
   return (
     <ToastProvider>
       <UpdatePrompt />
-      <BrowserRouter>
+      <BrowserRouter basename={basename}>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
 

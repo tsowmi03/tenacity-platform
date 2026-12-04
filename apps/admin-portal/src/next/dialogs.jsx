@@ -1,0 +1,584 @@
+// Shared dialogs: the class drawer, students, families, invoices and tokens.
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { A, CAL, DAYS, HOURS, LEAVE_REASONS, START_TIMES, isoDay, yearText, SUBJECTS, TODAY, WEEK, WEEKDAYS, YEARS, attending, classLabel, classesOf, cls, freePermanent, freeThisWeek, fullName, payHint, rateFor, rosterCheck, rostered, slot, subjectText, useStore, wk } from "./store.jsx";
+import { Avatar, Btn, Drawer, Icon, IconBtn, LinkBtn, Menu, Modal, Pick1, Picks, Seg, Status, Tabs, money } from "./ui.jsx";
+
+// Who is in a class this week: enrolled, away or one-off.
+export function roll(s, c) {
+  const w = wk(s, c.id);
+  return [
+    ...c.enrolled.map((id) => ({ st: s.students[id], kind: w.away.includes(id) ? "away" : "enrolled" })),
+    ...w.oneOff.map((id) => ({ st: s.students[id], kind: "oneoff" })),
+  ];
+}
+export const seatsOf = (s, c) => { const w = wk(s, c.id); return { taken: c.enrolled.length - w.away.length, oneOff: w.oneOff.length, away: w.away.length, total: c.cap }; };
+const about = (st) => `${yearText(st.year)} · ${subjectText(st.subjects)}`;
+
+export function Confirm({ title, text, confirm, danger, only, onConfirm, onClose }) {
+  return (
+    <Modal title={title} onClose={onClose} foot={<>{!only && <Btn onClick={onClose}>Keep it</Btn>}<Btn tone={danger ? "danger" : "primary"} onClick={() => { onConfirm(); onClose(); }}>{confirm}</Btn></>}>
+      <p>{text}</p>
+    </Modal>
+  );
+}
+
+/** Ask before something that can't be put back: `const [ask, asking] = useConfirm()`, then render `asking`. */
+export function useConfirm() {
+  const [q, setQ] = useState(null);
+  return [setQ, q && <Confirm danger {...q} onClose={() => setQ(null)} />];
+}
+
+export function AddStudentModal({ classId, onClose }) {
+  const { s, act } = useStore();
+  const c = cls(s, classId);
+  const w = wk(s, classId);
+  const [q, setQ] = useState("");
+  const [sid, setSid] = useState(null);
+  const [mode, setMode] = useState(w.missing ? "term" : "week");
+  const [pay, setPay] = useState("token");
+  const list = Object.values(s.students).filter((st) => !c.enrolled.includes(st.id) && !w.oneOff.includes(st.id) && fullName(st).toLowerCase().includes(q.trim().toLowerCase())).slice(0, 5);
+  const st = sid && s.students[sid];
+  const fam = st && s.families[st.familyId];
+  const hasToken = fam && fam.tokens > 0;
+  const own = st ? classesOf(s, st.id).filter((x) => !wk(s, x.id).away.includes(st.id)) : [];
+  const how = pay === "token" && !hasToken ? "invoice" : pay;
+  const full = mode === "week" ? freeThisWeek(s, c) <= 0 : freePermanent(c) <= 0;
+  const add = () => {
+    if (mode === "week") act(A.addOneOff(classId, sid, how), `${st.first} added to ${slot(c)} this week`);
+    else act(A.enrol(sid, classId), `${st.first} enrolled in ${slot(c)}`);
+    onClose();
+  };
+  return (
+    <Modal title="Add a student" sub={classLabel(c)} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!st} onClick={add}>{full ? "Add anyway" : mode === "week" ? "Add for this week" : "Enrol every week"}</Btn></>}>
+      {!w.missing && <div><Seg value={mode} onChange={setMode} options={[{ value: "week", label: CAL.nextWeek ? "Next week only" : "This week only" }, { value: "term", label: "Every week" }]} /></div>}
+      {full && <div className="note warn">{mode === "week" ? `All ${c.cap} seats are taken this week.` : `All ${c.cap} permanent seats are taken.`} You can still add them on purpose, which puts {c.cap + 1} in the class.</div>}
+      {!st ? (
+        <>
+          <input className="input" placeholder="Type a student's name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Student" />
+          <div>
+            {list.map((x) => (
+              <button key={x.id} type="button" className="pal-item" onClick={() => setSid(x.id)}>
+                <span className="grow">{fullName(x)}</span>
+                <span className="muted tiny">{about(x)} · {s.families[x.familyId].tokens} tokens</span>
+              </button>
+            ))}
+            {list.length === 0 && <p className="muted">No student matches that name.</p>}
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="row between note">
+            <span><b style={{ fontWeight: 600 }}>{fullName(st)}</b> · {about(st)}</span>
+            <LinkBtn onClick={() => setSid(null)}>Change</LinkBtn>
+          </div>
+          {mode === "week" ? (
+            <div className="field">How is it covered?
+              <div><Seg value={how} onChange={setPay} options={[{ value: "token", label: hasToken ? `A token (${fam.tokens} left)` : "No tokens left" }, { value: "invoice", label: `$${rateFor(st.year)} one-off` }, ...own.map((x) => ({ value: x.id, label: `Instead of ${slot(x)}` }))]} /></div>
+              {c.day === TODAY && <span className="muted tiny" style={{ fontWeight: 400 }}>Parents can't book a same-day class after 9am. You can.</span>}
+            </div>
+          ) : (
+            <p className="muted">{st.first} goes onto every future roll from the next session. {CAL.sample ? "The rest of the term is added to the family's next invoice." : "Invoice the family for the rest of the term from Money."}</p>
+          )}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+export function PickClassModal({ title, sub, exclude = [], confirm = "Choose", askWeek, allowFull, onPick, onClose }) {
+  const { s } = useStore();
+  const [pick, setPick] = useState(null);
+  const [week, setWeek] = useState("this week");
+  return (
+    <Modal title={title} sub={sub} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!pick} onClick={() => { onPick(pick, week); onClose(); }}>{confirm}</Btn></>}>
+      {DAYS.filter((d) => s.classes.some((c) => c.day === d.k && !exclude.includes(c.id))).map((d) => (
+        <div key={d.k} className="stack-sm" style={{ gap: 6 }}>
+          <div className="label">{d.long}</div>
+          <div className="row wrap">
+            {s.classes.filter((c) => c.day === d.k && !exclude.includes(c.id)).map((c) => {
+              const free = freePermanent(c);
+              return (
+                <button key={c.id} type="button" disabled={free <= 0 && !allowFull} aria-pressed={pick === c.id} onClick={() => setPick(c.id)} className={`btn sm ${pick === c.id ? "primary" : ""}`}>
+                  {c.time} · {free > 0 ? `${free} free` : "full"}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+      {askWeek && CAL.inTerm && WEEK < CAL.weeks && (
+        <label className="field">Starting
+          <select className="input" value={week} onChange={(e) => setWeek(e.target.value)}>
+            {["this week", ...[1, 2, 3].filter((n) => WEEK + n <= CAL.weeks).map((n) => `week ${WEEK + n}`)].map((v) => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}</option>)}
+          </select>
+          <span className="muted tiny" style={{ fontWeight: 400 }}>They keep their old class in any week the new one is full.</span>
+        </label>
+      )}
+    </Modal>
+  );
+}
+
+export function MarkPaidModal({ invoiceId, onClose }) {
+  const { s, act } = useStore();
+  const inv = s.invoices.find((i) => i.id === invoiceId);
+  const [method, setMethod] = useState("Bank transfer");
+  return (
+    <Modal title={`Mark invoice ${inv.no} paid`} sub={`${s.families[inv.familyId].name} family · ${money(inv.amount)}`} onClose={onClose}
+      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" onClick={() => { act(A.markPaid(inv.id, method.toLowerCase()), `Invoice ${inv.no} marked paid`); onClose(); }}>Mark paid</Btn></>}>
+      <div className="field">How did they pay?
+        <div><Seg value={method} onChange={setMethod} options={["Bank transfer", "Cash", "Card"].map((v) => ({ value: v, label: v }))} /></div>
+      </div>
+      <p className="muted">{CAL.sample ? "The family gets a receipt by email and in the app, and Xero is updated." : "The app shows it as paid straight away. Payments are not copied to Xero, so record it against the invoice there too."}</p>
+    </Modal>
+  );
+}
+
+// New invoice, or edit one. Discounts are never automatic: the admin adds the line.
+export function InvoiceModal({ familyId, invoiceId, onClose }) {
+  const { s, act } = useStore();
+  const old = invoiceId && s.invoices.find((i) => i.id === invoiceId);
+  const [fid, setFid] = useState(old ? old.familyId : familyId || "");
+  const [lines, setLines] = useState(old ? old.lines : [{ desc: "", qty: 1, unit: 70 }]);
+  const [note, setNote] = useState(old ? old.note : "");
+  const [due, setDue] = useState(CAL.sample ? (old && old.due ? old.due : "in 7 days") : old && old.dueIso ? isoDay(old.dueIso) : isoDay(new Date(Date.now() + 7 * 86400000)));
+  const total = lines.reduce((n, l) => n + Number(l.qty || 0) * Number(l.unit || 0), 0);
+  const clean = lines.filter((l) => l.desc.trim()).map((l) => ({ ...l, qty: Number(l.qty), unit: Number(l.unit) }));
+  const ok = fid && clean.length > 0 && total >= 0;
+  const set = (i, patch) => setLines(lines.map((l, n) => (n === i ? { ...l, ...patch } : l)));
+  const add = (l) => setLines([...lines.filter((x) => x.desc.trim() || lines.length > 1), l]);
+  const save = (status) => {
+    const body = { familyId: fid, lines: clean, note, due };
+    if (old) act(A.saveInvoice({ ...old, ...body, status: status === "send" && old.status === "draft" ? "unpaid" : old.status, term: status === "send" && old.status === "draft" ? "One-off invoice" : old.term, xero: status === "send" ? "synced" : old.xero }), status === "send" && old.status === "draft" ? `Invoice ${old.no} sent` : `Invoice ${old.no} saved`);
+    else act(A.saveInvoice({ ...body, status: status === "send" ? "unpaid" : "draft" }), status === "send" ? `Invoice sent to the ${s.families[fid].name} family` : "Draft saved");
+    onClose();
+  };
+  const draft = !old || old.status === "draft";
+  return (
+    <Modal wide title={old ? `Edit invoice ${old.no}` : "New invoice"} sub={draft ? "Sent by email, shown in the app and copied to Xero" : CAL.sample ? "Changes are copied to Xero" : "The family sees the change in the app. Xero is not changed, so edit it there too"} onClose={onClose}
+      foot={<>{draft && <Btn disabled={!ok} onClick={() => save("draft")}>Save as a draft</Btn>}<Btn tone="primary" disabled={!ok} onClick={() => save(draft ? "send" : "keep")}>{draft ? "Send invoice" : "Save changes"}</Btn></>}>
+      {!familyId && !old && (
+        <label className="field">Family
+          <select className="input" value={fid} onChange={(e) => setFid(e.target.value)}>
+            <option value="">Choose a family</option>
+            {Object.values(s.families).filter((f) => CAL.sample || (f.hasAccount && f.studentIds.length)).sort((a, b) => a.name.localeCompare(b.name)).map((f) => <option key={f.id} value={f.id}>{f.name} ({f.parent})</option>)}
+          </select>
+        </label>
+      )}
+      <div className="field">Lines
+        <div className="lines">
+          {lines.map((l, i) => (
+            <div key={i} className="line">
+              <input className="input" value={l.desc} onChange={(e) => set(i, { desc: e.target.value })} placeholder="What is it for?" aria-label="Description" />
+              <input className="input" type="number" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} aria-label="Quantity" />
+              <input className="input" type="number" value={l.unit} onChange={(e) => set(i, { unit: e.target.value })} aria-label="Price each" />
+              <span className="line-total">{money(Number(l.qty || 0) * Number(l.unit || 0))}</span>
+              <IconBtn icon="x" label="Remove line" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, n) => n !== i))} />
+            </div>
+          ))}
+        </div>
+        <div className="row wrap" style={{ fontWeight: 400 }}>
+          <Btn size="sm" icon="plus" onClick={() => add({ desc: "", qty: 1, unit: 70 })}>Line</Btn>
+          <Btn size="sm" onClick={() => add({ desc: "One-off lesson", qty: 1, unit: 70 })}>One-off lesson</Btn>
+          <Btn size="sm" onClick={() => add({ desc: "Sibling discount", qty: CAL.nextWeeks, unit: -10, discount: "sibling" })}>Sibling discount</Btn>
+          <Btn size="sm" onClick={() => add({ desc: "Second hour discount", qty: CAL.nextWeeks, unit: -10, discount: "second" })}>Second hour discount</Btn>
+          <Btn size="sm" onClick={() => add({ desc: "Referral reward", qty: 1, unit: -100, discount: "referral" })}>Referral reward</Btn>
+        </div>
+      </div>
+      <div className="row between" style={{ borderTop: "1px solid var(--line)", paddingTop: 14 }}><span className="label">Total</span><span className="num" style={{ fontSize: 24 }}>{money(total)}</span></div>
+      {total < 0 && <div className="note warn">The discounts are bigger than the lessons. Take one off before sending.</div>}
+      <div className="row wrap" style={{ alignItems: "flex-start" }}>
+        <label className="field" style={{ flex: "0 0 170px" }}>Due
+          {CAL.sample ? <select className="input" value={due} onChange={(e) => setDue(e.target.value)}>{[due, "in 7 days", "in 14 days", "Friday 19 Feb"].filter((v, i, a) => a.indexOf(v) === i).map((v) => <option key={v}>{v}</option>)}</select>
+            : <input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} />}
+        </label>
+        <label className="field grow">Note for admins only<input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Not shown to the family" /></label>
+      </div>
+    </Modal>
+  );
+}
+
+export function InvoiceDrawer({ invoiceId, onClose }) {
+  const { s, act, toast } = useStore();
+  const [modal, setModal] = useState(null);
+  const inv = s.invoices.find((i) => i.id === invoiceId);
+  if (!inv) return null;
+  const f = s.families[inv.familyId];
+  const open = inv.status === "unpaid" || inv.status === "overdue";
+  const pdf = () => (CAL.sample ? toast(`Invoice ${inv.no} downloaded as a PDF`) : act(A.invoicePdf(inv.id)));
+  return (
+    <Drawer label={`Invoice ${inv.no}`} onClose={onClose}>
+      <div className="modal-head">
+        <div>
+          <div className="h2">Invoice {inv.no}</div>
+          <div className="muted"><Link to={`/families/${f.id}`} onClick={onClose}>{f.name} family</Link> · {inv.term}</div>
+        </div>
+        <div className="row" style={{ gap: 2 }}>
+          <Menu items={[{ label: "Edit", icon: "edit", run: () => setModal("edit") }, inv.status !== "draft" && { label: "Open the PDF", icon: "download", run: pdf }, { label: "Delete", icon: "trash", danger: true, run: () => setModal("delete") }].filter(Boolean)} />
+          <IconBtn icon="x" label="Close" onClick={onClose} />
+        </div>
+      </div>
+      <div className="modal-body" style={{ paddingBottom: 24, gap: 20 }}>
+        <div className="row between">
+          <span className="num" style={{ fontSize: 34 }}>{money(inv.amount)}</span>
+          {inv.status === "paid" ? <Status tone="green">Paid {inv.paidOn}</Status> : inv.status === "draft" ? <Status>Draft</Status> : <Status tone={inv.status === "overdue" ? "red" : "amber"}>{inv.status === "overdue" ? `Overdue ${inv.days} days` : `Due ${inv.due}`}</Status>}
+        </div>
+        <div className="card" style={{ boxShadow: "none" }}>
+          {inv.lines.map((l, i) => (
+            <div key={i} className="li" style={{ minHeight: 44 }}>
+              <span className="grow">{l.desc}</span>
+              <span className="muted tiny">{l.qty} × {money(Math.abs(l.unit))}</span>
+              <span style={{ flex: "0 0 70px", textAlign: "right", fontWeight: 600 }} className={l.unit < 0 ? "green" : ""}>{l.unit < 0 ? "−" : ""}{money(Math.abs(l.qty * l.unit))}</span>
+            </div>
+          ))}
+        </div>
+        <div className="kv">
+          {inv.status === "paid" && <><span>Paid</span><span>{inv.paidOn} by {inv.method}{inv.method === "card" ? " in the app (Stripe)" : ""}</span></>}
+          {open && <><span>Due</span><span>{inv.due}</span></>}
+          {open && <><span>Reminders</span><span>{inv.reminders ? `${inv.reminders} sent, last ${inv.lastReminder}` : "None yet"}<br /><span className="muted tiny">The app reminds families a week before, on the day, then weekly.</span></span></>}
+          {payHint(inv) && <><span>In the app</span><span><span className={payHint(inv).tone} style={{ fontWeight: 600 }}>{payHint(inv).text}</span><br /><span className="muted tiny">{payHint(inv).tip}</span></span></>}
+          <span>Xero</span><span>{inv.xero === "synced" ? "In Xero" : <>Not in Xero{open && <> · <LinkBtn onClick={() => act(A.xeroSync([inv.id]), "Sent to Xero")}>Send it now</LinkBtn></>}</>}</span>
+          {inv.note && <><span>Admin note</span><span>{inv.note}</span></>}
+        </div>
+        <div className="row wrap">
+          {open && <Btn tone="primary" onClick={() => setModal("pay")}>Mark paid</Btn>}
+          {open && s.can.remind && <Btn onClick={() => act(A.remind([inv.id]), "Reminder sent by email and app")}>Send a reminder now</Btn>}
+          {inv.status === "draft" && <Btn tone="primary" icon="send" onClick={() => act(A.sendDraft(inv.id), `Invoice ${inv.no} sent`)}>Send to the family</Btn>}
+          {inv.status !== "draft" && (CAL.sample || inv.xero === "synced") && <Btn icon="download" onClick={pdf}>PDF</Btn>}
+        </div>
+      </div>
+      {modal === "pay" && <MarkPaidModal invoiceId={inv.id} onClose={() => setModal(null)} />}
+      {modal === "edit" && <InvoiceModal invoiceId={inv.id} onClose={() => setModal(null)} />}
+      {modal === "delete" && <Confirm danger title={`Delete invoice ${inv.no}?`} text={inv.status === "draft" ? "The draft is removed for good. It was never sent to the family." : inv.xero === "synced" ? "The invoice and its PDF are removed for good. The record in Xero is not changed, so void it there too." : "The invoice is removed for good, and the family no longer sees it in the app."} confirm="Delete the invoice" onConfirm={() => { act(A.deleteInvoice(inv.id), `Invoice ${inv.no} deleted`); onClose(); }} onClose={() => setModal(null)} />}
+    </Drawer>
+  );
+}
+
+export function TokensModal({ familyId, onClose }) {
+  const { s, act } = useStore();
+  const f = s.families[familyId];
+  const [mode, setMode] = useState("add");
+  const [n, setN] = useState(1);
+  const [why, setWhy] = useState("");
+  const delta = mode === "add" ? Number(n) : mode === "remove" ? -Number(n) : Number(n) - f.tokens;
+  const after = Math.max(0, f.tokens + delta);
+  return (
+    <Modal title="Adjust lesson tokens" sub={`${f.name} family · ${f.tokens} now`} onClose={onClose}
+      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!why.trim() || after === f.tokens} onClick={() => { act(A.tokens(familyId, after - f.tokens, why.trim()), `Tokens set to ${after}`); onClose(); }}>Set to {after}</Btn></>}>
+      <div><Seg value={mode} onChange={setMode} options={[{ value: "add", label: "Add" }, { value: "remove", label: "Take away" }, { value: "set", label: "Set the total" }]} /></div>
+      <label className="field">{mode === "set" ? "New total" : "How many"}<input className="input" type="number" min="0" style={{ width: 120 }} value={n} onChange={(e) => setN(e.target.value)} /></label>
+      <label className="field">Why<input className="input" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="Lesson cancelled by us" /></label>
+      <p className="muted tiny">A token covers one one-off lesson. Tokens carry across terms and run out at the end of the year. This change goes in the activity log.</p>
+    </Modal>
+  );
+}
+
+export function StudentModal({ familyId, studentId, onClose }) {
+  const { s, act } = useStore();
+  const old = studentId && s.students[studentId];
+  const fam = s.families[familyId];
+  const [first, setFirst] = useState(old ? old.first : "");
+  const [last, setLast] = useState(old ? old.last : fam.name);
+  const [year, setYear] = useState(old ? old.year : 7);
+  const [subjects, setSubjects] = useState(old ? old.subjects : ["Maths"]);
+  const [school, setSchool] = useState(old ? old.school || "" : "");
+  const ok = first.trim() && last.trim() && subjects.length;
+  const save = () => {
+    act(A.saveStudent({ id: old ? old.id : `${familyId}-${first.trim().toLowerCase()}`, familyId, first: first.trim(), last: last.trim(), year: Number(year), subjects: SUBJECTS.filter((x) => subjects.includes(x)), school: school.trim() }), old ? `${first.trim()}'s details saved` : `${first.trim()} added`);
+    onClose();
+  };
+  return (
+    <Modal title={old ? `Edit ${old.first}` : "Add a student"} sub={`${fam.name} family`} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!ok} onClick={save}>{old ? "Save" : "Add student"}</Btn></>}>
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <label className="field grow">First name<input className="input" value={first} onChange={(e) => setFirst(e.target.value)} /></label>
+        <label className="field grow">Last name<input className="input" value={last} onChange={(e) => setLast(e.target.value)} /></label>
+      </div>
+      <label className="field">School year
+        <select className="input" style={{ width: 140 }} value={year} onChange={(e) => setYear(e.target.value)}>{[...new Set([...YEARS, old && old.year].filter(Boolean))].map((y) => <option key={y} value={y}>Year {y}</option>)}</select>
+        <span className="muted tiny" style={{ fontWeight: 400 }}>Years 5 and 6 are ${rateFor(5)} a lesson. Years 7 to 10 are ${rateFor(7)}.</span>
+      </label>
+      <div className="field">Subjects<Picks value={subjects} onChange={setSubjects} options={SUBJECTS} /></div>
+      <label className="field">School<input className="input" value={school} onChange={(e) => setSchool(e.target.value)} placeholder="Kingsgrove High" /></label>
+    </Modal>
+  );
+}
+
+export function FamilyModal({ familyId, onClose, onSaved }) {
+  const { s, act } = useStore();
+  const old = familyId && s.families[familyId];
+  const [v, setV] = useState(old ? { name: old.name, parent: old.parent, phone: old.phone, email: old.email, suburb: old.suburb || "", p2: old.parent2 || { name: "", phone: "", email: "" } } : { name: "", parent: "", phone: "", email: "", suburb: "", p2: { name: "", phone: "", email: "" } });
+  const [second, setSecond] = useState(!!(old && old.parent2));
+  const set = (patch) => setV({ ...v, ...patch });
+  const id = old ? old.id : v.name.trim().toLowerCase().replace(/[^a-z]/g, "");
+  const ok = v.name.trim() && v.parent.trim() && v.phone.trim() && v.email.trim() && (old || !s.families[id]);
+  const save = () => {
+    const done = act(A.saveFamily({ id, name: v.name.trim(), parent: v.parent.trim(), phone: v.phone.trim(), email: v.email.trim(), suburb: v.suburb.trim(), parent2: second && v.p2.name.trim() ? v.p2 : null }), old ? "Family details saved" : `${v.name.trim()} family created`);
+    onClose();
+    // The real portal only knows the new family's id once the account exists.
+    if (onSaved) Promise.resolve(done).then((out) => { if (CAL.sample) onSaved(id); else if (out && out.id) onSaved(out.id); });
+  };
+  // A parent signs in with their email, so it stays as it is once the account exists.
+  const locked = !!old && !CAL.sample;
+  const linked = !!(old && old.parent2 && old.parent2.id);
+  const swap = () => set({ parent: v.p2.name, phone: v.p2.phone, email: v.p2.email, p2: { name: v.parent, phone: v.phone, email: v.email } });
+  return (
+    <Modal title={old ? `Edit the ${old.name} family` : "New family"} sub={old ? "" : "For a family who didn't come through the website form"} onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!ok} onClick={save}>{old ? "Save" : "Create and email a login"}</Btn></>}>
+      <label className="field">Family name<input className="input" value={v.name} onChange={(e) => set({ name: e.target.value })} placeholder="Haddad" disabled={!!old} /></label>
+      <label className="field">Main parent<input className="input" value={v.parent} onChange={(e) => set({ parent: e.target.value })} placeholder="Mona Haddad" /></label>
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <label className="field grow">Phone<input className="input" value={v.phone} onChange={(e) => set({ phone: e.target.value })} /></label>
+        <label className="field grow">Email<input className="input" type="email" value={v.email} onChange={(e) => set({ email: e.target.value })} disabled={locked} title={locked ? "A login email can't be changed here" : undefined} /></label>
+      </div>
+      <label className="field">Suburb<input className="input" style={{ width: 220 }} value={v.suburb} onChange={(e) => set({ suburb: e.target.value })} placeholder="Narwee" /></label>
+      {!s.families[id] || old ? null : <div className="note warn">There is already a {v.name.trim()} family.</div>}
+      {linked ? <p className="muted">Second parent: {old.parent2.name}, who has their own login.</p> : second ? (
+        <>
+          <div className="row between"><span className="label">Second parent</span><span className="row" style={{ gap: 14 }}><LinkBtn onClick={swap}>Make them the main parent</LinkBtn><LinkBtn tone="danger" onClick={() => { setSecond(false); set({ p2: { name: "", phone: "", email: "" } }); }}>Unlink</LinkBtn></span></div>
+          <input className="input" value={v.p2.name} onChange={(e) => set({ p2: { ...v.p2, name: e.target.value } })} placeholder="Name" aria-label="Second parent name" />
+          <div className="row">
+            <input className="input" value={v.p2.phone} onChange={(e) => set({ p2: { ...v.p2, phone: e.target.value } })} placeholder="Phone" aria-label="Second parent phone" />
+            <input className="input" value={v.p2.email} onChange={(e) => set({ p2: { ...v.p2, email: e.target.value } })} placeholder="Email" aria-label="Second parent email" />
+          </div>
+        </>
+      ) : <div><LinkBtn onClick={() => setSecond(true)}>Link a second parent</LinkBtn></div>}
+    </Modal>
+  );
+}
+
+export function ClassModal({ classId, onClose }) {
+  const { s, act } = useStore();
+  const old = classId && cls(s, classId);
+  const dayOptions = CAL.sample ? DAYS : WEEKDAYS;
+  const hourOptions = CAL.sample ? HOURS : [...new Map([...START_TIMES, ...HOURS].map((h) => [h.k, h])).values()].sort((a, b) => a.k - b.k);
+  const [day, setDay] = useState(old ? old.day : (DAYS[0] || dayOptions[0]).k);
+  const [hour, setHour] = useState(old ? old.hour : (HOURS[0] || { k: 16 }).k);
+  const [cap, setCap] = useState(old ? old.cap : 4);
+  const [name, setName] = useState(old ? old.name : "");
+  const [tutors, setTutors] = useState(old ? old.tutors : []);
+  const staff = Object.values(s.staff);
+  const time = (hourOptions.find((h) => h.k === Number(hour)) || hourOptions[0]).time;
+  const clash = s.classes.some((c) => c.day === day && c.hour === Number(hour) && (!old || c.id !== old.id) && !name.trim());
+  const save = () => {
+    const id = old ? old.id : `${day}-${hour}${name.trim() ? `-${name.trim().toLowerCase().replace(/[^a-z0-9]/g, "")}` : ""}`;
+    act(A.saveClass({ enrolled: [], ...old, id, day, hour: Number(hour), time, cap: Number(cap), name: name.trim(), tutors }), old ? "Class saved. Future rolls updated" : "Class created");
+    onClose();
+  };
+  return (
+    <Modal title={old ? `Edit ${slot(old)}` : "New class"} sub={old ? "Changes apply from this week on" : "A class is a day and a time. Students of any year and subject can share it."} onClose={onClose}
+      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={clash || cap < 1} onClick={save}>{old ? "Save" : "Create class"}</Btn></>}>
+      <div className="row" style={{ alignItems: "flex-start" }}>
+        <label className="field grow">Day<select className="input" value={day} onChange={(e) => setDay(e.target.value)}>{dayOptions.map((d) => <option key={d.k} value={d.k}>{d.long}</option>)}</select></label>
+        <label className="field grow">Starts<select className="input" value={hour} onChange={(e) => setHour(e.target.value)}>{hourOptions.map((h) => <option key={h.k} value={h.k}>{h.time}</option>)}</select></label>
+        <label className="field" style={{ flex: "0 0 96px" }}>Seats<input className="input" type="number" min="1" max="8" value={cap} onChange={(e) => setCap(e.target.value)} /></label>
+      </div>
+      {clash && <div className="note warn">There is already a class at that time. Give this one a name to run two side by side.</div>}
+      <label className="field">Name, if it needs one<input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Year 11 Mathematics Advanced" /><span className="muted tiny" style={{ fontWeight: 400 }}>Leave empty for a normal class. Year 11 groups take up to 8.</span></label>
+      <div className="field">Tutors every week<Picks value={tutors.map((t) => s.staff[t].name)} onChange={(names) => setTutors(staff.filter((t) => names.includes(t.name)).map((t) => t.id))} options={staff.map((t) => t.name)} /></div>
+    </Modal>
+  );
+}
+
+function ThisWeek({ c, onAdd }) {
+  const { s, act } = useStore();
+  const w = wk(s, c.id);
+  const people = roll(s, c);
+  const chk = rosterCheck(s, c);
+  const free = freeThisWeek(s, c);
+  if (w.missing) return <div className="note">{CAL.inTerm ? "There is no roll for this class this week. Make the rolls in Settings, under Terms." : `No classes this week. ${CAL.holiday}`}</div>;
+  if (w.cancelled) return <div className="stack-sm"><div className="note warn">{s.can.sessionNotify ? "Cancelled this week. Families were told by app and email, and each got a token." : "Cancelled this week. Each family got a token, and the app shows the class as cancelled."}</div><div><LinkBtn onClick={() => act(A.restoreSession(c.id), "Session is back on")}>Put it back on</LinkBtn></div></div>;
+  return (
+    <>
+      <div className="table4">
+        {people.map(({ st, kind }) => (
+          <div key={st.id} className={`chair ${kind}`}>
+            <Avatar name={fullName(st)} />
+            <span>{st.first}</span>
+            <small>{kind === "away" ? "Away" : kind === "oneoff" ? "One-off" : st.year ? `Year ${st.year}` : ""}</small>
+          </div>
+        ))}
+        {Array.from({ length: Math.max(0, c.cap - people.length) }, (_, i) => (
+          <button key={i} type="button" className="chair free" onClick={onAdd}>
+            <span className="avatar"><Icon name="plus" size={16} /></span>
+            <span>Free seat</span>
+            <small>Add a student</small>
+          </button>
+        ))}
+      </div>
+      <div className="kv">
+        <span>{CAL.nextWeek ? "Next week" : "This week"}</span><span>{attending(s, c)} coming, {free > 0 ? `${free} free` : "full"}</span>
+        <span>Tutors</span>
+        <span>
+          {rostered(s, c).map((t) => `${s.staff[t].name} (${s.staff[t].role})`).join(", ") || "Nobody rostered"}
+          {(chk.kind === "over" || chk.kind === "under") && <div style={{ marginTop: 6 }}><Status tone={chk.kind === "under" ? "red" : "amber"}>{chk.text}</Status></div>}
+        </span>
+      </div>
+      <div>
+        {people.length === 0 && <p className="muted">Nobody is coming this week.</p>}
+        {people.map(({ st, kind }) => (
+          <div key={st.id} className="li" style={{ padding: "10px 0" }}>
+            <div className="grow">
+              <Link to={`/families/${st.familyId}`}>{fullName(st)}</Link>
+              <div className="muted tiny">{about(st)}{kind === "away" ? " · away, token given" : kind === "oneoff" ? " · this week only" : ""}</div>
+            </div>
+            {kind === "enrolled" && <LinkBtn onClick={() => act(A.markAway(c.id, st.id), `${st.first} marked away. Token given`)}>Mark away</LinkBtn>}
+            {kind === "away" && <LinkBtn onClick={() => act(A.undoAway(c.id, st.id), `${st.first} is coming after all`)}>Undo away</LinkBtn>}
+            {kind === "oneoff" && <LinkBtn onClick={() => act(A.removeOneOff(c.id, st.id), `${st.first} removed from this week`)}>Remove</LinkBtn>}
+          </div>
+        ))}
+      </div>
+      <div><Btn tone="primary" icon="plus" onClick={onAdd}>Add a student</Btn></div>
+    </>
+  );
+}
+
+// Taking a student out of a class for good. Asks why, so nobody is removed by a stray click.
+export function LeaveModal({ st, classId, onClose }) {
+  const { s, act } = useStore();
+  const [reason, setReason] = useState("");
+  const c = cls(s, classId);
+  const last = classesOf(s, st.id).length === 1;
+  return (
+    <Modal title={`Remove ${st.first} from ${slot(c)}?`} sub={last ? `This is ${st.first}'s only class, so they are leaving Tenacity` : `${st.first} keeps their other class`} onClose={onClose}
+      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="danger" disabled={!reason} onClick={() => { act(A.unenrol(st.id, classId, reason), `${st.first} removed from ${slot(c)}`); onClose(); }}>Remove</Btn></>}>
+      <div className="field">Why are they leaving this class?
+        <Pick1 value={reason} onChange={setReason} options={LEAVE_REASONS} />
+      </div>
+      <p className="muted tiny">{st.first} comes off every future roll and the seat opens up. A family that leaves mid-term pays for the lessons attended, so adjust their invoice if needed. The reason feeds the Students report.</p>
+    </Modal>
+  );
+}
+
+function EveryWeek({ c }) {
+  const { s, act } = useStore();
+  const [moving, setMoving] = useState(null);
+  const [leaving, setLeaving] = useState(null);
+  const [ask, asking] = useConfirm();
+  const waiting = s.waitlist.filter((x) => x.classId === c.id && (x.status === "active" || x.status === "offered"));
+  const free = freePermanent(c);
+  return (
+    <>
+      <div>
+        <div className="label" style={{ marginBottom: 2 }}>Enrolled, {c.enrolled.length} of {c.cap}</div>
+        {c.enrolled.length === 0 && <p className="muted">Nobody is enrolled in this class yet.</p>}
+        {c.enrolled.map((id) => {
+          const st = s.students[id];
+          return (
+            <div key={id} className="li" style={{ padding: "10px 0" }}>
+              <Avatar name={fullName(st)} size={30} />
+              <div className="grow"><Link to={`/families/${st.familyId}`}>{fullName(st)}</Link><div className="muted tiny">{about(st)}</div></div>
+              <LinkBtn onClick={() => setMoving(id)}>Swap class</LinkBtn>
+              <LinkBtn tone="danger" onClick={() => setLeaving(id)}>Remove</LinkBtn>
+            </div>
+          );
+        })}
+      </div>
+      <div>
+        <div className="label" style={{ marginBottom: 2 }}>Tutors</div>
+        {c.tutors.map((t) => <div key={t} className="li" style={{ padding: "10px 0" }}><Avatar one name={s.staff[t].name} size={30} /><span className="grow">{s.staff[t].name}<span className="muted"> · {s.staff[t].role}</span></span></div>)}
+        {c.tutors.length === 0 && <p className="muted">Nobody is rostered. An empty class needs no tutor.</p>}
+      </div>
+      <div>
+        <div className="label" style={{ marginBottom: 2 }}>Waitlist</div>
+        {waiting.length === 0 && <p className="muted">Nobody is waiting to swap into this class.</p>}
+        {waiting.map((x) => {
+          const st = s.students[x.studentId];
+          return (
+            <div key={x.id} className="li wrap" style={{ padding: "10px 0" }}>
+              <div className="grow"><Link to={`/families/${st.familyId}`}>{fullName(st)}</Link><div className="muted tiny">Since {x.added}{x.from ? ` · now in ${slot(cls(s, x.from))}` : ""}{x.status === "offered" ? ` · offered, holds until ${x.expires}` : ""}</div></div>
+              {x.status === "active" && free > 0 && <LinkBtn onClick={() => act(A.waitOffer(x.id), "Seat offered. The family has been told")}>Offer the seat</LinkBtn>}
+              {free > 0 && <LinkBtn onClick={() => act(A.waitPromote(x.id), `${st.first} moved into ${slot(c)}`)}>Move them in</LinkBtn>}
+              <LinkBtn tone="danger" onClick={() => ask({ title: `Take ${st.first} off the waitlist?`, text: `${st.first} loses their place in the queue for ${slot(c)}.`, confirm: "Take off", onConfirm: () => act(A.waitRemove(x.id), "Taken off the waitlist") })}>Take off</LinkBtn>
+            </div>
+          );
+        })}
+      </div>
+      {asking}
+      {leaving && <LeaveModal st={s.students[leaving]} classId={c.id} onClose={() => setLeaving(null)} />}
+      {moving && <PickClassModal askWeek title={`Swap ${s.students[moving].first} to another class`} sub={`From ${slot(c)}`} exclude={classesOf(s, moving).map((x) => x.id)} confirm="Swap" onClose={() => setMoving(null)} onPick={(to, week) => act(A.move(moving, c.id, to, week), `${s.students[moving].first} swapped to ${slot(cls(s, to))}`)} />}
+    </>
+  );
+}
+
+// The rolls already held this term, newest first.
+function HeldWeeks({ c }) {
+  const { s } = useStore();
+  const rolls = s.rolls[c.id] || [];
+  return (
+    <div>
+      {rolls.length === 0 && <p className="muted">No class has been held yet this term.</p>}
+      {rolls.map((r) => (
+        <div key={r.id} className="li wrap" style={{ padding: "12px 0", alignItems: "flex-start" }}>
+          <span style={{ flex: "0 0 96px" }}><b style={{ fontWeight: 700 }}>Week {r.week}</b><div className="muted tiny">{r.date}</div></span>
+          <span className="grow">
+            {r.cancelled ? <span className="muted">Cancelled</span> : r.people.map((p, i) => <span key={p.id} className={p.here ? "" : "muted"}>{i > 0 && ", "}{p.here ? p.first : <s>{p.first}</s>}{p.oneOff && <span className="muted"> (one-off)</span>}</span>)}
+            {!r.cancelled && r.people.length === 0 && <span className="muted">Nobody on the roll</span>}
+            {!r.cancelled && <div className="muted tiny">{r.people.filter((p) => p.here).length} came{r.marked ? "" : " · roll not marked by the tutor"}</div>}
+          </span>
+        </div>
+      ))}
+      <p className="muted tiny">Tutors mark the roll in the app. To change an old roll, <a href={`/classic/classes/${c.id}`}>open this class in the classic portal</a>.</p>
+    </div>
+  );
+}
+
+function PastWeeks({ c }) {
+  const { s, toast } = useStore();
+  const d = DAYS.find((x) => x.k === c.day);
+  const weeks = Array.from({ length: WEEK - 1 }, (_, i) => WEEK - 1 - i);
+  return (
+    <div>
+      {weeks.map((n) => {
+        const marks = c.enrolled.map((id) => ({ st: s.students[id], here: s.students[id].att.length ? s.students[id].att[5 + n] !== 0 : true }));
+        return (
+          <div key={n} className="li wrap" style={{ padding: "12px 0", alignItems: "flex-start" }}>
+            <span style={{ flex: "0 0 96px" }}><b style={{ fontWeight: 700 }}>Week {n}</b><div className="muted tiny">{d.short} {d.date - (WEEK - n) * 7 + (d.date - (WEEK - n) * 7 < 1 ? 31 : 0)} {d.date - (WEEK - n) * 7 < 1 ? "Jan" : "Feb"}</div></span>
+            <span className="grow">{marks.map(({ st, here }, i) => <span key={st.id} className={here ? "" : "muted"}>{i > 0 && ", "}{here ? st.first : <s>{st.first}</s>}</span>)}{marks.length === 0 && <span className="muted">No roll</span>}<div className="muted tiny">{marks.filter((m) => m.here).length} of {marks.length} came</div></span>
+            <LinkBtn onClick={() => toast("Roll opened for editing")}>Edit roll</LinkBtn>
+          </div>
+        );
+      })}
+      <p className="muted tiny">Rolls are made for the whole term when a term is set up. Remake them in Settings, under Terms.</p>
+    </div>
+  );
+}
+
+export function ClassDrawer({ classId, onClose }) {
+  const { s, act } = useStore();
+  const c = cls(s, classId);
+  const w = c ? wk(s, c.id) : {};
+  const [tab, setTab] = useState(w.missing ? "every" : "week");
+  const [modal, setModal] = useState(null);
+  if (!c) return null;
+  const waiting = s.waitlist.filter((x) => x.classId === c.id && (x.status === "active" || x.status === "offered")).length;
+  return (
+    <Drawer label={classLabel(c)} onClose={onClose}>
+      <div className="modal-head">
+        <div>
+          <div className="h2">{slot(c)}</div>
+          <div className="muted">{c.name ? `${c.name} · ` : ""}{c.enrolled.length} of {c.cap} seats taken every week</div>
+        </div>
+        <div className="row" style={{ gap: 2 }}>
+          <Menu items={[{ label: "Edit class", icon: "edit", run: () => setModal("edit") }, !w.cancelled && !w.missing && { label: CAL.nextWeek ? "Cancel next week's session" : "Cancel this week's session", icon: "ban", run: () => setModal("cancel") }, { label: "Delete class", icon: "trash", danger: true, run: () => setModal("delete") }]} />
+          <IconBtn icon="x" label="Close" onClick={onClose} />
+        </div>
+      </div>
+      <div className="modal-body" style={{ paddingBottom: 24, gap: 20 }}>
+        <Tabs value={tab} onChange={setTab} options={[["week", CAL.nextWeek ? "Next week" : "This week"], ["every", `Every week${waiting ? ` · ${waiting} waiting` : ""}`], ["past", "Past weeks"]]} />
+        {tab === "week" && <ThisWeek c={c} onAdd={() => setModal("add")} />}
+        {tab === "every" && <EveryWeek c={c} />}
+        {tab === "past" && (s.rolls ? <HeldWeeks c={c} /> : <PastWeeks c={c} />)}
+      </div>
+      {modal === "add" && <AddStudentModal classId={c.id} onClose={() => setModal(null)} />}
+      {modal === "edit" && <ClassModal classId={c.id} onClose={() => setModal(null)} />}
+      {modal === "cancel" && (
+        <Confirm title={CAL.nextWeek ? "Cancel next week's session?" : "Cancel this week's session?"} text={s.can.sessionNotify ? `${attending(s, c)} ${attending(s, c) === 1 ? "family is" : "families are"} told by app and email, and each gets a token. The tutors are taken off the roster.` : `Each family coming gets a token and the app shows the class as cancelled. Nobody is messaged, so let the ${attending(s, c)} ${attending(s, c) === 1 ? "family" : "families"} and the tutors know.`}
+          confirm="Cancel the session" onConfirm={() => act(A.cancelSession(c.id), `${slot(c)} cancelled`)} onClose={() => setModal(null)} />
+      )}
+      {modal === "delete" && (
+        <Confirm danger title={`Delete ${slot(c)}?`} text={c.enrolled.length ? `${c.enrolled.length} ${c.enrolled.length === 1 ? "student loses their" : "students lose their"} seat and the class comes off every future roll. Swap them to another class first if they are staying.` : "The class comes off every future roll. Past rolls are kept."}
+          confirm="Delete the class" onConfirm={() => { act(A.deleteClass(c.id), `${slot(c)} deleted`); onClose(); }} onClose={() => setModal(null)} />
+      )}
+    </Drawer>
+  );
+}
+export const SessionDrawer = ClassDrawer;
