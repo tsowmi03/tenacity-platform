@@ -376,6 +376,10 @@ const local = {
   // terms: [{ n, startDate, endDate, weeks }], dates as YYYY-MM-DD.
   addTerms: (year, terms) => (s) => log({ ...s, terms: [...s.terms, ...terms.map((t) => ({ id: `t${year}-${t.n}`, year, n: t.n, start: dayMonth(t.startDate), end: dayMonth(t.endDate), startDate: t.startDate, endDate: t.endDate, weeks: t.weeks, status: "Upcoming", rolls: false }))] }, `${terms.length} ${terms.length === 1 ? "term" : "terms"} created for ${year}.`),
   saveTerm: (t) => (s) => log(mapList(s, "terms", t.id, t), `Term ${t.n} ${t.year} edited.`),
+  // These three only matter on live data: the sample centre has no unlinked students or held rolls.
+  fixRoll: () => (s) => s,
+  linkParent: () => (s) => s,
+  unlinkStudent: () => (s) => s,
   createRolls: (id) => (s) => { const t = s.terms.find((x) => x.id === id); return log(mapList(s, "terms", id, { rolls: true }), `Rolls created for Term ${t.n} ${t.year}: ${s.classes.length} classes, ${t.weeks} weeks.`); },
 };
 

@@ -51,7 +51,7 @@ function UpdateBar() {
 }
 
 // Links saved from the portal this one replaced still land somewhere sensible.
-const OLD = [["/enrolments", "/new"], ["/leads", "/new"], ["/referrals", "/new?tab=referrals"], ["/year-11-interest", "/new?tab=y11"], ["/people", "/families"], ["/invoices", "/money"], ["/terms", "/settings"], ["/audit", "/settings"], ["/parent-feedback", "/reports?tab=feedback"], ["/weekly-update", "/announcements"], ["/xero-backfill", "/money"], ["/login", "/today"]];
+const OLD = [["/enrolments", "/new"], ["/leads", "/new"], ["/referrals", "/new?tab=referrals"], ["/year-11-interest", "/new?tab=y11"], ["/people", "/families"], ["/invoices", "/money"], ["/terms", "/settings"], ["/audit", "/settings?tab=activity"], ["/parent-feedback", "/reports?tab=feedback"], ["/weekly-update", "/announcements"], ["/xero-backfill", "/money"], ["/login", "/today"]];
 function OldEnrolment() { const { enrolmentId } = useParams(); return <Navigate to={`/new/${enrolmentId}`} replace />; }
 
 function Gate() {

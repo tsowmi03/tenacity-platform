@@ -124,6 +124,11 @@ function firstRolls(docs) {
   docs.forEach((d) => { if (d.dateIso) [...list(d.attendance), ...Object.keys(d.marks || {})].forEach((id) => { if (!first[id] || d.dateIso < first[id]) first[id] = d.dateIso; }); });
   return first;
 }
+function lastRolls(docs) {
+  const last = {};
+  docs.forEach((d) => { if (d.dateIso) [...list(d.attendance), ...Object.keys(d.marks || {})].forEach((id) => { if (!last[id] || d.dateIso > last[id]) last[id] = d.dateIso; }); });
+  return last;
+}
 const wasAway = (doc, id, first) => { const mark = (doc.marks || {})[id]; return mark === "away" || mark === "absent" || Boolean(first[id] && first[id] < doc.dateIso); };
 
 function attendanceHistory(student, classes, attendance, today, termId) {
@@ -292,7 +297,50 @@ const SAY = {
   "terms.createForYear": (who) => `${who} added a year of terms.`,
   "term.attendance.regenerate": (who, x) => `${who} made the rolls for ${x.target || "a term"}.`,
   "class.attendance.generate": (who, x) => `${who} made the rolls for ${x.cls}.`,
+  "attendance.mark": (who, x) => (x.corrected ? `${who} corrected the${x.weekNo ? ` week ${x.weekNo}` : ""} roll for ${x.cls}.` : `${who} marked the roll for ${x.cls}.`),
+  "attendance.bookings_update": (who, x) => `${who} changed who is booked into ${x.cls}.`,
+  "attendance.uncancel": (who, x) => `${who} put ${x.student || "a student"} back on the roll for ${x.cls}.`,
+  "parent.link_student": (who, x) => `${who} linked ${x.studentName || "a student"} to ${x.target || "a parent"}.`,
+  "parent.unlink_student": (who, x) => `${who} unlinked ${x.studentName || "a student"} from ${x.target || "a parent"}.`,
+  "waitlist.join": (who, x) => `${who} joined the waitlist for ${x.cls}.`,
+  "waitlist.cancel": (who, x) => `${who} left the waitlist for ${x.cls}.`,
+  "waitlist.promote": (who, x) => `${who} moved ${x.student || "a student"} off the waitlist into ${x.cls}.`,
+  "announcement.create": (who, x) => `${who} posted the announcement${x.target ? ` "${x.target}"` : ""}.`,
+  "announcement.update": (who, x) => `${who} edited the announcement${x.target ? ` "${x.target}"` : ""}.`,
+  "announcement.delete": (who, x) => `${who} deleted the announcement${x.target ? ` "${x.target}"` : ""}.`,
+  "invoiceDraft.update": (who, x) => `${who} edited a draft invoice${x.name ? ` for ${x.name}` : ""}.`,
+  "invoiceDraft.delete": (who, x) => `${who} deleted a draft invoice${x.name ? ` for ${x.name}` : ""}.`,
+  "profile.update": (who) => `${who} updated their own details.`,
+  "student.unenrol": (who) => `${who} removed a student from their account.`,
+  "user.delete_account": (who) => `${who} deleted their own account.`,
+  "terms.accept": (who) => `${who} accepted the terms and conditions.`,
+  "report.generate": (who, x) => `${who} opened ${x.target || "a report"}.`,
+  "report.export": (who, x) => `${who} downloaded ${x.target || "a report"}${x.format ? ` as ${x.format}` : ""}.`,
+  "invoice.pdf.get": (who, x) => `${who} opened an invoice PDF${x.name ? ` for ${x.name}` : ""}.`,
 };
+// Which part of the business an entry belongs to: what the log is filtered by.
+const AREAS = [["Money", /^(invoice|invoiceDraft|pay)\./], ["Reports", /^report\./], ["People", /^(user|student|parent|family|profile)\.|^terms\.accept$/], ["Classes", /^(class|attendance|waitlist|term|terms)\./],
+  ["Roster", /^(roster|staff)\./], ["Enrolments", /^(enrolment|referral)\./], ["Messages", /^(announcement|parentEmailBlast)\./]];
+const areaOf = (action) => (AREAS.find(([, test]) => test.test(String(action || ""))) || ["Other"])[0];
+const fullTime = (iso) => (iso ? new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Sydney", weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(iso)) : "");
+const WORDS = { lessonTokens: "Tokens", attendance: "On the roll", amountDue: "Amount", parentName: "Parent", studentName: "Student", className: "Class", staffName: "Tutor", coverName: "Covered by", parentId: "Parent", studentId: "Student", classId: "Class", classIds: "Classes", studentIds: "Students" };
+const wordsOf = (key) => WORDS[key] || String(key).replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_.]+/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
+function valueOf(v, known) {
+  if (v === null || v === undefined || v === "") return "None";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (Array.isArray(v)) return v.length ? `${v.slice(0, 12).map((x) => valueOf(x, known)).join(", ")}${v.length > 12 ? ` and ${v.length - 12} more` : ""}` : "None";
+  if (typeof v === "object") return Object.entries(v).slice(0, 12).map(([k, x]) => `${known(k) || wordsOf(k)}: ${valueOf(x, known)}`).join(", ") || "None";
+  return known(v) || String(v);
+}
+/** What an entry recorded, as [label, value] pairs with ids swapped for names where they are known. */
+function lines(v, known) {
+  if (v === null || v === undefined) return [];
+  if (typeof v !== "object" || Array.isArray(v)) return [["", valueOf(v, known)]];
+  // An id and its name often sit side by side (classId, className); once named they read the same, so one is kept.
+  const seen = new Set();
+  return Object.entries(v).map(([k, x]) => [known(k) || wordsOf(k), valueOf(x, known)]).filter(([k, x]) => !seen.has(`${k}|${x}`) && seen.add(`${k}|${x}`));
+}
+const KINDS = { attendance: "Roll", user: "Person", invoiceDraft: "Draft invoice", parentEmailBlast: "Email to parents" };
 // Not worth a line in the feed.
 const QUIET = new Set(["report.generate", "report.export", "invoice.pdf.get", "terms.accept"]);
 
@@ -347,21 +395,40 @@ export function shape(raw, nowValue = new Date()) {
     };
   });
 
-  // The rolls already held this term (or last term, in the holidays), newest first.
-  const pastTermId = clock.pastTerm ? clock.pastTerm.id : null;
-  const rolls = {};
-  classes.forEach((c) => {
-    const first = firstRolls(list(attendance[c.id]).filter((d) => d.termId === pastTermId));
-    rolls[c.id] = list(attendance[c.id]).filter((d) => d.dateIso && d.termId === pastTermId && dayNumber(d.dateIso) < clock.today)
+  // The rolls already held, newest first. `current` is the term running (or
+  // last term, in the holidays), where the class list says who belonged. For
+  // an older term the class has moved on, so a student belonged in a week if
+  // they were on a roll both before and after it.
+  const heldRolls = (c, docs, termId, current) => {
+    const term = list(docs).filter((d) => d.termId === termId);
+    const first = firstRolls(term), last = current ? {} : lastRolls(term);
+    const pool = current ? c.enrolled : Object.keys(first).filter((id) => students[id]);
+    return term.filter((d) => d.dateIso && dayNumber(d.dateIso) < clock.today)
       .sort((a, b) => b.dateIso.localeCompare(a.dateIso)).map((d) => {
-        const coming = list(d.attendance).filter((id) => students[id]), marks = d.marks || {};
-        const away = c.enrolled.filter((id) => !coming.includes(id) && wasAway(d, id, first));
+        const booked = list(d.attendance), coming = booked.filter((id) => students[id]), marks = d.marks || {};
+        const marked = (id) => marks[id] === "away" || marks[id] === "absent";
+        const away = pool.filter((id) => !coming.includes(id) && (current ? wasAway(d, id, first) : marked(id) || (first[id] < d.dateIso && last[id] > d.dateIso)));
+        const person = (id, more) => ({ id, first: students[id].first, name: `${students[id].first} ${students[id].last}`.trim(), ...more });
         return {
-          id: d.id, week: Number(d.weekNumber) || 0, date: dayMonth(d.dateIso), cancelled: d.cancelled === true, marked: Boolean(d.rollCompletedAt), tutors: list(d.tutors).filter((id) => staff[id]),
-          people: [...coming.map((id) => ({ id, first: students[id].first, here: marks[id] !== "away" && marks[id] !== "absent", oneOff: !c.enrolled.includes(id) })), ...away.map((id) => ({ id, first: students[id].first, here: false, oneOff: false }))],
+          id: d.id, termId, week: Number(d.weekNumber) || 0, date: dayMonth(d.dateIso), cancelled: d.cancelled === true, marked: Boolean(d.rollCompletedAt), tutors: list(d.tutors).filter((id) => staff[id]),
+          // On the roll then, but no longer a student here.
+          gone: booked.length - coming.length,
+          // `booked` people were expected that week, so who came can be corrected. The rest told us they were away.
+          // Rolls from before marks and bookings were kept apart record an absence as a mark alone, off the
+          // booking list; that is a mark like any other, so it can be corrected too.
+          people: [...coming.map((id) => person(id, { here: !marked(id), oneOff: current && !c.enrolled.includes(id), booked: true })), ...away.map((id) => person(id, { here: false, oneOff: false, booked: marked(id) }))],
         };
       });
+  };
+  const pastTermId = clock.pastTerm ? clock.pastTerm.id : null;
+  const rolls = {}, oldRolls = {};
+  classes.forEach((c) => {
+    rolls[c.id] = heldRolls(c, attendance[c.id], pastTermId, true);
+    oldRolls[c.id] = Object.fromEntries(Object.entries((raw.oldRolls || {})[c.id] || {}).map(([termId, docs]) => [termId, heldRolls(c, docs, termId, termId === pastTermId)]));
   });
+  // Every term that has started, newest first: the terms whose rolls can be looked back at.
+  const rollTerms = terms.filter((t) => t.startDateIso && dayNumber(t.startDateIso) <= clock.today)
+    .sort((a, b) => String(b.startDateIso).localeCompare(String(a.startDateIso))).map((t) => ({ id: t.id, label: termLabel(t) }));
 
   const invoices = [...list(raw.invoices), ...list(raw.drafts)].map((i) => invoiceFrom(i, familyOfParent, terms, clock.today, now));
   invoices.forEach((i) => {
@@ -431,18 +498,36 @@ export function shape(raw, nowValue = new Date()) {
     };
   });
 
-  const activity = list(raw.audit).filter((a) => !QUIET.has(a.action)).map((a) => {
-    const actor = users.find((u) => u.id === a.actorUid);
+  // The log: the latest entries, then any older pages an admin has asked for.
+  const usersById = new Map(users.map((u) => [u.id, u]));
+  const classById = new Map(classes.map((c) => [c.id, c]));
+  const known = (v) => {
+    if (typeof v !== "string") return null;
+    if (students[v]) return `${students[v].first} ${students[v].last}`.trim();
+    if (usersById.has(v)) return usersById.get(v).displayName || usersById.get(v).email || null;
+    if (classById.has(v)) { const c = classById.get(v), d = clock.days.find((x) => x.k === c.day); return `${d ? d.long : c.day} ${c.time}`; }
+    return null;
+  };
+  const seen = new Set();
+  const activity = [...list(raw.audit), ...list(raw.auditOlder)].filter((a) => !seen.has(a.id) && seen.add(a.id)).sort((a, b) => String(b.createdAtIso || "").localeCompare(String(a.createdAtIso || ""))).map((a) => {
+    const actor = usersById.get(a.actorUid);
     const who = actor ? (actor.role === "parent" ? actor.displayName : actor.firstName || actor.displayName) : a.actorEmail || "The system";
     const p = a.payloadSummary || {};
     const st = p.studentId && students[p.studentId];
     const say = SAY[a.action];
     const x = { name: p.parentName || "", amount: dollars(p.amountDue), student: st ? `${st.first} ${st.last}` : "", cls: classFromAudit(p.className || (a.targetType === "class" || a.targetType === "attendance" ? a.targetName : "")), target: a.targetName || "",
       staff: p.staffName || "", cover: p.coverName || "", day: p.day || "", studentName: p.studentName || "", total: dollars(p.total), week: a.targetType === "payWeek" ? `week of ${dayMonth(a.targetId)}` : "",
-      count: p.tutors || p.created || 0, more: p.students > 1 ? p.students - 1 : 0 };
+      count: p.tutors || p.created || 0, more: p.students > 1 ? p.students - 1 : 0, corrected: p.corrected === true, weekNo: Number(p.week) || 0, format: p.format ? String(p.format).toUpperCase() : "" };
     const parentId = p.parentId || (a.targetType === "user" ? a.targetId : actor && actor.role === "parent" ? actor.id : null);
     const day = relativeDay(a.createdAtIso, now);
-    return { id: a.id, when: day === "Today" ? relativeTime(a.createdAtIso, now).replace("Today ", "") : day, atIso: a.createdAtIso, who, role: a.actorRole || "", text: say ? say(who, x) : `${who}: ${String(a.action || "change").replace(/[._]/g, " ")}${a.targetName ? `, ${a.targetName}` : ""}.`, action: a.action, familyId: (st && st.familyId) || familyOfParent[parentId] || null, before: flat(a.before), after: flat(a.after) };
+    const role = a.actorRole || (actor && actor.role) || "";
+    return {
+      id: a.id, when: day === "Today" ? relativeTime(a.createdAtIso, now).replace("Today ", "") : day, atIso: a.createdAtIso, at: fullTime(a.createdAtIso), who, email: a.actorEmail || (actor && actor.email) || "", role,
+      text: say ? say(who, x) : `${who}: ${String(a.action || "change").replace(/[._]/g, " ")}${a.targetName ? `, ${a.targetName}` : ""}.`, action: a.action || "", area: areaOf(a.action), minor: QUIET.has(a.action),
+      familyId: (st && st.familyId) || familyOfParent[parentId] || null, before: flat(a.before), after: flat(a.after),
+      // Everything recorded, a line each, for the detail under an entry.
+      was: lines(a.before, known), now: lines(a.after, known), more: lines(p, known), record: [a.targetType && (KINDS[a.targetType] || wordsOf(a.targetType)), a.targetName || known(a.targetId) || a.targetId].filter(Boolean).join(": "),
+    };
   });
 
   // Time off lives on the tutor's own record, as a day number.
@@ -458,9 +543,11 @@ export function shape(raw, nowValue = new Date()) {
 
   return {
     clock, me: raw.me || null,
-    families, students, classes, staff, invoices, week, rolls, waitlist,
+    families, students, classes, staff, invoices, week, rolls, oldRolls, rollTerms, rollTerm: pastTermId, waitlist,
     queue: queueFrom(list(raw.leads), list(raw.enrolments), familyOfParent, referralsRaw, now, new Set(classes.map((c) => c.id))),
     referrals, y11, announcements, reach, emails, mail: recipientSummary(users), survey, surveyMeta: { statements: ALL_STATEMENTS.map((q) => q.text), uses: APP_USAGE_OPTIONS.map((o) => o.label) }, terms: termRows, activity,
+    // Whether the log has been read back to its first entry.
+    activityEnd: raw.auditEnd === true || raw.auditShort === true,
     // Kept by the features that arrive with the ops backend. Empty until then.
     leave, left, dismissed: list(raw.dismissed),
     // Days still to come that have a roll, as day numbers: where time off can be booked.

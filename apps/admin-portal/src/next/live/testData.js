@@ -94,3 +94,20 @@ export function rawData() {
   raw.attendance = Object.fromEntries(Object.entries(attendance).map(([classId, docs]) => [classId, docs.map(([id, data]) => S.normalizeAttendance(id, data))]));
   return raw;
 }
+
+/** Monday's rolls from the term before, as the portal reads them when an admin looks back. */
+export function oldRolls() {
+  const docs = [
+    roll("2029_T4", 1, "2029-10-08T05:00:00Z", { attendance: ["student-1", "student-gone"], tutors: ["tutor-1"], marks: { "student-1": "here" }, rollCompletedAt: ts("2029-10-08T07:00:00Z") }),
+    roll("2029_T4", 2, "2029-10-15T05:00:00Z", { attendance: ["student-gone"], tutors: ["tutor-1"] }),
+    roll("2029_T4", 3, "2029-10-22T05:00:00Z", { attendance: ["student-1"], tutors: ["tutor-1"], marks: { "student-1": "away" } }),
+  ];
+  return { "class-mon": { "2029_T4": docs.map(([id, data]) => S.normalizeAttendance(id, data)) } };
+}
+
+/** An older page of the activity log. The last entry is one the latest page already holds. */
+export const olderAudit = () => [
+  { id: "audit-old-2", actorUid: "admin-1", actorEmail: "avery@example.test", actorRole: "admin", action: "attendance.mark", targetType: "attendance", targetId: "2030_T1_W1", targetName: "Monday 4:00pm", payloadSummary: { classId: "class-mon", className: "Monday 4:00pm", corrected: true, week: 1 }, before: { "student-2": "away" }, after: { "student-2": "here" }, createdAtIso: "2030-02-05T00:00:00.000Z" },
+  { id: "audit-old-1", actorUid: "admin-1", actorRole: "admin", action: "report.export", targetType: "report", targetId: "owing", targetName: "the owing report", payloadSummary: { format: "csv", rowCount: 4 }, createdAtIso: "2030-02-03T00:00:00.000Z" },
+  { id: "audit-1", actorUid: "admin-1", action: "invoice.create", createdAtIso: "2030-02-15T00:00:00.000Z" },
+];

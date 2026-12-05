@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-05 | [The new admin portal does everything the classic one did (AWP-37)](#2026-12-05--the-new-admin-portal-does-everything-the-classic-one-did-awp-37) |
 | 2026-12-05 | [The term rollover activates a term added after the last one ended (TP-51)](#2026-12-05--the-term-rollover-activates-a-term-added-after-the-last-one-ended-tp-51) |
 | 2026-12-05 | [The admin portal sends reminders, term invoices and emails itself (AWP-35)](#2026-12-05--the-admin-portal-sends-reminders-term-invoices-and-emails-itself-awp-35) |
 | 2026-12-04 | [The admin portal is redesigned and runs on the live data (AWP-33, AWP-34)](#2026-12-04--the-admin-portal-is-redesigned-and-runs-on-the-live-data-awp-33-awp-34) |
@@ -299,6 +300,24 @@ omitted, and open follow-ups are tracked at the bottom.
 
 ---
 
+## 2026-12-05 — The new admin portal does everything the classic one did (AWP-37)
+
+**What changed**
+- The last jobs that still needed the classic portal are now in the new one:
+  - **Correcting a roll.** A class's Past weeks now has a term picker that goes back to every term the class has run, and each week has a Change link. An admin can set who came and who was away, and can mark a roll the tutor never marked. Bookings are not touched, so nobody is told a student joined or left.
+  - **Linking a parent to a student who has none.** The "No parent linked" page has a Link a parent button: search the families that have a login, pick one, link. A student's menu also has Unlink from this family, for a student put under the wrong parent.
+  - **The full activity log.** Settings shows the whole log, not just the latest entries: older entries load on request, down to the first one. It can be searched, filtered by person and by part of the business, and downloaded as a CSV. Opening an entry shows what a record was before and after. Routine entries (a report opened, terms accepted) are hidden until a tick box shows them.
+  - **Why an invoice did not reach Xero.** When a send to Xero fails for some invoices, the reason now shows beside each one. It used to say only that it failed and point to the classic portal.
+- Roll corrections and parent links are written to the activity log, in plain words.
+- No backend change. The portal uses Cloud Functions and Firestore rules that were already live.
+- Staging can now create logins: its Cloud Functions account was given Firebase Authentication Admin, the same role production's has, with Tom's approval. Accepting an enrolment was then run end to end on staging.
+
+**Why:** After the redesign, three jobs still sent admins back to the classic portal: fixing a past term's roll, linking a parent to a student with no login, and reading the full activity log. Xero failure reasons were a fourth.
+
+**Status:** Live. Nothing in the new portal points to the classic portal for a task. It is still at `/classic`, linked from Settings, as a way back. Run on staging first, except the Xero reasons (staging has no Xero), which are covered by tests.
+
+---
+
 ## 2026-12-05 — The term rollover activates a term added after the last one ended (TP-51)
 
 **What changed**
@@ -360,8 +379,6 @@ omitted, and open follow-ups are tracked at the bottom.
 
 **Next steps**
 - Build the backend for the hidden features and switch them on (AWP-35). Several days of work.
-- Give the staging service account permission to create logins, so the three flows above can be run there. A few minutes, once Tom approves the grant.
-
 ---
 
 ## 2026-12-04 — Registration offers "None of these times suit" (WEB-19)
