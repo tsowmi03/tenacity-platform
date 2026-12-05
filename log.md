@@ -309,6 +309,7 @@ omitted, and open follow-ups are tracked at the bottom.
   - **Why an invoice did not reach Xero.** When a send to Xero fails for some invoices, the reason now shows beside each one. It used to say only that it failed and point to the classic portal.
 - Roll corrections and parent links are written to the activity log, in plain words.
 - No backend change. The portal uses Cloud Functions and Firestore rules that were already live.
+- Staging can now create logins: its Cloud Functions account was given Firebase Authentication Admin, the same role production's has, with Tom's approval. Accepting an enrolment was then run end to end on staging.
 
 **Why:** After the redesign, three jobs still sent admins back to the classic portal: fixing a past term's roll, linking a parent to a student with no login, and reading the full activity log. Xero failure reasons were a fourth.
 
@@ -362,8 +363,6 @@ omitted, and open follow-ups are tracked at the bottom.
 
 **Next steps**
 - Build the backend for the hidden features and switch them on (AWP-35). Several days of work.
-- Give the staging service account permission to create logins, so the three flows above can be run there. A few minutes, once Tom approves the grant.
-
 ---
 
 ## 2026-12-04 — Registration offers "None of these times suit" (WEB-19)
