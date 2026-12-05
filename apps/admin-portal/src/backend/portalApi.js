@@ -13,6 +13,8 @@ export const runTermInvoices = (payload) => callFunction("adminRunTermInvoices",
 export const markPayWeekPaid = (payload) => callFunction("adminMarkPayWeekPaid", payload);
 export const notifySessionChange = (payload) => callFunction("adminNotifySessionChange", payload);
 export const notifyShiftCover = (payload) => callFunction("adminNotifyShiftCover", payload);
+// Whether Xero is still connected, and until when. Dates only, never a token.
+export const xeroStatus = () => callFunction("adminXeroStatus", {});
 
 /** The weeks marked as paid, keyed by the Monday they start on. */
 export const listPayWeeks = () => listDocuments("payWeeks", {

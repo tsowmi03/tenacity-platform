@@ -102,6 +102,7 @@ const {
 const { recordAuditEvent } = require("../src/audit/recordAuditEvent");
 // AWP-35. What the redesigned admin portal sends and records.
 const { adminSendInvoiceReminders } = require("../src/portal/invoiceReminders");
+const { adminXeroStatus } = require("../src/portal/xeroStatus");
 const { adminNudgeTutorFeedback } = require("../src/portal/tutorFeedbackNudge");
 const { adminJoinWaitlist } = require("../src/portal/adminJoinWaitlist");
 const { adminMarkPayWeekPaid } = require("../src/portal/payWeeks");
@@ -185,6 +186,7 @@ module.exports = Object.assign(
     adminUpdateTerm,
     recordAuditEvent,
     adminSendInvoiceReminders,
+    adminXeroStatus,
     adminNudgeTutorFeedback,
     adminJoinWaitlist,
     adminMarkPayWeekPaid,

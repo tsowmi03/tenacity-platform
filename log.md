@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-05 | [Money shows whether Xero is really connected (AWP-38)](#2026-12-05--money-shows-whether-xero-is-really-connected-awp-38) |
 | 2026-12-05 | [The new admin portal does everything the classic one did (AWP-37)](#2026-12-05--the-new-admin-portal-does-everything-the-classic-one-did-awp-37) |
 | 2026-12-05 | [The term rollover activates a term added after the last one ended (TP-51)](#2026-12-05--the-term-rollover-activates-a-term-added-after-the-last-one-ended-tp-51) |
 | 2026-12-05 | [The admin portal sends reminders, term invoices and emails itself (AWP-35)](#2026-12-05--the-admin-portal-sends-reminders-term-invoices-and-emails-itself-awp-35) |
@@ -297,6 +298,19 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-05 — Money shows whether Xero is really connected (AWP-38)
+
+**What changed**
+- The top of Money → Xero used to say "Xero is connected" whatever the truth. It now asks a new admin-only Cloud Function, `adminXeroStatus`, which reads the stored Xero connection and returns only dates, never a token. Nothing is sent to Xero.
+- It shows one of four things: connected, with the day it was last used; disconnects soon, from 14 days before Xero's 60-day limit; disconnected, once 60 days pass unused; or not connected, when no connection is stored. If the check itself fails, it says so instead of claiming either way.
+- When Xero is not connected, the banner offers Connect or Reconnect Xero (Xero's sign-in opens in a new tab) and a Check again button, and Send to Xero is switched off.
+
+**Why:** The banner was hardcoded. It claimed Xero was connected on staging, which has no Xero, and would have done the same in production if the connection lapsed.
+
+**Status:** Live. The portal deployed with the merge and `adminXeroStatus` was deployed to production. Run on staging first, where it correctly says Xero is not connected.
 
 ---
 

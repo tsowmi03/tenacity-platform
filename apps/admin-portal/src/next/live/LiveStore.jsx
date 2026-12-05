@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ctx, setRemotes } from "../store.jsx";
 import { CAN } from "./capabilities";
 import { remotes } from "./commands";
+import { xeroStatus } from "../../backend/portalApi";
 import { KEYS, keepOlderAudit, load, olderAudit, termRolls } from "./load";
 import { setCalendar } from "./calendar";
 import { shape } from "./shape";
@@ -143,6 +144,10 @@ export function LiveStoreProvider({ me, onSignOut, children }) {
         addExtra({ oldRolls: { ...extraRef.current.oldRolls, [classId]: { ...(extraRef.current.oldRolls[classId] || {}), [termId]: docs } } });
         return true;
       } catch (error) { toast(errorText(error), undefined, "error"); return false; }
+    },
+    /** Whether Xero is still connected. `unknown` if the check itself failed. */
+    xero: async () => {
+      try { return await xeroStatus(); } catch { return { state: "unknown" }; }
     },
   }), [addExtra, toast]);
 
