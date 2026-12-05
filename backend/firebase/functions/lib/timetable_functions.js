@@ -7,6 +7,9 @@ const scheduler_1 = require("firebase-functions/v2/scheduler");
 const https_2 = require("firebase-functions/v2/https");
 const class_schedule_dates_1 = require("./class_schedule_dates");
 const chatCleanup_1 = require("../src/chats/chatCleanup");
+// Top level, not inside the handler: deploy scoping only follows top-level
+// requires, and a deferred one would let this Function deploy stale.
+const termRollover_1 = require("../src/terms/termRollover");
 // import { v4 as uuid } from "uuid";
 const db = admin.firestore();
 // Cloud Function that runs daily at 00:05.
@@ -17,9 +20,8 @@ exports.rolloverTermData = (0, scheduler_1.onSchedule)({
     // The logic lives in src/terms/termRollover.js, where it is unit tested.
     // It also activates a term that was added after the previous term ended,
     // which this function used to miss (2027 terms, added 5 Dec 2026).
-    const { rolloverTermsImpl } = require("../src/terms/termRollover");
     try {
-        await rolloverTermsImpl({ deps: { db: admin.firestore(), logger: console } });
+        await termRollover_1.rolloverTermsImpl({ deps: { db: admin.firestore(), logger: console } });
     }
     catch (error) {
         console.error("Error during term rollover:", error);
