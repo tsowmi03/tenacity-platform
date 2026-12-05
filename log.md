@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-14 | [Money shows whether Xero is really connected (AWP-38)](#2026-12-14--money-shows-whether-xero-is-really-connected-awp-38) |
 | 2026-12-13 | [Admins edit a class and its students from the Classes page (AWP-40)](#2026-12-13--admins-edit-a-class-and-its-students-from-the-classes-page-awp-40) |
 | 2026-12-11 | [Opus and Sol write booklets about equally well; Sol stays the default (RES-163)](#2026-12-11--opus-and-sol-write-booklets-about-equally-well-sol-stays-the-default-res-163) |
 | 2026-12-11 | [One command shows where a resource job went wrong (RES-162)](#2026-12-11--one-command-shows-where-a-resource-job-went-wrong-res-162) |
@@ -315,6 +316,20 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-14 — Money shows whether Xero is really connected (AWP-38)
+
+**What changed**
+- The top of Money → Xero used to say "Xero is connected" whatever the truth. It now asks a new admin-only Cloud Function, `adminXeroStatus`, which reads the stored Xero connection and returns only dates, never a token. Nothing is sent to Xero.
+- It shows one of four things: connected, with the day it was last used; disconnects soon, from 14 days before Xero's 60-day limit; disconnected, once 60 days pass unused; or not connected, when no connection is stored. If the check itself fails, it says so instead of claiming either way.
+- When Xero is not connected, the banner offers Connect or Reconnect Xero (Xero's sign-in opens in a new tab) and a Check again button, and Send to Xero is switched off.
+- `adminXeroStatus` is added to the managed Functions policy.
+
+**Why:** The banner was hardcoded. It claimed Xero was connected on staging, which has no Xero, and would have done the same in production if the connection lapsed.
+
+**Status:** Built and tested on 5 December, then left on a branch. Brought onto current main on 14 December. Goes live when the pull request merges and `adminXeroStatus` deploys.
 
 ---
 
