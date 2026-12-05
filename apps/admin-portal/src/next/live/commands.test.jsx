@@ -13,8 +13,13 @@ vi.mock("../../backend/weeklyUpdateApi", () => ({
 vi.mock("../../backend/callable", async (orig) => ({ ...(await orig()), callFunction: vi.fn() }));
 vi.mock("../../backend/firestoreWrites", async (orig) => ({ ...(await orig()), updateDocument: vi.fn(() => Promise.resolve()), serverTimestamp: () => "now" }));
 vi.mock("../../backend/usersApi", async (orig) => ({ ...(await orig()), adjustLessonTokens: vi.fn(() => Promise.resolve()) }));
+vi.mock("../../backend/studentsApi", async (orig) => ({ ...(await orig()), linkStudentToParent: vi.fn(() => Promise.resolve()), unlinkStudentFromParent: vi.fn(() => Promise.resolve()) }));
+vi.mock("../../backend/invoicesApi", async (orig) => ({ ...(await orig()), backfillXeroInvoices: vi.fn() }));
 
 import { callFunction } from "../../backend/callable";
+import { updateDocument } from "../../backend/firestoreWrites";
+import { backfillXeroInvoices } from "../../backend/invoicesApi";
+import { linkStudentToParent, unlinkStudentFromParent } from "../../backend/studentsApi";
 import * as api from "../../backend/portalApi";
 import * as mail from "../../backend/weeklyUpdateApi";
 import { termRunRows } from "../store.jsx";
@@ -136,5 +141,73 @@ describe("emails to parents", () => {
     expect(mail.saveWeeklyUpdate).toHaveBeenCalledTimes(1);
     await run(remotes.previewEmail(draft, false), portal());
     expect(mail.saveWeeklyUpdate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("correcting a roll", () => {
+  it("writes a mark for each student, as the tutor app does, and records what changed", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({});
+    const week1 = s.rolls["class-mon"].find((r) => r.week === 1);
+    await run(remotes.fixRoll("class-mon", week1, { "student-1": true, "student-2": true }), s);
+    // No booking list and no completion stamp: the tutor finished this roll, and nobody's seat changes.
+    expect(updateDocument).toHaveBeenCalledWith("classes/class-mon/attendance", "2030_T1_W1", { "marks.student-1": "here", "marks.student-2": "here", updatedAt: "now", updatedBy: "admin-1" });
+    expect(callFunction).toHaveBeenCalledWith("recordAuditEvent", expect.objectContaining({ action: "attendance.mark", targetType: "attendance", targetId: "2030_T1_W1", before: { "student-2": "away" }, after: { "student-2": "here" }, payloadSummary: expect.objectContaining({ corrected: true, week: 1, changed: 1, here: 2, away: 0 }) }));
+  });
+
+  it("finishes a roll the tutor never marked, and leaves a finished one alone when nothing changed", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({});
+    const [week3, week2] = s.rolls["class-mon"];
+    await run(remotes.fixRoll("class-mon", week3, { "student-1": true }), s);
+    expect(updateDocument.mock.calls[0][2]).toEqual({ "marks.student-1": "here", updatedAt: "now", updatedBy: "admin-1", rollCompletedAt: "now", rollCompletedBy: "admin-1" });
+    updateDocument.mockClear();
+    await run(remotes.fixRoll("class-mon", week2, { "student-1": true, "student-2": false }), s);
+    expect(updateDocument).not.toHaveBeenCalled();
+  });
+
+  it("still saves the roll when the activity log can't be written", async () => {
+    const s = portal();
+    callFunction.mockRejectedValue(new Error("offline"));
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(run(remotes.fixRoll("class-mon", s.rolls["class-mon"][2], { "student-1": false, "student-2": false }), s)).resolves.toBeUndefined();
+    expect(updateDocument).toHaveBeenCalledTimes(1);
+    quiet.mockRestore();
+  });
+});
+
+describe("linking a parent", () => {
+  it("links the student to the family's parent account", async () => {
+    await run(remotes.linkParent("student-4", "parent-3"), portal());
+    expect(linkStudentToParent).toHaveBeenCalledWith("parent-3", "student-4");
+  });
+
+  it("unlinks a student from every parent account they are on, and says so when there is none", async () => {
+    const raw = rawData();
+    raw.students.find((x) => x.id === "student-1").parents = ["parent-1", "parent-3", "parent-gone"];
+    await remotes.unlinkStudent("student-1").remote({ s: portal(), raw, me });
+    expect(unlinkStudentFromParent.mock.calls).toEqual([["parent-1", "student-1"], ["parent-3", "student-1"]]);
+    await expect(remotes.unlinkStudent("student-4").remote({ s: portal(), raw, me })).rejects.toThrow(/No parent is linked/);
+  });
+});
+
+describe("sending invoices to Xero", () => {
+  it("says why each invoice that didn't arrive was held back", async () => {
+    backfillXeroInvoices.mockResolvedValue({ failed: 1, results: [
+      { invoiceId: "inv-late", outcome: "failed", error: "Contact has no email address." },
+      { invoiceId: "inv-open", outcome: "skipped", reason: "claimed" },
+      { invoiceId: "inv-a", outcome: "skipped", reason: "already-synced" },
+      { invoiceId: "inv-b", outcome: "created" },
+    ] });
+    const out = await run(remotes.xeroSync(["inv-late", "inv-open", "inv-a", "inv-b"]), portal());
+    expect(out.failures).toEqual([{ id: "inv-late", why: "Contact has no email address" }, { id: "inv-open", why: "Another send is already running for it. Try again in a few minutes" }]);
+    expect(out).toMatchObject({ tone: "error", msg: "2 of 4 could not be sent to Xero, and 2 were sent. The reason is beside each one." });
+  });
+
+  it("gives the reason straight away for a single invoice, and nothing extra when all arrive", async () => {
+    backfillXeroInvoices.mockResolvedValue({ failed: 1, results: [{ invoiceId: "inv-late", outcome: "failed", error: "Contact has no email address." }] });
+    expect((await run(remotes.xeroSync(["inv-late"]), portal())).msg).toBe("Not sent to Xero. Contact has no email address.");
+    backfillXeroInvoices.mockResolvedValue({ failed: 0, results: [{ invoiceId: "inv-late", outcome: "created" }] });
+    expect(await run(remotes.xeroSync(["inv-late"]), portal())).toBeUndefined();
   });
 });

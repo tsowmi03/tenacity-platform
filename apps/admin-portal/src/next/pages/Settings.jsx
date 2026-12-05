@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { A, CAL, DAYS, WEEK, dayMonth, health, staffClasses, useStore } from "../store.jsx";
+import { A, CAL, DAYS, WEEK, dayMonth, health, isoDay, staffClasses, useStore } from "../store.jsx";
 import { useConfirm } from "../dialogs.jsx";
-import { Avatar, Btn, Empty, Icon, LinkBtn, Menu, Modal, Seg, Status, Tabs } from "../ui.jsx";
+import { Avatar, Btn, Empty, Icon, LinkBtn, Menu, Modal, Seg, Status, Tabs, downloadCsv } from "../ui.jsx";
 
 function TermModal({ term, onClose }) {
   const { act } = useStore();
@@ -158,22 +158,44 @@ function Health() {
   );
 }
 
+const ROLES = { admin: "Admin", tutor: "Tutor", parent: "Parent" };
+// What an entry recorded, a line for each thing.
+const Recorded = ({ rows, text }) => (rows && rows.length ? <span>{rows.map(([k, v], i) => <span key={i} style={{ display: "block" }}>{k ? `${k}: ` : ""}{v}</span>)}</span> : <span>{text || "Nothing recorded"}</span>);
+
+// Everything admins, tutors and families have changed, back to the first entry.
 function Activity() {
-  const { s } = useStore();
+  const { s, more, sample } = useStore();
   const [q, setQ] = useState("");
   const [who, setWho] = useState("");
+  const [area, setArea] = useState("");
+  const [minor, setMinor] = useState(false);
   const [open, setOpen] = useState(null);
-  const people = [...new Set(s.activity.map((a) => a.who))];
-  const list = s.activity.filter((a) => (!who || a.who === who) && (a.text + a.who).toLowerCase().includes(q.trim().toLowerCase()));
+  const [busy, setBusy] = useState(false);
+  const team = [...new Set(s.activity.filter((a) => sample || a.role === "admin" || a.role === "tutor").map((a) => a.who))].sort();
+  const areas = [...new Set(s.activity.map((a) => a.area).filter(Boolean))].sort();
+  const needle = q.trim().toLowerCase();
+  const list = s.activity.filter((a) => (minor || !a.minor) && (!area || a.area === area) && (!who || (who.startsWith("role:") ? a.role === who.slice(5) : a.who === who))
+    && (!needle || [a.text, a.who, a.email, a.record].join(" ").toLowerCase().includes(needle)));
+  const oldest = s.activity[s.activity.length - 1];
+  const whole = sample || s.activityEnd || !more;
+  const older = (pages) => { setBusy(true); Promise.resolve(more.activity(pages)).finally(() => setBusy(false)); };
+  const csv = () => downloadCsv("activity-log", [["When", "Who", "Email", "Role", "What happened", "Area", "Record", "Before", "After"], ...list.map((a) => [a.at || a.when, a.who, a.email, ROLES[a.role] || a.role, a.text, a.area, a.record, a.before, a.after])]);
   return (
     <div className="stack-sm">
       <div className="row wrap">
-        <input className="input" style={{ width: 280 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search what happened" aria-label="Search activity" />
-        <select className="input" style={{ width: 180 }} value={who} onChange={(e) => setWho(e.target.value)} aria-label="Who"><option value="">Everyone</option>{people.map((p) => <option key={p}>{p}</option>)}</select>
-        <span className="muted tiny">{CAL.sample ? `${list.length} entries. Every change by an admin or a family is kept.` : <>The latest {list.length} changes by admins and families. The full log is in the <a href="/classic/audit">classic portal</a>.</>}</span>
+        <input className="input" style={{ width: 260 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search what happened" aria-label="Search activity" />
+        <select className="input" style={{ width: 170 }} value={who} onChange={(e) => setWho(e.target.value)} aria-label="Who">
+          <option value="">Everyone</option>
+          {!sample && <><option value="role:admin">Admins</option><option value="role:tutor">Tutors</option><option value="role:parent">Families</option></>}
+          {team.map((p) => <option key={p}>{p}</option>)}
+        </select>
+        {areas.length > 1 && <select className="input" style={{ width: 150 }} value={area} onChange={(e) => setArea(e.target.value)} aria-label="Part of the business"><option value="">Everything</option>{areas.map((x) => <option key={x}>{x}</option>)}</select>}
+        {!sample && <label className="row tiny" style={{ gap: 6, cursor: "pointer" }}><input type="checkbox" className="check" checked={minor} onChange={(e) => setMinor(e.target.checked)} />Reports and PDFs opened, terms accepted</label>}
+        <span className="grow" />
+        <Btn size="sm" icon="download" disabled={!list.length} onClick={csv}>Download</Btn>
       </div>
       <section className="card">
-        {list.length === 0 && <Empty title="Nothing matches">Try a different word or person.</Empty>}
+        {list.length === 0 && <Empty title="Nothing matches">{whole ? "Try a different word or person." : "Nothing in what has been read so far. Show older entries to look further back."}</Empty>}
         {list.map((a) => (
           <div key={a.id}>
             <button type="button" className="li click" style={{ alignItems: "flex-start" }} onClick={() => setOpen(open === a.id ? null : a.id)} aria-expanded={open === a.id}>
@@ -184,14 +206,23 @@ function Activity() {
             {open === a.id && (
               <div className="pad" style={{ background: "var(--surface-2)", borderTop: "1px solid var(--line)" }}>
                 <div className="kv">
-                  <span>Before</span><span>{a.before || "Nothing recorded"}</span>
-                  <span>After</span><span>{a.after || "Nothing recorded"}</span>
+                  {a.at && <><span>When</span><span>{a.at}</span></>}
+                  {(a.email || a.role) && <><span>Who</span><span>{[a.who, a.email, ROLES[a.role] || a.role].filter(Boolean).join(" · ")}</span></>}
+                  {a.record && <><span>Record</span><span>{a.record}</span></>}
+                  <span>Before</span><Recorded rows={a.was} text={a.before} />
+                  <span>After</span><Recorded rows={a.now} text={a.after} />
+                  {a.more && a.more.length > 0 && <><span>Details</span><Recorded rows={a.more} /></>}
                   {a.familyId && s.families[a.familyId] && <><span>Family</span><Link to={`/families/${a.familyId}`}>{s.families[a.familyId].name} family</Link></>}
+                  {a.action && <><span>Entry</span><span className="muted tiny">{a.action} · {a.id}</span></>}
                 </div>
               </div>
             )}
           </div>
         ))}
+        <div className="card-foot">
+          <span className="muted tiny">{sample ? `${list.length} entries. Every change by an admin or a family is kept.` : `${list.length} of the ${s.activity.length} entries read so far${oldest && oldest.atIso ? `, back to ${dayMonth(isoDay(oldest.atIso))} ${isoDay(oldest.atIso).slice(0, 4)}` : ""}. ${whole ? "That is the whole log." : "Search and filters cover only these."}`}</span>
+          {!whole && <span className="row"><Btn size="sm" disabled={busy} onClick={() => older(1)}>{busy ? "Reading…" : "Show older entries"}</Btn><LinkBtn disabled={busy} onClick={() => older(50)}>Read the whole log</LinkBtn></span>}
+        </div>
       </section>
     </div>
   );
@@ -215,7 +246,7 @@ export default function Settings({ theme, setTheme }) {
           <div className="li"><span className="grow">Look<br /><span className="muted tiny">Saved on this computer.</span></span><Seg value={theme} onChange={setTheme} options={[{ value: "light", label: "Light" }, { value: "dark", label: "Dark" }]} /></div>
           {sample && <div className="li"><span className="grow">Sample data<br /><span className="muted tiny">Made-up families. Nothing is saved or sent.</span></span><Btn onClick={reset}>Reset</Btn></div>}
           {!sample && <div className="li"><span className="grow">Fresh data<br /><span className="muted tiny">The portal reads again when you come back to this tab. Use this if another admin has just changed something.</span></span><Btn onClick={refresh}>Read again</Btn></div>}
-          {!sample && <div className="li"><span className="grow">The classic portal<br /><span className="muted tiny">The portal this one replaced. It keeps the full activity log and old rolls.</span></span><a className="btn" href="/classic/">Open it</a></div>}
+          {!sample && <div className="li"><span className="grow">The classic portal<br /><span className="muted tiny">The portal this one replaced. Nothing needs it any more; it is kept as a way back.</span></span><a className="btn" href="/classic/">Open it</a></div>}
           {!sample && <div className="li"><span className="grow">Signed in as {me ? me.email : ""}</span><Btn onClick={signOut}>Sign out</Btn></div>}
         </div>
       )}

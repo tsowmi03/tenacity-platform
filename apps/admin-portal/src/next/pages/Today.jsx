@@ -54,6 +54,7 @@ export default function Today() {
   const [open, setOpen] = useState(null);
   const [day, setDay] = useState(TODAY || TOMORROW);
   const quiet = toCheckOn(s);
+  const recent = s.activity.filter((a) => !a.minor).slice(0, 4);
   const cap = (t) => t[0].toUpperCase() + t.slice(1);
   const tasks = tasksFor(s);
   tasks.forEach((t) => seen.add(t.id));
@@ -141,11 +142,11 @@ export default function Today() {
         <section>
           <div className="section-head">
             <h2 className="h2">Recent</h2>
-            <Link to="/settings">All activity</Link>
+            <Link to="/settings?tab=activity">All activity</Link>
           </div>
           <div className="card">
-            {s.activity.length === 0 && <Empty title="Nothing yet" />}
-            {s.activity.slice(0, 4).map((a) => (
+            {recent.length === 0 && <Empty title="Nothing yet" />}
+            {recent.map((a) => (
               <div key={a.id} className="li" style={{ alignItems: "flex-start" }}>
                 <span className="muted tiny" style={{ flex: "0 0 72px", paddingTop: 2 }}>{a.when}</span>
                 <span className="grow">{a.text}</span>

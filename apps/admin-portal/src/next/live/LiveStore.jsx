@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ctx, setRemotes } from "../store.jsx";
 import { CAN } from "./capabilities";
 import { remotes } from "./commands";
-import { KEYS, load } from "./load";
+import { KEYS, keepOlderAudit, load, olderAudit, termRolls } from "./load";
 import { setCalendar } from "./calendar";
 import { shape } from "./shape";
 
@@ -17,6 +17,7 @@ setRemotes(remotes);
 const KEPT = "tenacity.portal.kept.v1";
 const readKept = () => { try { return JSON.parse(localStorage.getItem(KEPT)) || {}; } catch { return {}; } };
 const STALE_MS = 90 * 1000;
+const NO_EXTRA = { auditOlder: [], auditEnd: false, oldRolls: {} };
 
 /** What to tell the admin when a call fails. */
 export function errorText(error) {
@@ -36,14 +37,33 @@ export function LiveStoreProvider({ me, onSignOut, children }) {
   const [now, setNow] = useState(() => new Date());
   const [busy, setBusy] = useState(0);
   const [toasts, setToasts] = useState([]);
+  // Read only when an admin asks: older pages of the activity log, and the
+  // rolls of terms that are over. Kept apart from `raw`, which every read replaces.
+  const [extra, setExtra] = useState(NO_EXTRA);
+  const extraRef = useRef(NO_EXTRA);
+  const addExtra = useCallback((patch) => { extraRef.current = { ...extraRef.current, ...patch }; setExtra(extraRef.current); }, []);
   const rawRef = useRef(null), loadedAt = useRef(0), chain = useRef(Promise.resolve()), pending = useRef(0), seq = useRef(0), sRef = useRef(null);
 
   const reload = useCallback(async (keys) => {
-    const next = await load(keys, rawRef.current || {}, new Date());
+    const before = rawRef.current;
+    const next = await load(keys, before || {}, new Date());
     rawRef.current = next; loadedAt.current = Date.now();
     setRaw(next);
+    const held = extraRef.current;
+    if (before && held.auditOlder.length && next.audit !== before.audit) {
+      const older = keepOlderAudit(before.audit || [], next.audit || [], held.auditOlder);
+      addExtra(older ? { auditOlder: older } : { auditOlder: [], auditEnd: false });
+    }
+    // A roll from an older term may be the thing that was just changed.
+    const pairs = Object.entries(held.oldRolls).flatMap(([classId, byTerm]) => Object.keys(byTerm).map((termId) => [classId, termId]));
+    if (pairs.length && (!keys || keys.includes("attendance"))) {
+      const lists = await Promise.all(pairs.map(([classId, termId]) => termRolls(classId, termId).catch(() => null)));
+      const oldRolls = {};
+      pairs.forEach(([classId, termId], i) => { oldRolls[classId] = { ...(oldRolls[classId] || {}), [termId]: lists[i] || extraRef.current.oldRolls[classId][termId] }; });
+      addExtra({ oldRolls });
+    }
     return next;
-  }, []);
+  }, [addExtra]);
 
   useEffect(() => { reload().catch((e) => setFailed(e)); }, [reload]);
   // Another admin may have changed something: read again when the tab comes back.
@@ -65,10 +85,10 @@ export function LiveStoreProvider({ me, onSignOut, children }) {
   whoRef.current = who;
   const base = useMemo(() => {
     if (!raw) return null;
-    const s = shape({ ...raw, ...kept, me: who, can: CAN }, now);
+    const s = shape({ ...raw, ...kept, ...extra, me: who, can: CAN }, now);
     setCalendar(s, who);
     return s;
-  }, [raw, kept, who, now]);
+  }, [raw, kept, extra, who, now]);
   const s = overlay || base;
   sRef.current = s;
 
@@ -90,7 +110,7 @@ export function LiveStoreProvider({ me, onSignOut, children }) {
         const out = await fn.remote({ s: before, raw: rawRef.current, me: whoRef.current });
         await reload(fn.touch ? [...new Set([...fn.touch, "audit"])] : KEYS).catch(() => {});
         const text = (out && out.msg) || msg;
-        if (text) toast(text);
+        if (text) toast(text, undefined, out && out.tone);
         return out || {};
       } catch (error) {
         console.error("[portal] action failed", error);
@@ -106,8 +126,28 @@ export function LiveStoreProvider({ me, onSignOut, children }) {
     return run;
   }, [reload, toast]);
 
+  const more = useMemo(() => ({
+    /** The next pages of the activity log, further back, until it runs out. */
+    activity: async (pages = 1) => {
+      try {
+        for (let i = 0; i < pages && !extraRef.current.auditEnd; i += 1) {
+          const { rows, end } = await olderAudit([...((rawRef.current && rawRef.current.audit) || []), ...extraRef.current.auditOlder]);
+          addExtra({ auditOlder: [...extraRef.current.auditOlder, ...rows], auditEnd: end });
+        }
+      } catch (error) { toast(errorText(error), undefined, "error"); }
+    },
+    /** One class's rolls for a term that is over. False if they could not be read. */
+    rolls: async (classId, termId) => {
+      try {
+        const docs = await termRolls(classId, termId);
+        addExtra({ oldRolls: { ...extraRef.current.oldRolls, [classId]: { ...(extraRef.current.oldRolls[classId] || {}), [termId]: docs } } });
+        return true;
+      } catch (error) { toast(errorText(error), undefined, "error"); return false; }
+    },
+  }), [addExtra, toast]);
+
   const refresh = useCallback(() => reload().then(() => toast("Up to date")).catch((e) => toast(errorText(e), undefined, "error")), [reload, toast]);
-  const value = useMemo(() => ({ s, act, toast, toasts, closeToast, busy, refresh, reset: refresh, sample: false, me: who, signOut: onSignOut }), [s, act, toast, toasts, closeToast, busy, refresh, who, onSignOut]);
+  const value = useMemo(() => ({ s, act, toast, toasts, closeToast, busy, refresh, more, reset: refresh, sample: false, me: who, signOut: onSignOut }), [s, act, toast, toasts, closeToast, busy, refresh, more, who, onSignOut]);
 
   if (failed) return <Splash title="The portal couldn't load" text={errorText(failed)} action={<button type="button" className="btn primary" onClick={() => { setFailed(null); reload().catch((e) => setFailed(e)); }}>Try again</button>} />;
   if (!s) return <Splash title="Tenacity" text="Loading the week…" busy />;

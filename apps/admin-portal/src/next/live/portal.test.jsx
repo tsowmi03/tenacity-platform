@@ -9,7 +9,7 @@ import { setCalendar } from "./calendar";
 import { CAN } from "./capabilities";
 import { remotes } from "./commands";
 import { shape } from "./shape";
-import { HOLIDAYS, IN_TERM, rawData } from "./testData";
+import { HOLIDAYS, IN_TERM, oldRolls, olderAudit, rawData } from "./testData";
 
 Element.prototype.scrollTo = () => {};
 setRemotes(remotes);
@@ -20,7 +20,8 @@ function portal(now) {
   return s;
 }
 const store = (s, act = () => Promise.resolve({})) => ({ s, act, toast: () => {}, toasts: [], closeToast: () => {}, busy: 0, refresh: () => {}, reset: () => {}, sample: false, me: { name: "Avery" }, signOut: () => {} });
-const show = (s, path, act) => render(<Ctx.Provider value={store(s, act)}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></Ctx.Provider>);
+const show = (s, path, act, more) => render(<Ctx.Provider value={{ ...store(s, act), more }}><MemoryRouter initialEntries={[path]}><App /></MemoryRouter></Ctx.Provider>);
+const button = (test, within = "button") => [...document.querySelectorAll(within)].find((b) => test.test(b.textContent || ""));
 const ODD = /NaN|undefined|\bnull\b|\[object/;
 const text = () => document.body.textContent;
 
@@ -54,6 +55,31 @@ describe("what the pages are given", () => {
     expect(mon[1].tutors).toEqual(["tutor-2"]);
     expect(mon[2].people.find((p) => p.id === "student-2").here).toBe(false);
     expect(s.rolls["class-tue"][0].cancelled).toBe(true);
+  });
+
+  it("looks back at an older term's rolls, and works out who had said they were away", () => {
+    const old = shape({ ...rawData(), oldRolls: oldRolls(), me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
+    expect(old.rollTerms).toEqual([{ id: "2030_T1", label: "Term 1 2030" }, { id: "2029_T4", label: "Term 4 2029" }]);
+    expect(old.rollTerm).toBe("2030_T1");
+    const [w3, w2, w1] = old.oldRolls["class-mon"]["2029_T4"];
+    expect(w3.people).toEqual([{ id: "student-1", first: "Sam", name: "Sam Parker", here: false, oneOff: false, booked: true }]);
+    // Sam was on the roll the week before and the week after, so in week 2 he had reported away.
+    expect(w2.people).toEqual([{ id: "student-1", first: "Sam", name: "Sam Parker", here: false, oneOff: false, booked: false }]);
+    expect([w2.gone, w2.marked, w1.marked]).toEqual([1, false, true]);
+    expect(s.oldRolls["class-mon"]).toEqual({});
+  });
+
+  it("keeps the whole log in order, names the records and flags the entries not worth a line", () => {
+    const full = shape({ ...rawData(), auditOlder: olderAudit(), auditEnd: true, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
+    expect(full.activity.map((a) => a.id)).toEqual(["audit-2", "audit-1", "audit-old-2", "audit-old-1"]);
+    expect(full.activityEnd).toBe(true);
+    const fix = full.activity.find((a) => a.id === "audit-old-2");
+    expect(fix.text).toBe("Avery corrected the week 1 roll for Monday 4:00pm.");
+    expect([fix.was, fix.now]).toEqual([[["Sky Parker", "away"]], [["Sky Parker", "here"]]]);
+    expect(fix).toMatchObject({ area: "Classes", minor: false, role: "admin", email: "avery@example.test", record: "Roll: Monday 4:00pm" });
+    expect(fix.more).toContainEqual(["Class", "Monday 4:00pm"]);
+    expect(full.activity.find((a) => a.id === "audit-old-1")).toMatchObject({ minor: true, area: "Reports", text: "Avery downloaded the owing report as CSV." });
+    expect(s.activityEnd).toBe(false);
   });
 
   it("marks an invoice overdue from its due date and files it under its term", () => {
@@ -252,6 +278,102 @@ describe("what an admin does", () => {
     if (confirm && !act.mock.calls.length) fireEvent.click(confirm);
     expect(act).toHaveBeenCalled();
     expect(typeof act.mock.calls[0][0].remote).toBe("function");
+  });
+
+  it("corrects who came to a class already held, from Past weeks", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    show(s, "/classes?c=class-mon", act);
+    fireEvent.click(button(/^Past weeks$/, "[role=tab]"));
+    expect(text()).not.toMatch(/classic portal/);
+    const change = [...document.querySelectorAll("button")].filter((b) => b.textContent === "Change");
+    expect(change).toHaveLength(3);
+    fireEvent.click(change[2]);
+    expect(text()).toMatch(/Week 1, 4 February/);
+    const save = button(/^Save the roll$/, "[role=dialog] button");
+    expect(save.disabled).toBe(true);
+    fireEvent.click([...document.querySelectorAll("[role=dialog] .seg button")].filter((b) => b.textContent === "Here")[1]);
+    fireEvent.click(save);
+    expect(act.mock.calls[0][1]).toBe("Week 1 roll saved");
+    expect(typeof act.mock.calls[0][0].remote).toBe("function");
+  });
+
+  it("reads an earlier term's rolls the first time that term is picked", () => {
+    const more = { rolls: vi.fn(() => Promise.resolve(true)), activity: vi.fn() };
+    const first = show(portal(IN_TERM), "/classes?c=class-mon", undefined, more);
+    fireEvent.click(button(/^Past weeks$/, "[role=tab]"));
+    expect(more.rolls).not.toHaveBeenCalled();
+    fireEvent.change(document.querySelector("select[aria-label=Term]"), { target: { value: "2029_T4" } });
+    expect(more.rolls).toHaveBeenCalledWith("class-mon", "2029_T4");
+    expect(text()).toMatch(/Reading the rolls/);
+    first.unmount();
+    const held = shape({ ...rawData(), oldRolls: oldRolls(), me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
+    setCalendar(held, { name: "Avery" });
+    more.rolls.mockClear();
+    show(held, "/classes?c=class-mon", undefined, more);
+    fireEvent.click(button(/^Past weeks$/, "[role=tab]"));
+    fireEvent.change(document.querySelector("select[aria-label=Term]"), { target: { value: "2029_T4" } });
+    expect(more.rolls).not.toHaveBeenCalled();
+    expect(text()).toMatch(/Week 2.*1 more who has since left Tenacity/);
+    expect(ODD.test(text())).toBe(false);
+  });
+
+  it("links a parent to a student who has none, and then shows the student under that family", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    const first = show(s, "/families/unlinked-student-4", act);
+    expect(text()).not.toMatch(/classic portal/);
+    fireEvent.click(button(/^Link a parent$/));
+    fireEvent.change(document.querySelector("[role=dialog] input"), { target: { value: "rae@" } });
+    fireEvent.click(document.querySelector("[role=dialog] .pal-item"));
+    fireEvent.click(button(/^Link to the Rowe family$/, "[role=dialog] button"));
+    expect(act.mock.calls[0][1]).toBe("Vic linked to the Rowe family");
+    expect(typeof act.mock.calls[0][0].remote).toBe("function");
+    first.unmount();
+    const raw = rawData();
+    raw.students.find((x) => x.id === "student-4").parents = ["parent-3"];
+    const after = shape({ ...raw, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
+    setCalendar(after, { name: "Avery" });
+    show(after, "/families/unlinked-student-4");
+    expect(document.querySelector(".page h1").textContent).toBe("Rowe family");
+    expect(text()).toMatch(/Vic Nobody/);
+  });
+
+  it("unlinks a student from a family only after asking", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    const fam = Object.values(s.families).find((f) => f.email === "quinn@example.test");
+    show(s, `/families/${fam.id}`, act);
+    fireEvent.click(document.querySelector(".card-head [aria-label=More]"));
+    fireEvent.click(button(/^Unlink from this family$/));
+    expect(act).not.toHaveBeenCalled();
+    expect(text()).toMatch(/Uma keeps their classes but comes off Quinn's account/);
+    fireEvent.click(button(/^Unlink Uma$/, "[role=dialog] button"));
+    expect(act.mock.calls[0][1]).toBe("Uma unlinked from the Quill family");
+  });
+
+  it("shows the whole activity log: older entries on request, and everything an entry recorded", () => {
+    const more = { rolls: vi.fn(), activity: vi.fn(() => Promise.resolve()) };
+    const first = show(portal(IN_TERM), "/settings?tab=activity", undefined, more);
+    expect(text()).toMatch(/2 of the 2 entries read so far, back to 15 February 2030\. Search and filters cover only these\./);
+    expect(text()).not.toMatch(/classic portal/);
+    fireEvent.click(button(/^Show older entries$/));
+    expect(more.activity).toHaveBeenCalledWith(1);
+    first.unmount();
+    const full = shape({ ...rawData(), auditOlder: olderAudit(), auditEnd: true, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
+    setCalendar(full, { name: "Avery" });
+    show(full, "/settings?tab=activity", undefined, more);
+    expect(text()).toMatch(/3 of the 4 entries read so far, back to 3 February 2030\. That is the whole log\./);
+    expect(button(/^Show older entries$/)).toBeFalsy();
+    expect(text()).not.toMatch(/downloaded the owing report/);
+    fireEvent.click(document.querySelector("input.check"));
+    expect(text()).toMatch(/Avery downloaded the owing report as CSV\./);
+    fireEvent.click(button(/corrected the week 1 roll/));
+    expect(text()).toMatch(/Sky Parker: away/);
+    expect(text()).toMatch(/attendance\.mark · audit-old-2/);
+    fireEvent.change(document.querySelector("select[aria-label='Part of the business']"), { target: { value: "Money" } });
+    expect(text()).toMatch(/1 of the 4 entries/);
+    expect(ODD.test(text())).toBe(false);
   });
 
   it("offers reminders, the pay week and the term run, and hides the analytics panels", () => {

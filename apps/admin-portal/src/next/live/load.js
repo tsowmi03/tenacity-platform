@@ -3,7 +3,7 @@
 // One function per collection, so an action can ask for only what it changed.
 // A collection that fails to load is reported and left empty: one broken read
 // should not blank the whole portal.
-import { listRecentAuditLogs } from "../../backend/auditApi";
+import { listAuditLogsBefore, listRecentAuditLogs } from "../../backend/auditApi";
 import { listAnnouncements } from "../../backend/announcementsApi";
 import { listClasses } from "../../backend/classesApi";
 import { listEnrolments } from "../../backend/enrolmentsApi";
@@ -27,6 +27,11 @@ const feedback = () => listDocuments("feedback", {
   normalize: (id, data) => ({ id, ...data, createdAtIso: timestampToIso(data.createdAt) }),
 });
 
+// The activity log arrives newest first: a first screenful with everything
+// else, then a page at a time when an admin asks to go further back.
+const AUDIT_FIRST = 80;
+export const AUDIT_PAGE = 200;
+
 const READERS = {
   users: () => listUsers(),
   students: () => listStudents(),
@@ -42,7 +47,7 @@ const READERS = {
   announcements: () => listAnnouncements(),
   blasts: () => listWeeklyUpdates(),
   survey: () => listParentSurveyResponses(),
-  audit: () => listRecentAuditLogs(80),
+  audit: () => listRecentAuditLogs(AUDIT_FIRST),
   payWeeks: () => listPayWeeks(),
   feedback,
 };
@@ -89,7 +94,12 @@ export async function load(keys = [...KEYS, "attendance"], held = {}, now = new 
   const raw = { ...held, failed: { ...(held.failed || {}) } };
   results.forEach((r, i) => {
     const key = wanted[i];
-    if (r.status === "fulfilled") { raw[key] = r.value; delete raw.failed[key]; return; }
+    if (r.status === "fulfilled") {
+      raw[key] = r.value; delete raw.failed[key];
+      // A first page that came back short is the whole log.
+      if (key === "audit") raw.auditShort = r.value.length < AUDIT_FIRST;
+      return;
+    }
     if (NEEDED.includes(key) && !held[key]) throw r.reason;
     raw.failed[key] = r.reason?.message || "Could not load";
     if (!raw[key]) raw[key] = [];
@@ -97,3 +107,38 @@ export async function load(keys = [...KEYS, "attendance"], held = {}, now = new 
   if (keys.includes("attendance") || keys.includes("classes") || keys.includes("terms")) [raw.attendance, raw.rollTerms] = await Promise.all([attendance(raw, now), termsWithRolls(raw, now)]);
   return raw;
 }
+
+const newestFirst = (a, b) => String(b.createdAtIso || "").localeCompare(String(a.createdAtIso || ""));
+const unique = (rows) => [...new Map(rows.map((r) => [r.id, r])).values()].sort(newestFirst);
+
+/**
+ * The next page of the activity log, older than everything held. Timestamps
+ * are finer than the millisecond the portal keeps, so the page starts a
+ * millisecond late and the overlap is dropped: nothing is skipped.
+ */
+export async function olderAudit(held, size = AUDIT_PAGE) {
+  const last = [...held].sort(newestFirst).pop();
+  if (!last || !last.createdAtIso) return { rows: [], end: true };
+  const page = await listAuditLogsBefore(new Date(Date.parse(last.createdAtIso) + 1), size);
+  const have = new Set(held.map((r) => r.id));
+  const rows = page.filter((r) => !have.has(r.id));
+  return { rows, end: page.length < size || rows.length === 0 };
+}
+
+/**
+ * What to keep of the older pages after the latest entries are read again.
+ * An entry pushed out of the latest screenful joins the older pages, so the
+ * log has no hole in it. If so much happened that the two no longer meet, the
+ * older pages are dropped and asked for again.
+ */
+export function keepOlderAudit(before, latest, older) {
+  if (!older || !older.length) return [];
+  const oldest = [...latest].sort(newestFirst).pop();
+  const meets = oldest && before.some((r) => String(r.createdAtIso || "") >= String(oldest.createdAtIso || ""));
+  if (!meets) return null;
+  const have = new Set(latest.map((r) => r.id));
+  return unique([...before, ...older].filter((r) => !have.has(r.id)));
+}
+
+/** One class's rolls for one term: how a term that is over is looked back at. */
+export const termRolls = (classId, termId) => listDocuments(`classes/${classId}/attendance`, { constraints: [where("termId", "==", termId)], normalize: normalizeAttendance });

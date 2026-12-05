@@ -1,5 +1,5 @@
 // Shared dialogs: the class drawer, students, families, invoices and tokens.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { A, CAL, DAYS, HOURS, LEAVE_REASONS, START_TIMES, isoDay, yearText, SUBJECTS, TODAY, WEEK, WEEKDAYS, YEARS, attending, classLabel, classesOf, cls, freePermanent, freeThisWeek, fullName, payHint, rateFor, rosterCheck, rostered, slot, subjectText, useStore, wk } from "./store.jsx";
 import { Avatar, Btn, Drawer, Icon, IconBtn, LinkBtn, Menu, Modal, Pick1, Picks, Seg, Status, Tabs, money } from "./ui.jsx";
@@ -345,6 +345,45 @@ export function FamilyModal({ familyId, onClose, onSaved }) {
   );
 }
 
+// Put a student who has no parent login onto a family's account.
+export function LinkParentModal({ studentId, onClose }) {
+  const { s, act } = useStore();
+  const st = s.students[studentId];
+  const [q, setQ] = useState("");
+  const [pick, setPick] = useState(null);
+  const needle = q.trim().toLowerCase();
+  const list = Object.values(s.families).filter((f) => f.hasAccount !== false && (!needle || `${f.name} ${f.parent} ${f.email}`.toLowerCase().includes(needle))).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 6);
+  const fam = pick && s.families[pick];
+  return (
+    <Modal title={`Link a parent to ${st.first}`} sub="Pick the family they belong to" onClose={onClose}
+      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!fam} onClick={() => { act(A.linkParent(studentId, pick), `${st.first} linked to the ${fam.name} family`); onClose(); }}>{fam ? `Link to the ${fam.name} family` : "Link"}</Btn></>}>
+      {!fam ? (
+        <>
+          <input className="input" placeholder="Type a parent's name or email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Parent" autoFocus />
+          <div>
+            {list.map((f) => (
+              <button key={f.id} type="button" className="pal-item" onClick={() => setPick(f.id)}>
+                <span className="grow">{f.parent}</span>
+                <span className="muted tiny">{[f.email, f.studentIds.length ? f.studentIds.map((id) => s.students[id].first).join(", ") : "no students yet"].filter(Boolean).join(" · ")}</span>
+              </button>
+            ))}
+            {list.length === 0 && <p className="muted">No parent matches that.</p>}
+          </div>
+          <p className="muted tiny">If the parent has no login yet, add the family first with New family, then link {st.first} to it.</p>
+        </>
+      ) : (
+        <>
+          <div className="row between note">
+            <span><b style={{ fontWeight: 600 }}>{fam.parent}</b>{fam.email ? ` · ${fam.email}` : ""}</span>
+            <LinkBtn onClick={() => setPick(null)}>Change</LinkBtn>
+          </div>
+          <p className="muted">{fullName(st)} goes onto {fam.first || fam.parent}'s account. They see {st.first} in the app, and {st.first}'s lessons can go on the family's invoices. {st.first}'s classes don't change.</p>
+        </>
+      )}
+    </Modal>
+  );
+}
+
 export function ClassModal({ classId, onClose }) {
   const { s, act } = useStore();
   const old = classId && cls(s, classId);
@@ -499,24 +538,73 @@ function EveryWeek({ c }) {
   );
 }
 
-// The rolls already held this term, newest first.
+// Correct who came to a class that has already been held.
+function RollModal({ c, r, term, onClose }) {
+  const { act } = useStore();
+  const booked = r.people.filter((p) => p.booked), told = r.people.filter((p) => !p.booked);
+  const [here, setHere] = useState(() => Object.fromEntries(booked.map((p) => [p.id, p.here])));
+  const changed = booked.some((p) => here[p.id] !== p.here);
+  return (
+    <Modal title={`Week ${r.week}, ${r.date}`} sub={[slot(c), term].filter(Boolean).join(" · ")} onClose={onClose}
+      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={r.marked && !changed} onClick={() => { act(A.fixRoll(c.id, r, here), `Week ${r.week} roll saved`); onClose(); }}>Save the roll</Btn></>}>
+      {!r.marked && <div className="note warn">The tutor never marked this roll. Saving it records the roll as marked by you.</div>}
+      <div>
+        {booked.map((p) => (
+          <div key={p.id} className="li" style={{ padding: "8px 0" }}>
+            <span className="grow">{p.name}{p.oneOff && <span className="muted"> (one-off)</span>}</span>
+            <Seg value={here[p.id] ? "here" : "away"} onChange={(v) => setHere({ ...here, [p.id]: v === "here" })} options={[{ value: "here", label: "Here" }, { value: "away", label: "Away" }]} />
+          </div>
+        ))}
+        {told.map((p) => <div key={p.id} className="li muted" style={{ padding: "8px 0" }}><span className="grow">{p.name}</span><span className="tiny">Reported away before the class</span></div>)}
+      </div>
+      <p className="muted tiny">This corrects the record of who came. Tokens and invoices stay as they are.</p>
+    </Modal>
+  );
+}
+
+// The rolls already held, newest first: this term's, or any earlier term's.
 function HeldWeeks({ c }) {
-  const { s } = useStore();
-  const rolls = s.rolls[c.id] || [];
+  const { s, more } = useStore();
+  const terms = s.rollTerms || [];
+  const [termId, setTermId] = useState(s.rollTerm || (terms[0] ? terms[0].id : ""));
+  const [fix, setFix] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
+  const current = termId === s.rollTerm;
+  const rolls = current ? s.rolls[c.id] || [] : ((s.oldRolls || {})[c.id] || {})[termId];
+  const have = Boolean(rolls);
+  // An earlier term's rolls are read the first time it is picked.
+  useEffect(() => {
+    if (have || !termId || !more) return undefined;
+    let gone = false;
+    setFailed(false);
+    more.rolls(c.id, termId).then((ok) => { if (!gone && !ok) setFailed(true); });
+    return () => { gone = true; };
+  }, [c.id, termId, have, more, tries]);
+  const term = terms.find((t) => t.id === termId);
+  const open = fix && rolls ? rolls.find((r) => r.id === fix) : null;
   return (
     <div>
-      {rolls.length === 0 && <p className="muted">No class has been held yet this term.</p>}
-      {rolls.map((r) => (
+      {terms.length > 1 && (
+        <select className="input" style={{ width: 200, marginBottom: 4 }} value={termId} onChange={(e) => setTermId(e.target.value)} aria-label="Term">
+          {terms.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+        </select>
+      )}
+      {!rolls && (failed ? <p className="muted">The rolls couldn't be read. <LinkBtn onClick={() => setTries(tries + 1)}>Try again</LinkBtn></p> : <p className="muted">Reading the rolls…</p>)}
+      {rolls && rolls.length === 0 && <p className="muted">{current ? "No class has been held yet this term." : `This class has no rolls for ${term ? term.label : "that term"}.`}</p>}
+      {(rolls || []).map((r) => (
         <div key={r.id} className="li wrap" style={{ padding: "12px 0", alignItems: "flex-start" }}>
           <span style={{ flex: "0 0 96px" }}><b style={{ fontWeight: 700 }}>Week {r.week}</b><div className="muted tiny">{r.date}</div></span>
           <span className="grow">
             {r.cancelled ? <span className="muted">Cancelled</span> : r.people.map((p, i) => <span key={p.id} className={p.here ? "" : "muted"}>{i > 0 && ", "}{p.here ? p.first : <s>{p.first}</s>}{p.oneOff && <span className="muted"> (one-off)</span>}</span>)}
             {!r.cancelled && r.people.length === 0 && <span className="muted">Nobody on the roll</span>}
-            {!r.cancelled && <div className="muted tiny">{r.people.filter((p) => p.here).length} came{r.marked ? "" : " · roll not marked by the tutor"}</div>}
+            {!r.cancelled && <div className="muted tiny">{r.people.filter((p) => p.here).length} came{r.marked ? "" : " · roll not marked by the tutor"}{r.gone ? ` · ${r.gone} more who ${r.gone === 1 ? "has" : "have"} since left Tenacity` : ""}</div>}
           </span>
+          {!r.cancelled && r.people.some((p) => p.booked) && <LinkBtn onClick={() => setFix(r.id)}>Change</LinkBtn>}
         </div>
       ))}
-      <p className="muted tiny">Tutors mark the roll in the app. To change an old roll, <a href={`/classic/classes/${c.id}`}>open this class in the classic portal</a>.</p>
+      <p className="muted tiny">Tutors mark the roll in the app. Use Change to correct who came.</p>
+      {open && <RollModal c={c} r={open} term={term ? term.label : ""} onClose={() => setFix(null)} />}
     </div>
   );
 }

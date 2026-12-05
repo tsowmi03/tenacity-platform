@@ -124,7 +124,10 @@ function TermRun() {
 
 function Xero({ onOpen }) {
   const { s, act } = useStore();
+  // Why Xero turned an invoice down on the last send, by invoice.
+  const [why, setWhy] = useState({});
   const list = s.invoices.filter((i) => isOpen(i) && i.xero !== "synced");
+  const send = () => Promise.resolve(act(A.xeroSync(list.map((i) => i.id)), `${list.length} sent to Xero`)).then((out) => setWhy(Object.fromEntries(((out && out.failures) || []).map((f) => [f.id, f.why]))));
   return (
     <div className="stack-sm">
       <section className="card">
@@ -132,15 +135,15 @@ function Xero({ onOpen }) {
       </section>
       {list.length === 0 ? <div className="card"><Empty good title="Everything is in Xero">No unpaid invoice is missing.</Empty></div> : (
         <section className="card">
-          <div className="li th"><span className="grow">{list.length} unpaid {list.length === 1 ? "invoice never" : "invoices never"} reached Xero</span><Btn size="sm" tone="primary" onClick={() => act(A.xeroSync(list.map((i) => i.id)), `${list.length} sent to Xero`)}>Send {list.length} to Xero</Btn></div>
+          <div className="li th"><span className="grow">{list.length} unpaid {list.length === 1 ? "invoice never" : "invoices never"} reached Xero</span><Btn size="sm" tone="primary" onClick={send}>Send {list.length} to Xero</Btn></div>
           {list.map((i) => (
             <button key={i.id} type="button" className="li click" onClick={() => onOpen(i.id)}>
               <span style={{ flex: "0 0 44px" }} className="muted">{i.no}</span>
-              <span className="grow" style={{ fontWeight: 600 }}>{s.families[i.familyId].name} family</span>
+              <span className="grow"><span style={{ fontWeight: 600 }}>{s.families[i.familyId].name} family</span>{why[i.id] && <span className="red tiny" style={{ display: "block" }}>Not sent: {why[i.id]}</span>}</span>
               <span style={{ fontWeight: 600 }}>{money(i.amount)}</span>
             </button>
           ))}
-          <div className="card-foot"><span className="muted tiny">Xero emails each invoice to the parent when it arrives. Nothing changes until you press send.</span></div>
+          <div className="card-foot"><span className="muted tiny">{CAL.sample ? "Xero emails each invoice to the parent when it arrives. Nothing changes until you press send." : "Sending copies each invoice into Xero. The family already has it in the app, so nothing is emailed. Nothing changes until you press send."}</span></div>
         </section>
       )}
     </div>
