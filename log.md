@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-05 | [The term rollover activates a term added after the last one ended (TP-51)](#2026-12-05--the-term-rollover-activates-a-term-added-after-the-last-one-ended-tp-51) |
 | 2026-12-05 | [The admin portal sends reminders, term invoices and emails itself (AWP-35)](#2026-12-05--the-admin-portal-sends-reminders-term-invoices-and-emails-itself-awp-35) |
 | 2026-12-04 | [The admin portal is redesigned and runs on the live data (AWP-33, AWP-34)](#2026-12-04--the-admin-portal-is-redesigned-and-runs-on-the-live-data-awp-33-awp-34) |
 | 2026-12-04 | [Registration offers "None of these times suit" (WEB-19)](#2026-12-04--registration-offers-none-of-these-times-suit-web-19) |
@@ -295,6 +296,20 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-05 — The term rollover activates a term added after the last one ended (TP-51)
+
+**What changed**
+- The nightly rollover (`rolloverTermData`) used to switch to the next term only on the night after a term ended. Now, whenever no term is active, it activates the next term that hasn't ended and generates that term's attendance for every class. Usually that's still the night after a term ends. If next year's terms are added later, it's the first night after they exist.
+- It never activates a term while another one is active. It also catches up if a run was missed: a term still marked active after its end date gets closed.
+- Attendance now comes from the same generator the admin portal uses, and documents that already exist are never overwritten. The old rollover overwrote them. If one class has a bad day or start time, the error is logged and the other classes still get attendance.
+- The logic moved to `backend/firebase/functions/src/terms/termRollover.js`, with unit tests.
+
+**Why:** 2026 Term 4 ended on 4 December. The 2027 terms were added the next afternoon, after that night's run had already logged "No new term found", so 2027 Term 1 would never have activated and its attendance would never have been generated. 2026 had the same problem: an admin generated Term 1 attendance by hand on 1 January 2026.
+
+**Status:** Live. The Functions change was deployed to production after merge.
 
 ---
 
@@ -10461,6 +10476,15 @@ three original repositories.
 ---
 
 ## Operational notes
+
+- **2026-12-05 — 2027 term dates added to production.** Tom agreed the
+  dates: T1 1 Feb – 9 Apr (10 weeks), T2 3 May – 2 Jul (9), T3 19 Jul –
+  24 Sep (10), T4 11 Oct – 3 Dec (8). They were created as `upcoming` with
+  `createTermsForYearImpl` (audit actor `claude-code-script`) and copied to
+  staging by the term sync workflow. The KB Term calendar page has the
+  reasoning (Term 2 starts after Coptic Easter). They were added after that
+  morning's rollover, which is what led to the rollover fix entry of the
+  same date.
 
 - **2026-11-18 — Website contact form restored (SendGrid config was missing).**
   Every contact-form enquiry since at least 2026-10-23 failed with a 500
