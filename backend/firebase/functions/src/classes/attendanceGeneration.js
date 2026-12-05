@@ -108,7 +108,11 @@ function sessionDateForWeek(term, weekNum, classData) {
     );
   }
 
-  const dt = startOfSydneyDay(term.startDate)
+  // Count from the Monday of the term's first week, so a term that starts
+  // mid-week still puts each class on its own weekday (the same rule as
+  // lib/class_schedule_dates.js, which reminders check dates against).
+  const firstWeekMonday = startOfSydneyDay(term.startDate).startOf("week");
+  const dt = firstWeekMonday
     .plus({ days: (weekNum - 1) * 7 + dayOffset })
     .set({ hour, minute, second: 0, millisecond: 0 });
   return dt.toJSDate();

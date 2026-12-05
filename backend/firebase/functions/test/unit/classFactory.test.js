@@ -147,6 +147,20 @@ describe("sessionDateForWeek", () => {
     );
     assert.equal(date.toISOString(), "2026-05-19T07:30:00.000Z");
   });
+
+  it("keeps each class on its weekday when the term starts mid-week", () => {
+    const term = { id: "2027_T1", startDate: new Date("2027-02-03T00:00:00+11:00"), weeksNum: 2 };
+    // Wednesday start: week 1 is the week of Mon 1 Feb, so Monday's class is
+    // Mon 1 Feb and Thursday's is Thu 4 Feb, never shifted onto other days.
+    assert.equal(
+      sessionDateForWeek(term, 1, { day: "Monday", startTime: "16:00" }).toISOString(),
+      "2027-02-01T05:00:00.000Z"
+    );
+    assert.equal(
+      sessionDateForWeek(term, 2, { day: "Thursday", startTime: "17:00" }).toISOString(),
+      "2027-02-11T06:00:00.000Z"
+    );
+  });
 });
 
 describe("attendance generation payloads", () => {

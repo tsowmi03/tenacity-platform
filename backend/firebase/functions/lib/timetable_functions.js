@@ -5,103 +5,23 @@ const admin = require("firebase-admin");
 const https_1 = require("firebase-functions/https");
 const scheduler_1 = require("firebase-functions/v2/scheduler");
 const https_2 = require("firebase-functions/v2/https");
-const luxon_1 = require("luxon");
 const class_schedule_dates_1 = require("./class_schedule_dates");
 const chatCleanup_1 = require("../src/chats/chatCleanup");
+// Top level, not inside the handler: deploy scoping only follows top-level
+// requires, and a deferred one would let this Function deploy stale.
+const termRollover_1 = require("../src/terms/termRollover");
 // import { v4 as uuid } from "uuid";
 const db = admin.firestore();
-// Helper: Pre-generate attendance docs for a class for a given term.
-async function generateAttendanceDocsForTerm(classModel, term) {
-    const classRef = admin.firestore().collection('classes').doc(classModel.id);
-    const attendanceColl = classRef.collection('attendance');
-    const termStart = term.startDate.toDate();
-    for (let w = 1; w <= term.weeksNum; w++) {
-        // Create doc ID in format "YYYY_TN_WN"
-        const attendanceDocId = `${term.id}_W${w}`;
-        const sessionDate = (0, class_schedule_dates_1.classSessionDateForWeek)({
-            termStart,
-            classDay: classModel.day,
-            startTime: classModel.startTime,
-            weekNumber: w,
-        });
-        const newAttendance = {
-            id: attendanceDocId,
-            termId: term.id,
-            // `weekNum`, not `weekNumber`. The mobile app's Attendance model
-            // reads `weekNum` and silently defaults to 0 when it is absent, and
-            // the timetable queries the field directly. This function wrote
-            // `weekNumber` for every term rollover, which left roughly half of
-            // all attendance documents invisible to those queries while looking
-            // fine in the console. `src/classes/attendanceFactory.js` — the
-            // class-creation path — has always written `weekNum`.
-            weekNum: w,
-            date: admin.firestore.Timestamp.fromDate(sessionDate),
-            updatedAt: admin.firestore.Timestamp.now(),
-            updatedBy: 'system',
-            // Pre-fill with permanently enrolled students.
-            attendance: classModel.enrolledStudents || [],
-            tutors: classModel.tutors || [],
-        };
-        await attendanceColl.doc(attendanceDocId).set(newAttendance);
-    }
-}
 // Cloud Function that runs daily at 00:05.
 exports.rolloverTermData = (0, scheduler_1.onSchedule)({
     schedule: "every day 00:05",
     timeZone: class_schedule_dates_1.SYDNEY_TZ,
-}, async (context) => {
-    const db = admin.firestore();
-    const nowSydney = luxon_1.DateTime.now().setZone(class_schedule_dates_1.SYDNEY_TZ);
-    // Define a window for "yesterday" – the day the term ended.
-    const yesterdaySydney = nowSydney.minus({ days: 1 }).startOf("day");
-    const tomorrowSydney = yesterdaySydney.plus({ days: 1 });
-    const yesterday = yesterdaySydney.toUTC().toJSDate();
-    const tomorrow = tomorrowSydney.toUTC().toJSDate();
+}, async () => {
+    // The logic lives in src/terms/termRollover.js, where it is unit tested.
+    // It also activates a term that was added after the previous term ended,
+    // which this function used to miss (2027 terms, added 5 Dec 2026).
     try {
-        // 1. Find the term that ended yesterday.
-        const endedTermQuery = await db.collection('terms')
-            .where('endDate', '>=', admin.firestore.Timestamp.fromDate(yesterday))
-            .where('endDate', '<', admin.firestore.Timestamp.fromDate(tomorrow))
-            .get();
-        if (endedTermQuery.empty) {
-            console.log("No term ended yesterday. Exiting.");
-            return;
-        }
-        let endedTerm;
-        endedTermQuery.forEach(doc => {
-            endedTerm = Object.assign({ id: doc.id }, doc.data());
-        });
-        // 2. Mark the ended term as inactive.
-        await db.collection('terms').doc(endedTerm.id).update({ status: 'inactive' });
-        console.log(`Term ${endedTerm.id} marked as inactive.`);
-        // 3. Find the next term.
-        // query for the term with the earliest startDate that is greater than the ended term's endDate.
-        const newTermQuery = await db.collection('terms')
-            .where('startDate', '>', endedTerm.endDate)
-            .orderBy('startDate', 'asc')
-            .limit(1)
-            .get();
-        if (newTermQuery.empty) {
-            console.log("No new term found.");
-            return;
-        }
-        let newTerm;
-        newTermQuery.forEach(doc => {
-            newTerm = Object.assign({ id: doc.id }, doc.data());
-        });
-        // 4. Mark the status for the new term.
-        await db.collection('terms').doc(newTerm.id).update({ status: "active" });
-        console.log(`Term ${newTerm.id} marked as "active".`);
-        // 5. For each class, generate attendance docs for the new term.
-        const classesSnapshot = await db.collection('classes').get();
-        const promises = [];
-        classesSnapshot.forEach(doc => {
-            const classData = doc.data();
-            promises.push(generateAttendanceDocsForTerm(Object.assign({ id: doc.id }, classData), newTerm));
-        });
-        await Promise.all(promises);
-        console.log("Attendance docs generated for new term on all classes.");
-        return;
+        await termRollover_1.rolloverTermsImpl({ deps: { db: admin.firestore(), logger: console } });
     }
     catch (error) {
         console.error("Error during term rollover:", error);
