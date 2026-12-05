@@ -69,6 +69,16 @@ describe("what the pages are given", () => {
     expect(s.oldRolls["class-mon"]).toEqual({});
   });
 
+  it("lets an absence on an old-style roll be corrected, where the mark was kept off the booking list", () => {
+    const docs = oldRolls();
+    const [w1] = docs["class-mon"]["2029_T4"];
+    // Before marks and bookings were kept apart, an absent student was taken off the list and only marked.
+    docs["class-mon"]["2029_T4"][0] = { ...w1, attendance: ["student-gone"], marks: { "student-1": "away" } };
+    const old = shape({ ...rawData(), oldRolls: docs, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
+    const week1 = old.oldRolls["class-mon"]["2029_T4"].find((r) => r.week === 1);
+    expect(week1.people).toEqual([{ id: "student-1", first: "Sam", name: "Sam Parker", here: false, oneOff: false, booked: true }]);
+  });
+
   it("keeps the whole log in order, names the records and flags the entries not worth a line", () => {
     const full = shape({ ...rawData(), auditOlder: olderAudit(), auditEnd: true, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
     expect(full.activity.map((a) => a.id)).toEqual(["audit-2", "audit-1", "audit-old-2", "audit-old-1"]);

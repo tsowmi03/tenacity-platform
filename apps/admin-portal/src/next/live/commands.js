@@ -565,8 +565,10 @@ export const remotes = {
     const changed = people.filter((p) => here[p.id] !== p.here);
     if (!people.length || (r.marked && !changed.length)) return undefined;
     const word = (on) => (on ? "here" : "away");
+    // A finished roll gets only the marks this admin changed, so two admins correcting different
+    // students don't undo each other. An unfinished one is being marked, so every mark is written.
     await updateDocument(rollPath(cid), r.id, {
-      ...Object.fromEntries(people.map((p) => [`marks.${p.id}`, word(here[p.id])])),
+      ...Object.fromEntries((r.marked ? changed : people).map((p) => [`marks.${p.id}`, word(here[p.id])])),
       updatedAt: serverTimestamp(), updatedBy: me.uid,
       // A roll the tutor never finished is now finished, by this admin.
       ...(r.marked ? {} : { rollCompletedAt: serverTimestamp(), rollCompletedBy: me.uid }),

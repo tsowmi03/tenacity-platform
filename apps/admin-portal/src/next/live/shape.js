@@ -414,7 +414,9 @@ export function shape(raw, nowValue = new Date()) {
           // On the roll then, but no longer a student here.
           gone: booked.length - coming.length,
           // `booked` people were expected that week, so who came can be corrected. The rest told us they were away.
-          people: [...coming.map((id) => person(id, { here: !marked(id), oneOff: current && !c.enrolled.includes(id), booked: true })), ...away.map((id) => person(id, { here: false, oneOff: false, booked: false }))],
+          // Rolls from before marks and bookings were kept apart record an absence as a mark alone, off the
+          // booking list; that is a mark like any other, so it can be corrected too.
+          people: [...coming.map((id) => person(id, { here: !marked(id), oneOff: current && !c.enrolled.includes(id), booked: true })), ...away.map((id) => person(id, { here: false, oneOff: false, booked: marked(id) }))],
         };
       });
   };

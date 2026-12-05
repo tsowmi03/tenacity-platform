@@ -145,13 +145,14 @@ describe("emails to parents", () => {
 });
 
 describe("correcting a roll", () => {
-  it("writes a mark for each student, as the tutor app does, and records what changed", async () => {
+  it("writes only the marks that changed, as the tutor app does, and records them", async () => {
     const s = portal();
     callFunction.mockResolvedValue({});
     const week1 = s.rolls["class-mon"].find((r) => r.week === 1);
     await run(remotes.fixRoll("class-mon", week1, { "student-1": true, "student-2": true }), s);
     // No booking list and no completion stamp: the tutor finished this roll, and nobody's seat changes.
-    expect(updateDocument).toHaveBeenCalledWith("classes/class-mon/attendance", "2030_T1_W1", { "marks.student-1": "here", "marks.student-2": "here", updatedAt: "now", updatedBy: "admin-1" });
+    // Only the mark that changed, so another admin's correction to someone else stands.
+    expect(updateDocument).toHaveBeenCalledWith("classes/class-mon/attendance", "2030_T1_W1", { "marks.student-2": "here", updatedAt: "now", updatedBy: "admin-1" });
     expect(callFunction).toHaveBeenCalledWith("recordAuditEvent", expect.objectContaining({ action: "attendance.mark", targetType: "attendance", targetId: "2030_T1_W1", before: { "student-2": "away" }, after: { "student-2": "here" }, payloadSummary: expect.objectContaining({ corrected: true, week: 1, changed: 1, here: 2, away: 0 }) }));
   });
 
