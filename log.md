@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-10 | [Mobile 3.5.1 (build 525)](#2026-12-10--mobile-351-build-525) |
 | 2026-12-09 | [Admins set every detail of a class, and Year 11 levels can share one (AWP-39, MOB-74)](#2026-12-09--admins-set-every-detail-of-a-class-and-year-11-levels-can-share-one-awp-39-mob-74) |
 | 2026-12-05 | [The new admin portal does everything the classic one did (AWP-37)](#2026-12-05--the-new-admin-portal-does-everything-the-classic-one-did-awp-37) |
 | 2026-12-05 | [The term rollover activates a term added after the last one ended (TP-51)](#2026-12-05--the-term-rollover-activates-a-term-added-after-the-last-one-ended-tp-51) |
@@ -298,6 +299,19 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-10 — Mobile 3.5.1 (build 525)
+
+**What changed**
+- Bumped the mobile app from `3.5.0+524` to `3.5.1+525` with `scripts/release.sh bump 3.5.1`.
+- Ships senior classes shared by several courses: a Year 11 class taught to Standard and Advanced together shows to students in either course, titled with both (MOB-74).
+- "What's new" in both stores:
+  > • Year 11 students see their class whether they take Standard or Advanced.
+  > • Small fixes and improvements.
+
+**Status:** Live. Submitted for review on the App Store (released automatically on approval) and sent to Google Play production (released once Google approves it).
 
 ---
 
