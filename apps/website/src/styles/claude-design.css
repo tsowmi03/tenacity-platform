@@ -868,11 +868,9 @@ h1.hero-eyebrow { font-weight: 400; line-height: 1.6; margin: 0; text-wrap: wrap
 }
 .choice:hover { border-color: var(--blue-300); transform: translateY(-2px); }
 .choice.selected { border-color: var(--blue); background: #fff; box-shadow: 0 0 0 3px var(--blue-100); }
-.year11-callout { display: flex; align-items: center; justify-content: space-between; gap: .8rem 1.2rem; flex-wrap: wrap; margin-top: 18px; padding: 16px 20px; border: 1.5px dashed var(--blue-300); border-radius: var(--r); background: var(--blue-50); color: var(--text); font-size: .94rem; transition: border-color .2s, background .2s; }
-.year11-callout:hover { border-color: var(--blue); background: #fff; }
-.year11-callout strong { color: var(--ink); }
-.year11-callout .y11-go { display: inline-flex; align-items: center; gap: .4rem; font-weight: 700; color: var(--blue); white-space: nowrap; }
-.year11-callout .y11-go svg { width: 16px; height: 16px; }
+.choice.span-all { grid-column: 1 / -1; }
+.choice-grid[hidden], .step-note[hidden] { display: none; }
+.step-note { margin-top: 1.1rem; font-size: .92rem; color: var(--muted); }
 .choice .ch-k { font-family: var(--display); font-weight: 700; font-size: 1.2rem; color: var(--ink); }
 .choice .ch-d { font-size: .85rem; color: var(--muted); }
 .choice .ch-tick { position: absolute; top: 14px; right: 14px; width: 22px; height: 22px; border-radius: 50%; background: var(--blue); color: #fff; display: none; place-items: center; }
@@ -994,9 +992,6 @@ h1.hero-eyebrow { font-weight: 400; line-height: 1.6; margin: 0; text-wrap: wrap
 .reg-summary dt { color: var(--muted); }
 .reg-summary dd { color: var(--ink); font-weight: 600; text-align: right; }
 
-/* Information sheet download */
-.info-sheet-btn { margin-top: 1.6rem; }
-
 /* Nav buttons */
 .reg-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 2rem; gap: 1rem; }
 .reg-back { display: inline-flex; align-items: center; gap: .5rem; font-weight: 600; color: var(--muted); padding: .6rem .4rem; transition: color .2s; }
@@ -1018,10 +1013,6 @@ h1.hero-eyebrow { font-weight: 400; line-height: 1.6; margin: 0; text-wrap: wrap
 
 @media (max-width: 620px) {
   .reg-card { padding: 28px 22px; }
-  .year11-fees dl { grid-template-columns: 1fr; gap: .25rem; }
-  .year11-fees dt:not(:first-of-type) { margin-top: .8rem; }
-  .year11-fees dd { text-align: left; }
-  .info-sheet-btn { width: 100%; white-space: normal; text-align: center; }
   .choice-grid.cols-2 { grid-template-columns: 1fr; }
   .choice-grid.cols-3 { grid-template-columns: 1fr 1fr; }
   .reg-form-grid { grid-template-columns: 1fr; }

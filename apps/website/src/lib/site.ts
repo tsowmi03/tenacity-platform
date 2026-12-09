@@ -32,8 +32,8 @@ export const BUSINESS = {
     country: "AU",
   },
   /**
-   * Class hours. Schema.org day names and 24-hour times. Closing moves to
-   * 21:00 when Year 11 classes start; change public/llms.txt with it.
+   * Weekly class hours. Schema.org day names and 24-hour times. Year 11
+   * classes run later, 7pm to 9pm; public/llms.txt says both.
    */
   openingHours: {
     days: ["Monday", "Tuesday", "Wednesday", "Thursday"],
@@ -82,14 +82,7 @@ export const FEES: Fee[] = [
     years: "Year 11",
     price: 130,
     hours: 2,
-    note: "Classes start in 2027.",
-  },
-  {
-    name: "Year 11 Maths and English, Extension 1",
-    years: "Year 11",
-    price: 100,
-    hours: 1.5,
-    note: "Classes start in 2027.",
+    note: "Standard and Advanced students learn together.",
   },
 ];
 
@@ -103,7 +96,6 @@ export const INDEXABLE_PATHS = [
   "/about",
   "/contact",
   "/register",
-  "/year-11-interest",
   "/terms",
   "/privacy",
   ...SUBURB_PATHS,

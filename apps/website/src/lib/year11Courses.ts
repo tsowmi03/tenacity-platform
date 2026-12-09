@@ -1,144 +1,82 @@
 /**
- * Year 11 senior-class options shared by the interest form and its API route.
+ * Year 11 courses a family can enrol in on the website.
  *
- * Maths and English use the same multi-select model: Standard cannot be
- * combined with Advanced or Extension 1 (a student is either doing the
- * Standard course or stepping up to Advanced/Extension), but Advanced and
- * Extension 1 can be selected together since Extension 1 is a separate
- * one-unit course layered on top.
+ * The codes are the class codes the admin portal and the app use: a class's
+ * `type` holds one course and a shared class lists every course it covers in
+ * `courses`. Standard and Advanced of a subject are taught together, so they
+ * share one class. Extension 1 is not offered until it runs.
  */
 
-export const MATHS_COURSE_OPTIONS = [
-  {
-    code: "maths_standard",
-    label: "Mathematics Standard",
-    detail: "2 hours | $130 per session",
-  },
-  {
-    code: "maths_advanced",
-    label: "Mathematics Advanced",
-    detail: "2 hours | $130 per session",
-  },
-  {
-    code: "maths_extension_1",
-    label: "Mathematics Extension 1",
-    detail: "1.5 hours | $100 per session",
-  },
+export const YEAR_11 = "Year 11";
+
+export const YEAR11_SUBJECTS = ["Maths", "English"] as const;
+export const YEAR11_LEVELS = ["Standard", "Advanced"] as const;
+
+export type Year11Subject = (typeof YEAR11_SUBJECTS)[number];
+export type Year11Level = (typeof YEAR11_LEVELS)[number];
+
+export const YEAR11_COURSES = [
+  { code: "stdmath11", subject: "Maths", level: "Standard" },
+  { code: "advmath11", subject: "Maths", level: "Advanced" },
+  { code: "stdeng11", subject: "English", level: "Standard" },
+  { code: "adveng11", subject: "English", level: "Advanced" },
 ] as const;
 
-export const ENGLISH_COURSE_OPTIONS = [
-  {
-    code: "english_standard",
-    label: "English Standard",
-    detail: "2 hours | $130 per session",
-  },
-  {
-    code: "english_advanced",
-    label: "English Advanced",
-    detail: "2 hours | $130 per session",
-  },
-  {
-    code: "english_extension_1",
-    label: "English Extension 1",
-    detail: "1.5 hours | $100 per session",
-  },
-] as const;
+export type Year11CourseCode = (typeof YEAR11_COURSES)[number]["code"];
 
-export const PREFERRED_DAY_OPTIONS = [
-  { code: "monday", label: "Monday" },
-  { code: "tuesday", label: "Tuesday" },
-  { code: "wednesday", label: "Wednesday" },
-  { code: "thursday", label: "Thursday" },
-  { code: "friday", label: "Friday" },
-  { code: "no_preference", label: "No preference" },
-] as const;
+/** One Year 11 lesson: two hours. Shown on the website; invoices use the class's price. */
+export const YEAR11_LESSON = { hours: 2, price: 130 } as const;
 
-export const CURRENT_YEAR_OPTIONS = [
-  { code: "year_10", label: "Year 10 (starting Year 11 next year)" },
-  { code: "year_11", label: "Already in Year 11" },
-] as const;
+const course = (code: string) =>
+  YEAR11_COURSES.find((option) => option.code === code);
 
-export const STUDENT_STATUS_OPTIONS = [
-  { code: "continuing", label: "Currently attends Tenacity" },
-  { code: "new", label: "New to Tenacity" },
-] as const;
+export const isYear11CourseCode = (code: string): code is Year11CourseCode =>
+  Boolean(course(code));
 
-export type MathsCourseCode = (typeof MATHS_COURSE_OPTIONS)[number]["code"];
-export type EnglishCourseCode = (typeof ENGLISH_COURSE_OPTIONS)[number]["code"];
-export type PreferredDayCode = (typeof PREFERRED_DAY_OPTIONS)[number]["code"];
-export type CurrentYearCode = (typeof CURRENT_YEAR_OPTIONS)[number]["code"];
-export type StudentStatusCode = (typeof STUDENT_STATUS_OPTIONS)[number]["code"];
-
-const codeMatcher =
-  <T extends { code: string }>(options: readonly T[]) =>
-  (value: string): value is T["code"] =>
-    options.some((option) => option.code === value);
-
-export const isMathsCourseCode = codeMatcher(MATHS_COURSE_OPTIONS);
-export const isEnglishCourseCode = codeMatcher(ENGLISH_COURSE_OPTIONS);
-export const isPreferredDayCode = codeMatcher(PREFERRED_DAY_OPTIONS);
-export const isCurrentYearCode = codeMatcher(CURRENT_YEAR_OPTIONS);
-export const isStudentStatusCode = codeMatcher(STUDENT_STATUS_OPTIONS);
-
-const labelLookup =
-  <T extends { code: string; label: string }>(options: readonly T[]) =>
-  (value: string) =>
-    options.find((option) => option.code === value)?.label ?? value;
-
-export const mathsCourseLabel = labelLookup(MATHS_COURSE_OPTIONS);
-export const englishCourseLabel = labelLookup(ENGLISH_COURSE_OPTIONS);
-export const preferredDayLabel = labelLookup(PREFERRED_DAY_OPTIONS);
-export const currentYearLabel = labelLookup(CURRENT_YEAR_OPTIONS);
-export const studentStatusLabel = labelLookup(STUDENT_STATUS_OPTIONS);
-
-export const MAX_STUDENTS_PER_INTEREST = 3;
-export const MAX_PREFERRED_DAYS = PREFERRED_DAY_OPTIONS.length;
-
-const isStandardCode = (code: string) => code.endsWith("_standard");
-
-/**
- * Toggles a Maths or English course code in/out of a selection list, enforcing
- * that Standard can never sit alongside Advanced or Extension 1. Selecting
- * Standard clears any Advanced/Extension selections (and vice versa);
- * Advanced and Extension 1 can coexist.
- */
-export const toggleCourseSelection = (list: string[], code: string) => {
-  if (list.includes(code)) {
-    return list.filter((item) => item !== code);
-  }
-
-  if (isStandardCode(code)) {
-    return [code];
-  }
-
-  return [...list.filter((item) => !isStandardCode(item)), code];
+/** "Maths Advanced" */
+export const year11CourseLabel = (code: string) => {
+  const found = course(code);
+  return found ? `${found.subject} ${found.level}` : code;
 };
 
-/** True when a course selection mixes Standard with Advanced/Extension 1. */
-export const hasConflictingCourseSelection = (codes: string[]) =>
-  codes.some(isStandardCode) && codes.some((code) => !isStandardCode(code));
-
-const NAMED_DAY_CODES = PREFERRED_DAY_OPTIONS.filter(
-  (option) => option.code !== "no_preference"
-).map((option) => option.code);
+export const year11CourseSubject = (code: string) => course(code)?.subject;
 
 /**
- * Toggles a preferred-day code, keeping "No preference" mutually exclusive
- * with the named days: selecting it clears every named day, selecting a
- * named day clears it, and selecting every named day collapses the
- * selection to "No preference" instead.
+ * Adds a course, or takes it away if it is already chosen. A student takes
+ * one level of each subject, so choosing Maths Advanced replaces Maths
+ * Standard.
  */
-export const togglePreferredDay = (list: string[], code: string) => {
-  if (code === "no_preference") {
-    return list.includes("no_preference") ? [] : ["no_preference"];
-  }
-
-  const namedDays = list.filter((day) => day !== "no_preference");
-  const next = namedDays.includes(code)
-    ? namedDays.filter((day) => day !== code)
-    : [...namedDays, code];
-
-  return NAMED_DAY_CODES.every((day) => next.includes(day))
-    ? ["no_preference"]
-    : next;
+export const toggleYear11Course = (list: readonly string[], code: string) => {
+  if (list.includes(code)) return list.filter((item) => item !== code);
+  const subject = year11CourseSubject(code);
+  return [...list.filter((item) => year11CourseSubject(item) !== subject), code];
 };
+
+/** True when the courses are Year 11 courses, at most one level per subject. */
+export const isValidYear11Choice = (codes: readonly string[]) =>
+  codes.length > 0 &&
+  codes.every(isYear11CourseCode) &&
+  new Set(codes.map(year11CourseSubject)).size === codes.length;
+
+type ClassLike = { type?: unknown; courses?: unknown; y11?: unknown };
+
+/**
+ * The Year 11 and 12 courses a class covers: its own list, or the one course
+ * in its type. None for a Years 5 to 10 class. The list counts only while it
+ * includes the type, the same rule as the admin portal and the app, so a type
+ * changed in the app is never contradicted by an old list.
+ */
+export const classCourses = (cls: ClassLike) => {
+  const list = Array.isArray(cls.courses)
+    ? cls.courses
+        .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+        .map((item) => item.trim().toLowerCase())
+    : [];
+  const type = typeof cls.type === "string" ? cls.type.trim().toLowerCase() : "";
+  if (type && list.includes(type)) return list;
+  return /1[12]/.test(type) ? [type] : [];
+};
+
+/** A Year 11 or 12 class, which a Years 5 to 10 student never joins. */
+export const isSeniorClass = (cls: ClassLike) =>
+  cls.y11 === true || classCourses(cls).length > 0;

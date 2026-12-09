@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Register - Tenacity Tutoring</title>
-<meta name="description" content="Register your child for Maths or English tutoring at Tenacity Tutoring, Narwee. Years 5-10, with Year 11 classes starting in 2027. Your first lesson is a free trial.">
+<meta name="description" content="Register your child for Maths or English tutoring at Tenacity Tutoring, Narwee. Years 5 to 11. Your first lesson is a free trial.">
 <link rel="icon" href="assets/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,7 +23,7 @@
     <nav class="nav-links">
       <a href="Tenacity Homepage.html">Home</a>
       <a href="Programs.html">Subjects</a>
-      <a href="/year-11-interest">Year 11</a>
+      <a href="Programs.html#year-11">Year 11</a>
       <a href="About.html">About</a>
       <a href="Contact.html">Contact</a>
     </nav>
@@ -72,7 +72,7 @@
         <!-- STEP 1 - YEAR -->
         <div class="reg-step active" data-step="1">
           <h2>What year is your child in?</h2>
-          <p class="step-sub">We tutor students from Year 5 through Year 10.</p>
+          <p class="step-sub">We tutor students from Year 5 to Year 11.</p>
           <div class="choice-grid cols-3" id="yearGrid">
             <button type="button" class="choice" data-val="Year 5"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">Year 5</span><span class="ch-d">Primary</span></button>
             <button type="button" class="choice" data-val="Year 6"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">Year 6</span><span class="ch-d">Primary</span></button>
@@ -80,17 +80,14 @@
             <button type="button" class="choice" data-val="Year 8"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">Year 8</span><span class="ch-d">High school</span></button>
             <button type="button" class="choice" data-val="Year 9"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">Year 9</span><span class="ch-d">High school</span></button>
             <button type="button" class="choice" data-val="Year 10"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">Year 10</span><span class="ch-d">High school</span></button>
+            <button type="button" class="choice span-all" data-val="Year 11"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">Year 11</span><span class="ch-d">Maths and English, Standard or Advanced</span></button>
           </div>
-          <a href="/year-11-interest" class="year11-callout">
-            <span class="y11-text"><strong>Year 11 in 2027?</strong> Year 11 classes start in 2027. Register your interest and we'll get in touch to confirm class times and enrolment details.</span>
-            <span class="y11-go">Register interest <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
-          </a>
         </div>
 
         <!-- STEP 2 - SUBJECT -->
         <div class="reg-step" data-step="2">
-          <h2>Which subjects?</h2>
-          <p class="step-sub">Choose one or both - many students enrol in Maths and English.</p>
+          <h2 id="subjectTitle">Which subjects?</h2>
+          <p class="step-sub" id="subjectSub">Choose one or both - many students enrol in Maths and English.</p>
           <div class="choice-grid cols-2" id="subjectGrid">
             <button type="button" class="choice" data-val="Mathematics">
               <span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span>
@@ -103,6 +100,13 @@
               <span class="ch-k">English</span><span class="ch-d">Reading, writing, analysis</span>
             </button>
           </div>
+          <div class="choice-grid cols-2" id="courseGrid" hidden>
+            <button type="button" class="choice" data-val="stdmath11"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">Maths Standard</span><span class="ch-d">Year 11 Mathematics Standard</span></button>
+            <button type="button" class="choice" data-val="advmath11"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">Maths Advanced</span><span class="ch-d">Year 11 Mathematics Advanced</span></button>
+            <button type="button" class="choice" data-val="stdeng11"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">English Standard</span><span class="ch-d">Year 11 English Standard</span></button>
+            <button type="button" class="choice" data-val="adveng11"><span class="ch-tick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span><span class="ch-k">English Advanced</span><span class="ch-d">Year 11 English Advanced</span></button>
+          </div>
+          <p class="step-note" id="courseNote" hidden>Standard and Advanced students learn together, in one class per subject with two tutors. Each class is two hours a week, $130 a lesson.</p>
         </div>
 
         <!-- STEP 3 - CLASS SLOTS -->
@@ -291,7 +295,7 @@
         <a href="Programs.html">English</a>
         <a href="Programs.html">Years 5-6</a>
         <a href="Programs.html">Years 7-10</a>
-        <a href="/year-11-interest">Year 11 (from 2027)</a>
+        <a href="Programs.html#year-11">Year 11</a>
         <a href="Register.html">Register</a>
       </div>
       <div class="footer-col">
@@ -319,7 +323,7 @@
   <nav>
     <a href="Tenacity Homepage.html">Home</a>
     <a href="Programs.html">Subjects</a>
-    <a href="/year-11-interest">Year 11</a>
+    <a href="Programs.html#year-11">Year 11</a>
     <a href="About.html">About</a>
     <a href="Contact.html">Contact</a>
   </nav>

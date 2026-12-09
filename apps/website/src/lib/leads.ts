@@ -33,6 +33,7 @@ export const LEAD_YEARS = [
   "Year 8",
   "Year 9",
   "Year 10",
+  "Year 11",
 ] as const;
 
 export const LEAD_SUBJECTS = ["Maths", "English"] as const;

@@ -35,14 +35,24 @@ const loadModule = (relativePath, mocks = {}, globals = {}, extraSource = "") =>
   return module.exports;
 };
 
-const { hasValidClassSelection } = loadModule("src/lib/registrationSlots.ts");
+const { classSuitsStudent, hasValidClassSelection } = loadModule("src/lib/registrationSlots.ts");
 const slots = Array.from({ length: 3 }, (_, index) => ({
   id: `class-${index + 1}`, day: "Monday", startTime: `${16 + index}:00`,
   endTime: `${17 + index}:00`, capacity: 8, enrolledStudents: [], type: "5-10",
 }));
+// The Year 11 classes as the admin portal saves them: Standard and Advanced together.
+const maths11 = {
+  id: "class-maths11", day: "Tuesday", startTime: "19:00", endTime: "21:00", capacity: 8,
+  enrolledStudents: [], type: "advmath11", courses: ["stdmath11", "advmath11"], y11: true,
+};
+const english11 = {
+  id: "class-english11", day: "Wednesday", startTime: "19:00", endTime: "21:00", capacity: 8,
+  enrolledStudents: [], type: "adveng11", courses: ["stdeng11", "adveng11"], y11: true,
+};
 
 test("only primary Maths and English accepts one or two distinct class times", () => {
   for (let year = 5; year <= 12; year += 1) {
+    if (year === 11) continue; // Year 11 chooses courses, below.
     for (let count = 0; count <= 3; count += 1) {
       assert.equal(
         hasValidClassSelection(`Year ${year}`, ["Maths", "English"], slots.slice(0, count)),
@@ -63,11 +73,37 @@ test("only primary Maths and English accepts one or two distinct class times", (
   assert.equal(hasValidClassSelection("Year 6", ["Maths", "English"], [slots[0], slots[0]]), false);
 });
 
-const setupForm = async (t) => {
+test("Year 11 needs one class covering each course, and Years 5 to 10 never take a Year 11 class", () => {
+  assert.equal(hasValidClassSelection("Year 11", ["advmath11"], [maths11]), true);
+  assert.equal(hasValidClassSelection("Year 11", ["stdmath11", "adveng11"], [maths11, english11]), true);
+  assert.equal(hasValidClassSelection("Year 11", ["stdmath11", "adveng11"], [maths11]), false);
+  assert.equal(hasValidClassSelection("Year 11", ["stdmath11", "adveng11"], [maths11, maths11]), false);
+  assert.equal(hasValidClassSelection("Year 11", ["advmath11"], [slots[0]]), false);
+  assert.equal(hasValidClassSelection("Year 11", ["adveng11"], [maths11]), false);
+  assert.equal(hasValidClassSelection("Year 11", ["Maths"], [maths11]), false);
+  assert.equal(hasValidClassSelection("Year 11", ["stdmath11", "advmath11"], [maths11, english11]), false);
+  assert.equal(hasValidClassSelection("Year 7", ["Maths"], [maths11]), false);
+  assert.equal(hasValidClassSelection("Year 7", ["Maths", "English"], [slots[0], english11]), false);
+});
+
+test("a class is offered only to the students it suits", () => {
+  assert.equal(classSuitsStudent("Year 8", ["Maths"], slots[0]), true);
+  assert.equal(classSuitsStudent("Year 8", ["Maths"], maths11), false);
+  assert.equal(classSuitsStudent("Year 11", ["stdmath11"], maths11), true);
+  assert.equal(classSuitsStudent("Year 11", ["stdmath11"], english11), false);
+  assert.equal(classSuitsStudent("Year 11", ["stdmath11"], slots[0]), false);
+  // A class whose type was changed in the app keeps an old list: the type wins.
+  const changed = { ...maths11, type: "ex1math11" };
+  assert.equal(classSuitsStudent("Year 11", ["stdmath11"], changed), false);
+  assert.equal(classSuitsStudent("Year 8", ["Maths"], changed), false);
+  // An older senior class with only a type still counts.
+  assert.equal(classSuitsStudent("Year 11", ["adveng11"], { id: "old", type: "adveng11" }), true);
+});
+
+const setupForm = (t) => setupFormAt(t, "https://registration.test/register");
+const setupFormAt = async (t, url) => {
   const dom = new JSDOM(fs.readFileSync(path.join(root,
-    "src/modules/design/static/register.html"), "utf8"), {
-    url: "https://registration.test/register",
-  });
+    "src/modules/design/static/register.html"), "utf8"), { url });
   const { window } = dom;
   const { document } = window;
   window.scrollTo = () => {};
@@ -87,7 +123,9 @@ const setupForm = async (t) => {
       "@lib/utils/apiHelper": { sendClassTimeRequest: async (data) => { timeRequests.push(data); } },
       "firebase/firestore": {
         collection: () => ({}),
-        getDocs: async () => ({ docs: slots.map((slot) => ({ id: slot.id, data: () => slot })) }),
+        getDocs: async () => ({
+          docs: [...slots, maths11, english11].map((slot) => ({ id: slot.id, data: () => slot })),
+        }),
       },
     }, {
       window, document, URLSearchParams, process: { env: { NEXT_PUBLIC_TURNSTILE_SITE_KEY: "test" } },
@@ -119,8 +157,87 @@ const setupForm = async (t) => {
     if (both) click('#subjectGrid [data-val="English"]');
     next();
   };
-  return { document, window, submissions, timeRequests, click, input, next, step, chooseSubjects };
+  const finish = () => {
+    input("studentFirstName", "Test");
+    input("studentLastName", "Student");
+    next();
+    next();
+    input("carerFirstName", "Test");
+    input("carerLastName", "Parent");
+    input("carerEmail", "parent@example.test");
+    input("carerPhone", "0400000000");
+    next();
+    input("emName", "Test Contact");
+    input("emPhone", "0400000001");
+    input("emRelation", "Parent");
+    const referral = document.getElementById("referralSource");
+    referral.value = "google";
+    referral.dispatchEvent(new window.Event("change"));
+    click("#termsAccepted");
+  };
+  const shownSlots = () => [...document.querySelectorAll("#slotList [data-id]")].map((el) => el.dataset.id);
+  return { document, window, submissions, timeRequests, click, input, next, step, chooseSubjects, finish, shownSlots };
 };
+
+test("Year 11 chooses courses, sees only the classes for them, and enrols with the course codes", async (t) => {
+  const { document, click, next, step, finish, shownSlots, submissions } = await setupForm(t);
+  click('#yearGrid [data-val="Year 11"]');
+  next();
+  assert.equal(document.getElementById("subjectGrid").hidden, true);
+  assert.equal(document.getElementById("courseGrid").hidden, false);
+  assert.equal(document.getElementById("subjectTitle").textContent, "Which courses?");
+  // One level per subject: Advanced replaces Standard.
+  click('#courseGrid [data-val="stdmath11"]');
+  click('#courseGrid [data-val="advmath11"]');
+  click('#courseGrid [data-val="stdeng11"]');
+  const chosen = [...document.querySelectorAll("#courseGrid .choice.selected")].map((el) => el.dataset.val);
+  assert.deepEqual(chosen, ["advmath11", "stdeng11"]);
+  next();
+  assert.equal(step(), 3);
+  assert.deepEqual(shownSlots(), ["class-maths11", "class-english11"]);
+  assert.match(document.getElementById("slotRequirementTitle").textContent, /Choose 2 class times — one per subject/);
+  assert.match(document.getElementById("slotSub").textContent, /2-hour/);
+  assert.match(document.getElementById("slotList").textContent, /Year 11 · Maths Standard & Advanced/);
+  click('[data-id="class-maths11"]');
+  assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "true");
+  click('[data-id="class-english11"]');
+  assert.equal(document.getElementById("regNext").getAttribute("aria-disabled"), "false");
+  next();
+  assert.equal(step(), 4);
+  finish();
+  assert.match(document.getElementById("summaryList").textContent, /Year 11 · Maths Advanced & English Standard/);
+  next();
+  await new Promise(setImmediate);
+  assert.equal(submissions.length, 1);
+  const sent = submissions[0].students[0];
+  assert.equal(sent.studentYear, "Year 11");
+  assert.deepEqual(sent.studentSubjects, ["advmath11", "stdeng11"]);
+  assert.deepEqual(sent.classes.map((slot) => slot.id), ["class-maths11", "class-english11"]);
+});
+
+test("Years 5 to 10 never see a Year 11 class, and leaving Year 11 starts the subjects again", async (t) => {
+  const { document, click, next, step, chooseSubjects, shownSlots } = await setupForm(t);
+  chooseSubjects("Year 8");
+  assert.deepEqual(shownSlots(), ["class-1", "class-2", "class-3"]);
+  click("#regBack");
+  click("#regBack");
+  click('#yearGrid [data-val="Year 11"]');
+  next();
+  assert.equal(document.querySelectorAll("#courseGrid .choice.selected").length, 0);
+  click('#courseGrid [data-val="adveng11"]');
+  click("#regBack");
+  click('#yearGrid [data-val="Year 9"]');
+  next();
+  assert.equal(document.getElementById("subjectGrid").hidden, false);
+  assert.equal(document.querySelectorAll("#subjectGrid .choice.selected").length, 0);
+  next();
+  assert.equal(step(), 2); // No subject chosen yet.
+});
+
+test("a link for Year 11 opens registration at Year 11", async (t) => {
+  const { document } = await setupFormAt(t, "https://registration.test/register?year=11&subject=Maths");
+  assert.equal(document.querySelector('#yearGrid [data-val="Year 11"]').classList.contains("selected"), true);
+});
 
 for (const year of ["Year 5", "Year 6"]) {
   for (const count of [1, 2]) {
@@ -299,6 +416,28 @@ test("API keeps slot validation per child in mixed primary/high-school families"
   assert.equal(response.statusCode, 200);
   assert.deepEqual(writes.map((entry) => entry.classes.length), [1, 2]);
   assert.equal(writes[0].registrationGroupId, writes[1].registrationGroupId);
+});
+
+test("API saves a Year 11 enrolment with its course codes and the classes' courses", async () => {
+  const year11 = {
+    ...student("Year 11", 0), studentSubjects: ["advmath11", "stdeng11"], classes: [maths11, english11],
+  };
+  const { response, writes } = await submitApi({ family, students: [year11] });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(writes[0].studentSubjects, ["advmath11", "stdeng11"]);
+  assert.deepEqual(writes[0].classes.map((slot) => slot.courses), [["stdmath11", "advmath11"], ["stdeng11", "adveng11"]]);
+});
+
+test("API rejects a Year 11 class for Years 5 to 10, and Year 11 without a class for each course", async () => {
+  for (const invalid of [
+    { ...student("Year 7", 0), studentSubjects: ["Maths"], classes: [maths11] },
+    { ...student("Year 11", 0), studentSubjects: ["Maths", "English"], classes: [maths11, english11] },
+    { ...student("Year 11", 0), studentSubjects: ["advmath11", "stdeng11"], classes: [maths11, slots[0]] },
+  ]) {
+    const { response, writes } = await submitApi({ family, students: [invalid] });
+    assert.equal(response.statusCode, 400);
+    assert.equal(writes.length, 0);
+  }
 });
 
 test("API rejects zero/excess/duplicate slots and high-school one-slot payloads without saving", async () => {

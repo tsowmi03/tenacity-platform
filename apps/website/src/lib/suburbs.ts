@@ -205,10 +205,10 @@ export const SUBURBS: Suburb[] = [
     postcode: "2210",
     title: "Maths & English Tutoring near Peakhurst - Tenacity Tutoring",
     description:
-      "Small-group Maths and English tutoring for Peakhurst families, Years 5 to 10, about 4 km away in Narwee. Year 11 classes from 2027. First lesson is a free trial.",
+      "Small-group Maths and English tutoring for Peakhurst families, Years 5 to 11, about 4 km away in Narwee. First lesson is a free trial.",
     heading: "Maths & English tutoring near Peakhurst",
     intro:
-      "Our centre is in Narwee, about 4 km north-east of Peakhurst - roughly a ten-minute drive. Classes are small groups of up to four, for students from Year 5 to Year 10, with Year 11 starting in 2027.",
+      "Our centre is in Narwee, about 4 km north-east of Peakhurst - roughly a ten-minute drive. Classes are small groups of up to four, for students from Year 5 to Year 10, and Year 11 classes of up to eight.",
     distance: { key: "About 4 km from Peakhurst", label: "Roughly 10 minutes by car" },
     travelHeading: "About ten minutes by car from Peakhurst",
     travel: [
@@ -226,7 +226,7 @@ export const SUBURBS: Suburb[] = [
       },
     ],
     schoolsNote:
-      "Georges River College Peakhurst Campus runs to Year 10, and students then move to the Oatley Senior Campus. Our Year 11 classes start in 2027.",
+      "Georges River College Peakhurst Campus runs to Year 10, and students then move to the Oatley Senior Campus. We teach Year 11 too.",
     schools: [
       "Peakhurst Public School",
       "Peakhurst West Public School",
@@ -247,7 +247,7 @@ export const SUBURBS: Suburb[] = [
       {
         question: "Do you take students after Year 10?",
         answer:
-          "Year 11 Maths and English classes start in 2027, with Year 12 in 2028. That suits students finishing Year 10 at a Years 7 to 10 school, such as Georges River College Peakhurst Campus.",
+          "Yes. Year 11 Maths and English classes run now, Standard and Advanced, with Year 12 following in 2028. That suits students finishing Year 10 at a Years 7 to 10 school, such as Georges River College Peakhurst Campus.",
       },
     ],
   },
