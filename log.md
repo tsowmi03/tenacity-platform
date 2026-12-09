@@ -310,11 +310,11 @@ omitted, and open follow-ups are tracked at the bottom.
   - **Seats** (1 to 200), **how many students it needs to run**, a **price per lesson** that overrides the standard one, a **name**, and the tutors.
 - A new class starts from the standard for who it's for: an hour and four seats for Years 5 to 10, two hours and eight seats for Year 11 or 12 (1½ hours if it is only Extension). The admin can change any of it.
 - The form will not let seats drop below the number enrolled, or a class end before it starts.
-- Invoices use a class's own price when it has one. A Year 11 or 12 class is otherwise priced from its courses, not its name.
+- Invoices use a class's own price when it has one, including a one-off lesson added for a single week. A Year 11 or 12 class is otherwise priced from its courses, not its name.
 - New families → Year 11 interest opens the same form, with Standard and Advanced of one subject grouped into one class.
 - The timetable shows when a class runs longer than an hour, and a class with more than a dozen seats shows a count instead of dots.
 - The app (MOB-74) shows a shared class to a student taking any of its courses, names it "Year 11 Standard & Advanced Maths", and lets students swap only between classes that cover the same courses.
-- Production data: the Tuesday Year 11 Maths and Wednesday Year 11 English classes were moved to 7–9pm and set to cover Standard and Advanced. They no longer appear as Years 5 to 10 times on the website. Done with Tom's approval.
+- Production data: the Tuesday Year 11 Maths and Wednesday Year 11 English classes were moved to 7–9pm and set to cover Standard and Advanced. Done with Tom's approval.
 
 **Why:** Year 11 classes could only be made as one-hour classes of one course, and admins could not change length, seats or price. Tutoring is grouping Standard and Advanced in the same room.
 

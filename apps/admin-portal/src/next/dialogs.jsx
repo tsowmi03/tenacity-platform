@@ -1,7 +1,7 @@
 // Shared dialogs: the class drawer, students, families, invoices and tokens.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { A, CAL, DAYS, HOURS, LEAVE_REASONS, isoDay, yearText, SUBJECTS, TODAY, WEEK, WEEKDAYS, YEARS, attending, classLabel, classLength, classesOf, cls, freePermanent, freeThisWeek, fullName, payHint, rateFor, rosterCheck, rostered, slot, subjectText, useStore, wk } from "./store.jsx";
+import { A, CAL, DAYS, HOURS, LEAVE_REASONS, isoDay, yearText, SUBJECTS, TODAY, WEEK, WEEKDAYS, YEARS, attending, classLabel, classLength, classesOf, cls, freePermanent, freeThisWeek, fullName, payHint, classPrice, rateFor, rosterCheck, rostered, slot, subjectText, useStore, wk } from "./store.jsx";
 import { COURSES, WEEKLY_TYPE, clockText, coursesOf, coursesText, defaultHours, defaultSeats, lengthText, primaryType, seniorPrice, toClock, toHours } from "./classKinds.js";
 import { Avatar, Btn, Drawer, Icon, IconBtn, LinkBtn, Menu, Modal, Pick1, Picks, Seg, Status, Tabs, money } from "./ui.jsx";
 
@@ -75,7 +75,7 @@ export function AddStudentModal({ classId, onClose }) {
           </div>
           {mode === "week" ? (
             <div className="field">How is it covered?
-              <div><Seg value={how} onChange={setPay} options={[{ value: "token", label: hasToken ? `A token (${fam.tokens} left)` : "No tokens left" }, { value: "invoice", label: `$${rateFor(st.year)} one-off` }, ...own.map((x) => ({ value: x.id, label: `Instead of ${slot(x)}` }))]} /></div>
+              <div><Seg value={how} onChange={setPay} options={[{ value: "token", label: hasToken ? `A token (${fam.tokens} left)` : "No tokens left" }, { value: "invoice", label: `$${classPrice(c, st.year)} one-off` }, ...own.map((x) => ({ value: x.id, label: `Instead of ${slot(x)}` }))]} /></div>
               {c.day === TODAY && <span className="muted tiny" style={{ fontWeight: 400 }}>Parents can't book a same-day class after 9am. You can.</span>}
             </div>
           ) : (

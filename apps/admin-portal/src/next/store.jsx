@@ -251,7 +251,7 @@ const local = {
   // pay: "token", "invoice", or the id of the student's own class to swap out of for this week.
   addOneOff: (cid, sid, pay) => (s) => {
     let n = setWeek(s, cid, (w) => ({ ...w, oneOff: [...w.oneOff, sid] }));
-    const how = pay === "token" ? "token used" : pay === "invoice" ? "$70 on the next invoice" : `instead of ${slot(cls(s, pay))}`;
+    const how = pay === "token" ? "token used" : pay === "invoice" ? `$${classPrice(cls(s, cid), s.students[sid].year)} on the next invoice` : `instead of ${slot(cls(s, pay))}`;
     if (pay === "token") n = tokens(n, famOf(s, sid), -1);
     else if (pay !== "invoice") n = setWeek(n, pay, (w) => ({ ...w, away: [...w.away, sid] }));
     return log(n, `${fullName(s.students[sid])} added to ${slot(cls(s, cid))} for this week (${how}).`, famOf(s, sid));

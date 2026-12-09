@@ -14,11 +14,11 @@ vi.mock("../../backend/callable", async (orig) => ({ ...(await orig()), callFunc
 vi.mock("../../backend/firestoreWrites", async (orig) => ({ ...(await orig()), updateDocument: vi.fn(() => Promise.resolve()), serverTimestamp: () => "now" }));
 vi.mock("../../backend/usersApi", async (orig) => ({ ...(await orig()), adjustLessonTokens: vi.fn(() => Promise.resolve()) }));
 vi.mock("../../backend/studentsApi", async (orig) => ({ ...(await orig()), linkStudentToParent: vi.fn(() => Promise.resolve()), unlinkStudentFromParent: vi.fn(() => Promise.resolve()) }));
-vi.mock("../../backend/invoicesApi", async (orig) => ({ ...(await orig()), backfillXeroInvoices: vi.fn() }));
+vi.mock("../../backend/invoicesApi", async (orig) => ({ ...(await orig()), backfillXeroInvoices: vi.fn(), createInvoiceDraft: vi.fn(() => Promise.resolve()) }));
 
 import { callFunction } from "../../backend/callable";
 import { updateDocument } from "../../backend/firestoreWrites";
-import { backfillXeroInvoices } from "../../backend/invoicesApi";
+import { backfillXeroInvoices, createInvoiceDraft } from "../../backend/invoicesApi";
 import { linkStudentToParent, unlinkStudentFromParent } from "../../backend/studentsApi";
 import * as api from "../../backend/portalApi";
 import * as mail from "../../backend/weeklyUpdateApi";
@@ -104,6 +104,24 @@ describe("saving a class", () => {
     await run(remotes.saveClass({ ...thu(s) }), s);
     expect(callFunction).not.toHaveBeenCalled();
     expect(updateDocument).not.toHaveBeenCalled();
+  });
+});
+
+describe("a one-off lesson on an invoice", () => {
+  const unit = () => createInvoiceDraft.mock.calls[0][0].lineItems[0].unitAmount ?? createInvoiceDraft.mock.calls[0][0].lineItems[0].unit;
+  it("charges the class's own price when it has one", async () => {
+    const s = portal();
+    s.classes.find((c) => c.id === "class-mon").price = 85;
+    const out = await run(remotes.addOneOff("class-mon", "student-1", "invoice"), s);
+    expect(unit()).toBe(85);
+    expect(out.msg).toMatch(/draft invoice for \$85/);
+  });
+
+  it("charges a senior class's standard, not the weekly rate", async () => {
+    const s = portal();
+    Object.assign(s.classes.find((c) => c.id === "class-mon"), { y11: true, type: "advmath11", courses: ["stdmath11", "advmath11"] });
+    await run(remotes.addOneOff("class-mon", "student-1", "invoice"), s);
+    expect(unit()).toBe(130);
   });
 });
 

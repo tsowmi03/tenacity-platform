@@ -27,7 +27,7 @@ import { promoteWaitlistEntry, updateWaitlistEntryStatus } from "../../backend/w
 import { createWeeklyUpdate, deleteWeeklyUpdate, duplicateWeeklyUpdate, previewWeeklyUpdate, saveWeeklyUpdate, sendWeeklyUpdate, sendWeeklyUpdateTest } from "../../backend/weeklyUpdateApi";
 import { DEFAULT_CTA, DEFAULT_MASTHEAD_EYEBROW, newBlock } from "../../backend/weeklyUpdateBlocks";
 import { setYear11InterestArchived, setYear11InterestStatus } from "../../backend/year11InterestApi";
-import { CAL, isoDay, staffHours, termRunRows } from "../store.jsx";
+import { CAL, classPrice, isoDay, staffHours, termRunRows } from "../store.jsx";
 import { WEEKLY_TYPE, coursesOf, defaultHours, primaryType } from "../classKinds.js";
 import { dayNameOf, dayNumber, dayParts, shortDate } from "./dates";
 import { LEAD_STATUS_CODE } from "./shape";
@@ -196,7 +196,7 @@ export const remotes = {
     }
     await callFunction("enrollStudentOneOff", { classId: cid, attendanceDocId: w.attId, studentId: sid });
     if (pay === "token") { await giveToken(s, sid, -1, `One-off lesson, ${label(s, cid)}`); return; }
-    const rate = st.year <= 6 ? 60 : 70;
+    const rate = classPrice(classOf(s, cid), st.year);
     await createInvoiceDraft(invoicePayload(s, { familyId: st.familyId, studentIds: [sid], lines: [{ desc: `${st.first}: one-off lesson, ${label(s, cid)}`, qty: 1, unit: rate, studentName: `${st.first} ${st.last}` }], note: "One-off lesson added in the portal.", due: "in 7 days" }));
     return { msg: `${st.first} added to ${label(s, cid)} this week. A draft invoice for $${rate} is in Money` };
   } }),
