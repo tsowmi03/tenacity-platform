@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { A, CAL, DAYS, HOURS, SEAT_GOAL, yearText, TODAY, WEEK, attending, cls, freePermanent, weekly, fullName, rosterCheck, seatMatches, slot, subjectText, tutorNames, useStore, wk } from "../store.jsx";
+import { A, CAL, DAYS, HOURS, SEAT_GOAL, yearText, TODAY, WEEK, attending, classLength, cls, freePermanent, weekly, fullName, rosterCheck, seatMatches, slot, subjectText, tutorNames, useStore, wk } from "../store.jsx";
 import { ClassDrawer, ClassModal, roll, seatsOf, useConfirm } from "../dialogs.jsx";
 import { Avatar, Btn, Empty, LinkBtn, Seats, Seg, Status } from "../ui.jsx";
 
@@ -16,11 +16,16 @@ function Cell({ c, open, dim, onOpen }) {
   const people = roll(s, c);
   return (
     <button type="button" className={`cell ${open ? "sel" : ""} ${dim ? "dim" : ""} ${w.cancelled ? "off" : ""}`} onClick={onOpen}>
-      <span className="row between">
+      <span className="row between wrap" style={{ gap: 6 }}>
         <Seats {...seatsOf(s, c)} size={13} />
         {w.cancelled ? <Status tone="red">Cancelled</Status> : free > 0 ? <Status tone="green">{free} free</Status> : <span className="muted tiny" style={{ fontWeight: 600 }}>Full</span>}
       </span>
-      {c.name && <b style={{ fontWeight: 700 }}>{c.name}</b>}
+      {(c.name || (c.end && classLength(c) !== 1)) && (
+        <span className="row wrap" style={{ gap: "0 6px", alignItems: "baseline" }}>
+          {c.name && <b style={{ fontWeight: 700 }}>{c.name}</b>}
+          {c.end && classLength(c) !== 1 && <span className="muted tiny">until {c.end}</span>}
+        </span>
+      )}
       <span className="cell-names">
         {people.length === 0 && <span className="muted">Nobody enrolled</span>}
         {people.map(({ st, kind }, i) => <span key={st.id} className={kind === "away" ? "muted" : ""}>{i > 0 && ", "}{kind === "away" ? <s>{st.first}</s> : st.first}{kind === "oneoff" && <span className="muted" style={{ whiteSpace: "nowrap", fontWeight: 500 }}> (one-off)</span>}</span>)}
@@ -194,7 +199,7 @@ export default function Classes() {
               ])}
             </div>
           </div>
-          <p className="muted tiny" style={{ marginTop: 16 }}>Every class is an hour with up to four students of mixed years and subjects. {CAL.inTerm ? `${s.classes.reduce((n, c) => n + attending(s, c), 0)} students are coming ${CAL.nextWeek ? "next" : "this"} week.` : CAL.holiday}</p>
+          <p className="muted tiny" style={{ marginTop: 16 }}>A weekly class is usually an hour with up to four students of mixed years and subjects. Open any class to change its times, seats, courses or price. {CAL.inTerm ? `${s.classes.reduce((n, c) => n + attending(s, c), 0)} students are coming ${CAL.nextWeek ? "next" : "this"} week.` : CAL.holiday}</p>
         </>
       )}
       {open && <ClassDrawer classId={open} onClose={() => setParams({})} />}

@@ -302,7 +302,7 @@ AdminClassesViewData buildAdminClassesViewData({
         startsAt: startsAt,
         endsAt: endsAt,
         timeLabel: DateFormat('h:mm a').format(startsAt),
-        title: formatDashboardClassType(classModel.type),
+        title: formatClassTitle(classModel),
         tutorLabel: joinNames(tutorNames),
         rosterCount: roster.length,
         capacity: classModel.capacity,

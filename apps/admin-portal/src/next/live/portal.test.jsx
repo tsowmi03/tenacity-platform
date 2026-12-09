@@ -4,6 +4,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App.jsx";
+import { ClassModal } from "../dialogs.jsx";
 import { A, Ctx, health, setRemotes, staffClasses, staffHours, termAmount, termRunRows } from "../store.jsx";
 import { setCalendar } from "./calendar";
 import { CAN } from "./capabilities";
@@ -177,8 +178,21 @@ describe("what the pages are given", () => {
     const quill = rows.find((r) => r.f.email === "quinn@example.test");
     expect(quill.amount).toBe(1300);
     expect(quill.off).toBe(0);
-    const ext = { ...s, classes: s.classes.map((c) => (c.id === "class-thu" ? { ...c, name: "Year 11 Maths Extension 1" } : c)) };
+    const ext = { ...s, classes: s.classes.map((c) => (c.id === "class-thu" ? { ...c, type: "ex1eng11", courses: ["ex1eng11"] } : c)) };
     expect(termRunRows(ext, 10).find((r) => r.f.email === "quinn@example.test").amount).toBe(1000);
+  });
+
+  it("charges a class's own price over the standard one, for weekly and senior classes alike", () => {
+    const priced = (price) => ({ ...s, classes: s.classes.map((c) => (c.id === "class-thu" ? { ...c, price } : c)) });
+    expect(termRunRows(priced(150), 10).find((r) => r.f.email === "quinn@example.test").amount).toBe(1500);
+    expect(termRunRows(priced(0), 10).find((r) => r.f.email === "quinn@example.test")).toMatchObject({ amount: 0, send: false });
+  });
+
+  it("reads a class shared by Standard and Advanced as one senior class, outside the weekly seats", () => {
+    const raw = rawData();
+    raw.classes = [...raw.classes, { id: "class-y11", type: "advmath11", courses: ["stdmath11", "advmath11"], day: "Tuesday", startTime: "19:00", endTime: "21:00", capacity: 8, enrolledStudents: [], tutors: [], price: 120, minStudentsToOpen: 3 }];
+    const c = shape({ ...raw, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM).classes.find((x) => x.id === "class-y11");
+    expect(c).toMatchObject({ y11: true, courses: ["stdmath11", "advmath11"], price: 120, min: 3, end: "9:00pm", cap: 8 });
   });
 
   it("suggests one discount an hour for a family, and takes it off only while ticked", () => {
@@ -275,6 +289,46 @@ describe("what an admin does", () => {
     const loose = Object.keys(A).filter((name) => !remotes[name]);
     // `cover` is only ever a step inside the time-off actions, which have their own calls.
     expect(loose.sort()).toEqual(["cover"]);
+  });
+
+  it("sets up a Year 11 class for two courses, with its length and seats following who it's for", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    show(s, "/classes", act);
+    fireEvent.click(button(/^New class$/));
+    const inDialog = "[role=dialog] button";
+    fireEvent.click(button(/^Year 11 or 12$/, inDialog));
+    fireEvent.click(button(/^Maths Standard$/, inDialog));
+    fireEvent.click(button(/^Maths Advanced$/, inDialog));
+    const dialog = document.querySelector("[role=dialog]");
+    const [starts, ends] = dialog.querySelectorAll("input[type=time]");
+    fireEvent.change(starts, { target: { value: "19:00" } });
+    expect(ends.value).toBe("21:00");
+    const field = (label) => [...dialog.querySelectorAll("label")].find((l) => l.textContent.startsWith(label)).querySelector("input");
+    expect(field("Seats").value).toBe("8");
+    fireEvent.change(field("Price per lesson"), { target: { value: "120" } });
+    fireEvent.click(button(/^1½ hours$/, inDialog));
+    expect(ends.value).toBe("20:30");
+    fireEvent.click(button(/^Create class$/, inDialog));
+    const made = act.mock.calls[0][0](s).classes.at(-1);
+    expect(made).toMatchObject({ startTime: "19:00", endTime: "20:30", cap: 8, courses: ["stdmath11", "advmath11"], price: 120, y11: true });
+  });
+
+  it("won't save a class with fewer seats than students enrolled, or one that ends before it starts", () => {
+    const s = portal(IN_TERM);
+    render(<Ctx.Provider value={store(s)}><MemoryRouter><ClassModal classId="class-mon" onClose={() => {}} /></MemoryRouter></Ctx.Provider>);
+    const dialog = document.querySelector("[role=dialog]");
+    const save = () => button(/^Save$/, "[role=dialog] button");
+    const seats = [...dialog.querySelectorAll("label")].find((l) => l.textContent.startsWith("Seats")).querySelector("input");
+    const n = s.classes.find((c) => c.id === "class-mon").enrolled.length;
+    fireEvent.change(seats, { target: { value: String(n - 1) } });
+    expect(save().disabled).toBe(true);
+    expect(dialog.textContent).toContain(`${n} students are enrolled, so it needs at least ${n} seats`);
+    fireEvent.change(seats, { target: { value: "12" } });
+    expect(save().disabled).toBe(false);
+    fireEvent.change(dialog.querySelectorAll("input[type=time]")[1], { target: { value: "15:00" } });
+    expect(save().disabled).toBe(true);
+    expect(dialog.textContent).toMatch(/It has to end after it starts/);
   });
 
   it("marks a student away from the class drawer", () => {

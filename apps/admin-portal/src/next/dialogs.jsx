@@ -1,7 +1,8 @@
 // Shared dialogs: the class drawer, students, families, invoices and tokens.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { A, CAL, DAYS, HOURS, LEAVE_REASONS, START_TIMES, isoDay, yearText, SUBJECTS, TODAY, WEEK, WEEKDAYS, YEARS, attending, classLabel, classesOf, cls, freePermanent, freeThisWeek, fullName, payHint, rateFor, rosterCheck, rostered, slot, subjectText, useStore, wk } from "./store.jsx";
+import { A, CAL, DAYS, HOURS, LEAVE_REASONS, isoDay, yearText, SUBJECTS, TODAY, WEEK, WEEKDAYS, YEARS, attending, classLabel, classLength, classesOf, cls, freePermanent, freeThisWeek, fullName, payHint, classPrice, rateFor, rosterCheck, rostered, slot, subjectText, useStore, wk } from "./store.jsx";
+import { COURSES, WEEKLY_TYPE, clockText, coursesOf, coursesText, defaultHours, defaultSeats, lengthText, primaryType, seniorPrice, toClock, toHours } from "./classKinds.js";
 import { Avatar, Btn, Drawer, Icon, IconBtn, LinkBtn, Menu, Modal, Pick1, Picks, Seg, Status, Tabs, money } from "./ui.jsx";
 
 // Who is in a class this week: enrolled, away or one-off.
@@ -74,7 +75,7 @@ export function AddStudentModal({ classId, onClose }) {
           </div>
           {mode === "week" ? (
             <div className="field">How is it covered?
-              <div><Seg value={how} onChange={setPay} options={[{ value: "token", label: hasToken ? `A token (${fam.tokens} left)` : "No tokens left" }, { value: "invoice", label: `$${rateFor(st.year)} one-off` }, ...own.map((x) => ({ value: x.id, label: `Instead of ${slot(x)}` }))]} /></div>
+              <div><Seg value={how} onChange={setPay} options={[{ value: "token", label: hasToken ? `A token (${fam.tokens} left)` : "No tokens left" }, { value: "invoice", label: `$${classPrice(c, st.year)} one-off` }, ...own.map((x) => ({ value: x.id, label: `Instead of ${slot(x)}` }))]} /></div>
               {c.day === TODAY && <span className="muted tiny" style={{ fontWeight: 400 }}>Parents can't book a same-day class after 9am. You can.</span>}
             </div>
           ) : (
@@ -384,37 +385,119 @@ export function LinkParentModal({ studentId, onClose }) {
   );
 }
 
-export function ClassModal({ classId, onClose }) {
+// The sample data counts 4 for 4pm. Real classes carry their own clock times.
+const startOf = (c) => c.startTime || toClock(c.hour < 8 ? c.hour + 12 : c.hour);
+// What a new class starts from when "Who it's for" changes and the admin hasn't set the field.
+const standardHours = (senior, codes) => (!senior ? 1 : codes.length ? defaultHours(codes) : 2);
+const standardSeats = (senior) => defaultSeats(senior ? ["stdmath11"] : []);
+
+/**
+ * Create or edit a class. Every detail is the admin's to set: day, start and
+ * end, who it's for (Years 5 to 10, or any mix of Year 11 and 12 courses),
+ * seats, how many it needs to run, its price, name and weekly tutors. A new
+ * class starts from Tenacity's standards, which follow "Who it's for" until
+ * the admin changes that field.
+ */
+export function ClassModal({ classId, preset = {}, title, sub, intro, onClose }) {
   const { s, act } = useStore();
   const old = classId && cls(s, classId);
   const dayOptions = CAL.sample ? DAYS : WEEKDAYS;
-  const hourOptions = CAL.sample ? HOURS : [...new Map([...START_TIMES, ...HOURS].map((h) => [h.k, h])).values()].sort((a, b) => a.k - b.k);
-  const [day, setDay] = useState(old ? old.day : (DAYS[0] || dayOptions[0]).k);
-  const [hour, setHour] = useState(old ? old.hour : (HOURS[0] || { k: 16 }).k);
-  const [cap, setCap] = useState(old ? old.cap : 4);
-  const [name, setName] = useState(old ? old.name : "");
+  const first = { start: old ? startOf(old) : preset.startTime || startOf({ hour: (HOURS[0] || { k: 16 }).k }), courses: old ? coursesOf(old) : preset.courses || [] };
+  const firstSenior = old ? Boolean(old.y11) : first.courses.length > 0;
+  const [senior, setSenior] = useState(firstSenior);
+  const [courses, setCourses] = useState(first.courses);
+  const [day, setDay] = useState(old ? old.day : preset.day || (DAYS[0] || dayOptions[0]).k);
+  const [start, setStart] = useState(first.start);
+  const [end, setEnd] = useState(old && old.endTime ? old.endTime : toClock((toHours(first.start) ?? 16) + (old ? 1 : standardHours(firstSenior, first.courses))));
+  const [cap, setCap] = useState(String(old ? old.cap : preset.cap || standardSeats(firstSenior)));
+  const [min, setMin] = useState(old && old.min != null ? String(old.min) : "");
+  const [price, setPrice] = useState(old && old.price != null ? String(old.price) : "");
+  const [name, setName] = useState(old ? old.name : preset.name || "");
   const [tutors, setTutors] = useState(old ? old.tutors : []);
+  const [touched, setTouched] = useState({});
   const staff = Object.values(s.staff);
-  const time = (hourOptions.find((h) => h.k === Number(hour)) || hourOptions[0]).time;
-  const clash = s.classes.some((c) => c.day === day && c.hour === Number(hour) && (!old || c.id !== old.id) && !name.trim());
+
+  const startH = toHours(start), endH = toHours(end);
+  const length = startH !== null && endH !== null && endH > startH ? endH - startH : null;
+  // A new class's length and seats follow who it's for, until the admin sets them.
+  const follow = (nextSenior, nextCourses) => {
+    if (old) return;
+    if (!touched.end && startH !== null) setEnd(toClock(startH + standardHours(nextSenior, nextCourses)));
+    if (!touched.cap) setCap(String(standardSeats(nextSenior)));
+  };
+  const chooseSenior = (v) => { setSenior(v); follow(v, courses); };
+  const chooseCourses = (next) => { const ordered = [...next].sort((a, b) => order(a) - order(b)); setCourses(ordered); follow(true, ordered); };
+  // Moving the start keeps the length.
+  const moveStart = (v) => { setStart(v); const h = toHours(v); if (h !== null && length) setEnd(toClock(h + length)); };
+  const setLength = (h) => { if (startH === null) return; setEnd(toClock(startH + h)); setTouched((t) => ({ ...t, end: true })); };
+
+  const capN = Number(cap), minN = min.trim() === "" ? null : Number(min), priceN = price.trim() === "" ? null : Number(price);
+  const enrolledN = old ? old.enrolled.length : 0;
+  const problems = [
+    startH === null && "Choose when it starts.",
+    startH !== null && !length && "It has to end after it starts.",
+    senior && !courses.length && "Choose at least one course.",
+    (!Number.isInteger(capN) || capN < 1 || capN > 200) && "Seats is a whole number from 1 to 200.",
+    Number.isInteger(capN) && capN >= 1 && capN < enrolledN && `${enrolledN} students are enrolled, so it needs at least ${enrolledN} seats. Move someone out first to go lower.`,
+    minN !== null && (!Number.isInteger(minN) || minN < 1 || minN > capN) && "Runs with is a whole number, no more than the seats.",
+    priceN !== null && (!Number.isFinite(priceN) || priceN < 0) && "The price is a number of dollars.",
+  ].filter(Boolean);
+  const hourKey = startH === null ? null : CAL.sample && startH >= 12 ? startH - 12 : startH;
+  const clash = !name.trim() && s.classes.find((c) => c.day === day && c.hour === hourKey && (!old || c.id !== old.id));
+  const standard = senior ? seniorPrice(courses.length ? courses : ["stdmath11"]) : null;
+
   const save = () => {
-    const id = old ? old.id : `${day}-${hour}${name.trim() ? `-${name.trim().toLowerCase().replace(/[^a-z0-9]/g, "")}` : ""}`;
-    act(A.saveClass({ enrolled: [], ...old, id, day, hour: Number(hour), time, cap: Number(cap), name: name.trim(), tutors }), old ? "Class saved. Future rolls updated" : "Class created");
+    const id = old ? old.id : `${day}-${start.replace(":", "")}-${Date.now().toString(36)}`;
+    const type = senior ? primaryType(courses) : old && !old.y11 && old.type ? old.type : WEEKLY_TYPE;
+    const c = { enrolled: [], ...old, id, day, hour: hourKey, time: clockText(start), end: clockText(end), startTime: start, endTime: end, cap: capN, min: minN, price: priceN, name: name.trim(), tutors, type, courses: senior ? courses : [], y11: senior };
+    act(A.saveClass(c), old ? "Class saved" : "Class created");
     onClose();
   };
   return (
-    <Modal title={old ? `Edit ${slot(old)}` : "New class"} sub={old ? "Changes apply from this week on" : "A class is a day and a time. Students of any year and subject can share it."} onClose={onClose}
-      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={clash || cap < 1} onClick={save}>{old ? "Save" : "Create class"}</Btn></>}>
-      <div className="row" style={{ alignItems: "flex-start" }}>
-        <label className="field grow">Day<select className="input" value={day} onChange={(e) => setDay(e.target.value)}>{dayOptions.map((d) => <option key={d.k} value={d.k}>{d.long}</option>)}</select></label>
-        <label className="field grow">Starts<select className="input" value={hour} onChange={(e) => setHour(e.target.value)}>{hourOptions.map((h) => <option key={h.k} value={h.k}>{h.time}</option>)}</select></label>
-        <label className="field" style={{ flex: "0 0 96px" }}>Seats<input className="input" type="number" min="1" max="8" value={cap} onChange={(e) => setCap(e.target.value)} /></label>
+    <Modal wide title={title || (old ? `Edit ${slot(old)}` : "New class")} sub={sub || (old ? "Changes apply from this week on. A new day or start time moves every future roll." : "Set it up however this class needs to run.")} onClose={onClose}
+      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={problems.length > 0} onClick={save}>{old ? "Save" : "Create class"}</Btn></>}>
+      {intro}
+      <div className="field">Who it's for
+        <Seg value={senior ? "senior" : "weekly"} onChange={(v) => chooseSenior(v === "senior")} options={[{ value: "weekly", label: "Years 5 to 10" }, { value: "senior", label: "Year 11 or 12" }]} />
+        <span className="muted tiny" style={{ fontWeight: 400 }}>{senior ? "A senior class sits outside the 64 weekly seats. The app shows it to students taking any course it covers, and the website doesn't list it." : "Students of any year and subject can share it. It counts towards the 64 weekly seats and families can book it on the website."}</span>
       </div>
-      {clash && <div className="note warn">There is already a class at that time. Give this one a name to run two side by side.</div>}
-      <label className="field">Name, if it needs one<input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Year 11 Mathematics Advanced" /><span className="muted tiny" style={{ fontWeight: 400 }}>Leave empty for a normal class. Year 11 groups take up to 8.</span></label>
+      {senior && [11, 12].map((y) => {
+        const opts = COURSES.filter((c) => c.year === y);
+        return (
+          <div key={y} className="field">Year {y}
+            <Picks value={opts.filter((o) => courses.includes(o.code)).map((o) => o.chip)} options={opts.map((o) => o.chip)}
+              onChange={(chips) => chooseCourses([...courses.filter((code) => !opts.some((o) => o.code === code)), ...opts.filter((o) => chips.includes(o.chip)).map((o) => o.code)])} />
+          </div>
+        );
+      })}
+      <div className="row wrap" style={{ alignItems: "flex-start" }}>
+        <label className="field grow">Day<select className="input" value={day} onChange={(e) => setDay(e.target.value)}>{dayOptions.map((d) => <option key={d.k} value={d.k}>{d.long}</option>)}</select></label>
+        <label className="field" style={{ flex: "1 1 120px" }}>Starts<input className="input" type="time" step="300" value={start} onChange={(e) => moveStart(e.target.value)} /></label>
+        <label className="field" style={{ flex: "1 1 120px" }}>Ends<input className="input" type="time" step="300" value={end} onChange={(e) => { setEnd(e.target.value); setTouched((t) => ({ ...t, end: true })); }} /></label>
+      </div>
+      <div className="row wrap" style={{ gap: 8, marginTop: -4 }}>
+        {[1, 1.5, 2].map((h) => <button key={h} type="button" aria-pressed={length === h} className={`btn sm ${length === h ? "primary" : ""}`} onClick={() => setLength(h)}>{lengthText(h)}</button>)}
+        <span className="muted tiny">{length ? `Runs ${lengthText(length)}, ${clockText(start)} to ${clockText(end)}` : ""}</span>
+      </div>
+      <div className="row wrap" style={{ alignItems: "flex-start" }}>
+        <label className="field" style={{ flex: "1 1 110px" }}>Seats<input className="input" type="number" min="1" max="200" value={cap} onChange={(e) => { setCap(e.target.value); setTouched((t) => ({ ...t, cap: true })); }} /></label>
+        <label className="field" style={{ flex: "1 1 110px" }}>Runs with<input className="input" type="number" min="1" value={min} placeholder="2" onChange={(e) => setMin(e.target.value)} /><span className="muted tiny" style={{ fontWeight: 400 }}>Students it needs. The app tells families how many more.</span></label>
+        <label className="field" style={{ flex: "1 1 150px" }}>Price per lesson<input className="input" type="number" min="0" step="any" value={price} placeholder={standard != null ? `$${standard}` : "By year"} onChange={(e) => setPrice(e.target.value)} /><span className="muted tiny" style={{ fontWeight: 400 }}>{standard != null ? `Empty charges the standard $${standard}.` : "Empty charges $60 for Years 5–6, $70 for Years 7–10."}</span></label>
+      </div>
+      <label className="field">Name, if it needs one<input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={senior && courses.length ? coursesText(courses) : "Leave empty for a normal class"} /></label>
       <div className="field">Tutors every week<Picks value={tutors.map((t) => s.staff[t].name)} onChange={(names) => setTutors(staff.filter((t) => names.includes(t.name)).map((t) => t.id))} options={staff.map((t) => t.name)} /></div>
+      {clash && <div className="note warn">{classLabel(clash)} also starts then. Give this one a name so the two are easy to tell apart.</div>}
+      {problems.length > 0 && <div className="note warn">{problems.join(" ")}</div>}
     </Modal>
   );
+}
+const order = (code) => { const i = COURSES.findIndex((c) => c.code === code); return i < 0 ? COURSES.length : i; };
+
+// The line under a class's day and time: its name, the courses it covers, its seats and its own price.
+function classFacts(c) {
+  const courses = c.y11 ? coursesOf(c) : [];
+  const covers = courses.length ? coursesText(courses) : "";
+  return [c.name, covers !== c.name ? covers : "", `${c.enrolled.length} of ${c.cap} seats taken every week`, Number.isFinite(c.price) ? `$${c.price} a lesson` : ""].filter(Boolean);
 }
 
 function ThisWeek({ c, onAdd }) {
@@ -642,8 +725,8 @@ export function ClassDrawer({ classId, onClose }) {
     <Drawer label={classLabel(c)} onClose={onClose}>
       <div className="modal-head">
         <div>
-          <div className="h2">{slot(c)}</div>
-          <div className="muted">{c.name ? `${c.name} · ` : ""}{c.enrolled.length} of {c.cap} seats taken every week</div>
+          <div className="h2">{slot(c)}{c.end && classLength(c) !== 1 ? ` to ${c.end}` : ""}</div>
+          <div className="muted">{classFacts(c).join(" · ")}</div>
         </div>
         <div className="row" style={{ gap: 2 }}>
           <Menu items={[{ label: "Edit class", icon: "edit", run: () => setModal("edit") }, !w.cancelled && !w.missing && { label: CAL.nextWeek ? "Cancel next week's session" : "Cancel this week's session", icon: "ban", run: () => setModal("cancel") }, { label: "Delete class", icon: "trash", danger: true, run: () => setModal("delete") }]} />

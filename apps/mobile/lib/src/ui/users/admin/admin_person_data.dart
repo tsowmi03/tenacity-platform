@@ -180,7 +180,7 @@ AdminPersonViewData buildAdminPersonViewData({
             if (classModel.enrolledStudents.contains(student.id))
               AdminPersonEnrolment(
                 classId: classModel.id,
-                title: formatDashboardClassType(classModel.type),
+                title: formatClassTitle(classModel),
                 whenLabel: _whenLabel(classesById[classModel.id]!),
               ),
         ],

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { A, CAL, CLOSE_REASONS, DAYS, HOURS, SUBJECTS, YEARS, cls, enrolAmount, freePermanent, slot, subjectText, useStore } from "../store.jsx";
-import { Confirm, PickClassModal, useConfirm } from "../dialogs.jsx";
+import { ClassModal, Confirm, PickClassModal, useConfirm } from "../dialogs.jsx";
+import { COURSES, INTEREST_COURSE_CODES, courseName, coursesOf, coursesText, toClock } from "../classKinds.js";
 import { Avatar, Btn, Empty, Icon, LinkBtn, Menu, Modal, Pick1, Picks, Seats, Seg, Status, downloadCsv, money } from "../ui.jsx";
 
 const STATUS = {
@@ -296,29 +297,34 @@ function Referrals() {
 
 const canDo = (y, d) => !y.days || /any/i.test(y.days) || y.days.toLowerCase().includes(d.short.toLowerCase());
 
+// Standard and Advanced share a class, so a group for either covers both.
+// Extension courses run on their own. The admin can change either in the form.
+function groupCourses(code) {
+  const c = COURSES.find((x) => x.code === code);
+  if (!c) return [];
+  if (c.level !== "Standard" && c.level !== "Advanced") return [code];
+  return COURSES.filter((x) => x.year === c.year && x.subject === c.subject && (x.level === "Standard" || x.level === "Advanced")).map((x) => x.code);
+}
+
+/** The class form, filled in for a Year 11 group, with the days the interested students gave. */
 function OpenGroup({ course, students, onClose }) {
-  const { s, act } = useStore();
-  const ext = /extension/i.test(course);
+  const code = INTEREST_COURSE_CODES[course];
+  const courses = groupCourses(code);
+  const one = code && COURSES.find((x) => x.code === code);
   const tally = DAYS.map((d) => ({ d, n: students.filter((y) => canDo(y, d)).length })).sort((a, b) => b.n - a.n);
-  const [day, setDay] = useState(tally[0].d.k);
-  const [hour, setHour] = useState(CAL.sample ? 6 : (HOURS[HOURS.length - 1] || { k: 18 }).k);
-  const d = DAYS.find((x) => x.k === day), h = HOURS.find((x) => x.k === hour);
-  const fit = students.filter((y) => canDo(y, d));
-  const id = `y11-${course.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-  return (
-    <Modal title={`Open a Year 11 ${course} group`} sub={`${students.length} interested. Up to 8 students with 2 tutors`} onClose={onClose}
-      foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" onClick={() => { act(A.saveClass({ id, day, hour, time: h.time, cap: 8, y11: true, name: `Year 11 ${course}`, tutors: [], enrolled: [] }), `Year 11 ${course} opened on ${d.long} ${h.time}`); onClose(); }}>Create the class</Btn></>}>
-      <div className="field">Day
-        <div className="row wrap" style={{ gap: 8 }}>{tally.map(({ d: x, n }) => <button key={x.k} type="button" aria-pressed={day === x.k} className={`btn sm ${day === x.k ? "primary" : ""}`} onClick={() => setDay(x.k)}>{x.long} · {n} can</button>)}</div>
-      </div>
-      <label className="field">Starts at
-        <select className="input" style={{ width: 140 }} value={hour} onChange={(e) => setHour(Number(e.target.value))}>{HOURS.map((x) => <option key={x.k} value={x.k}>{x.time}</option>)}</select>
-        <span className="muted tiny" style={{ fontWeight: 400 }}>{ext ? "Extension 1 runs for 1.5 hours at $100 a lesson." : "Runs for 2 hours at $130 a lesson."}</span>
-      </label>
-      <div className="note">{fit.length} of {students.length} can do {d.long}{fit.length ? ` (${fit.map((y) => y.student.replace(/\.$/, "")).join(", ")})` : ""}.{fit.length < students.length ? ` The others (${students.filter((y) => !fit.includes(y)).map((y) => y.student.replace(/\.$/, "")).join(", ")}) gave different days.` : ""}</div>
-      <p className="muted tiny">This creates an empty class on the timetable. Roster two tutors from Roster and pay, then enrol each student from their family page.{s.classes.some((c) => c.id === id) ? " A group for this course already exists; this replaces its day and time." : ""}</p>
-    </Modal>
+  const latest = HOURS[HOURS.length - 1];
+  const preset = {
+    day: tally[0].d.k, courses, cap: 8,
+    startTime: CAL.sample || !latest ? "18:00" : toClock(latest.k),
+    name: one ? (courses.length > 1 ? `Year ${one.year} ${one.subject}` : courseName(code)) : `Year 11 ${course}`,
+  };
+  const intro = (
+    <div className="note">
+      Days that suit the {students.length} interested: {tally.filter((x) => x.n > 0).map(({ d, n }) => `${d.long} (${n})`).join(", ") || "none given"}.
+      <span className="muted tiny" style={{ display: "block", marginTop: 4 }}>This makes an empty class. Roster tutors from Roster and pay, then enrol each student from their family page.</span>
+    </div>
   );
+  return <ClassModal preset={preset} intro={intro} title={`Open a Year 11 ${course} group`} sub={courses.length > 1 ? `Covers ${coursesText(courses)}` : "Set it up however this group needs to run."} onClose={onClose} />;
 }
 
 function Year11() {
@@ -382,11 +388,12 @@ function Year11() {
           {courses.map((c) => {
             const who = live.filter((y) => y.courses.includes(c));
             const best = DAYS.map((d) => ({ d, n: who.filter((y) => canDo(y, d)).length })).sort((a, b) => b.n - a.n)[0];
-            const made = s.classes.find((x) => x.name === `Year 11 ${c}`);
+            const code = INTEREST_COURSE_CODES[c];
+            const made = s.classes.find((x) => (code && x.y11 && coursesOf(x).includes(code)) || x.name === `Year 11 ${c}`);
             return (
               <div key={c} className="li wrap">
-                <div className="grow"><span style={{ fontWeight: 600 }}>{c}</span><div className="muted tiny">{who.length} interested · {best.n} can do {best.d.long}s</div></div>
-                {made ? <Link to={`/classes?c=${made.id}`}>{slot(made)}</Link> : who.length >= 3 ? <Btn size="sm" onClick={() => setGroup(c)}>Open a group</Btn> : <span className="muted tiny">Needs {3 - who.length} more</span>}
+                <div className="grow"><span style={{ fontWeight: 600 }}>{c}</span><div className="muted tiny">{who.length} interested · {best.n} can do {best.d.long}s{!made && who.length < 3 ? ` · ${3 - who.length} short of 3` : ""}</div></div>
+                {made ? <Link to={`/classes?c=${made.id}`}>{slot(made)}</Link> : <Btn size="sm" onClick={() => setGroup(c)}>Open a group</Btn>}
               </div>
             );
           })}
