@@ -20,7 +20,7 @@ import { updateLead } from "../../backend/leadsApi";
 import { setParentSurveyResponseArchived } from "../../backend/parentSurveyApi";
 import { adminJoinWaitlist, runTermInvoices, markPayWeekPaid, notifySessionChange, notifyShiftCover, nudgeTutorFeedback, remindTokenHolders, sendInvoiceReminders } from "../../backend/portalApi";
 import { setReferralRewardApplied, setReferralStatus } from "../../backend/referralsApi";
-import { createStudent, deleteStudent, updateStudent } from "../../backend/studentsApi";
+import { createStudent, deleteStudent, linkStudentToParent, unlinkStudentFromParent, updateStudent } from "../../backend/studentsApi";
 import { createTermsForYear, updateTerm } from "../../backend/termsApi";
 import { adjustLessonTokens, createUser, deleteUser, updateUser } from "../../backend/usersApi";
 import { promoteWaitlistEntry, updateWaitlistEntryStatus } from "../../backend/waitlistApi";
@@ -87,6 +87,9 @@ function roll(s, cid) {
   return w;
 }
 const rollPath = (cid) => `classes/${cid}/attendance`;
+// Why Xero sync left an invoice alone. One already there is not a failure.
+const XERO_SKIP = { claimed: "Another send is already running for it. Try again in a few minutes", "not-unpaid": "It is no longer unpaid, so it was left alone" };
+const XERO_DONE = new Set(["already-synced", "already-emailed"]);
 const giveToken = (s, sid, delta, reason) => { const p = parentOf(s, sid); return p ? adjustLessonTokens(p, "delta", delta, reason) : null; };
 
 const splitName = (full, surname) => {
@@ -357,8 +360,13 @@ export const remotes = {
   } }),
   xeroSync: (ids) => ({ optimistic: false, touch: ["invoices"], remote: async () => {
     const out = await backfillXeroInvoices({ dryRun: false, sendEmail: false, limit: ids.length, invoiceIds: ids });
-    const failed = Number(out?.failed ?? out?.failedCount ?? 0);
-    if (failed) throw new Error(`${failed} of ${ids.length} could not be sent to Xero. Open Xero sync in the classic portal for the detail.`);
+    // Why each one that didn't arrive was held back, so the admin can fix it.
+    const failures = (Array.isArray(out?.results) ? out.results : []).filter((r) => r.outcome === "failed" || (r.outcome === "skipped" && !XERO_DONE.has(r.reason)))
+      .map((r) => ({ id: r.invoiceId, why: r.outcome === "skipped" ? XERO_SKIP[r.reason] || "It was skipped. Try again in a minute" : String(r.error || "Xero did not accept it").replace(/\.$/, "") }));
+    const failed = Math.max(failures.length, Number(out?.failed ?? out?.failedCount ?? 0));
+    if (!failed) return undefined;
+    const sent = ids.length - failed;
+    return { failures, tone: "error", msg: ids.length === 1 ? `Not sent to Xero. ${failures[0] ? `${failures[0].why}.` : "Try again."}` : `${failed} of ${ids.length} could not be sent to Xero${sent > 0 ? `, and ${sent} ${sent === 1 ? "was" : "were"} sent` : ""}. The reason is beside each one.` };
   } }),
   tokens: (fid, d, reason) => ({ touch: ["users"], remote: async () => { await adjustLessonTokens(fid, "delta", d, reason); } }),
 
@@ -394,6 +402,15 @@ export const remotes = {
   } }),
   // The backend checks the name or email it is sent against the record, so a wrong id deletes nothing.
   removeStudent: (id) => ({ optimistic: false, touch: [...WEEKLY, "students", "users", "waitlist"], remote: async ({ s }) => { const st = s.students[id]; await deleteStudent(id, `${st.first} ${st.last}`); } }),
+  // Puts a student with no parent login onto a family's account.
+  linkParent: (sid, fid) => ({ optimistic: false, touch: ["users", "students"], remote: async () => { await linkStudentToParent(fid, sid); } }),
+  // Takes a student off every parent account they are on. They keep their classes.
+  unlinkStudent: (sid) => ({ optimistic: false, touch: ["users", "students"], remote: async ({ raw }) => {
+    const doc = (raw.students || []).find((x) => x.id === sid);
+    const parents = [...new Set((doc && doc.parents) || [])].filter((id) => (raw.users || []).some((u) => u.id === id && u.role === "parent"));
+    if (!parents.length) throw new Error("No parent is linked to this student.");
+    for (const parentId of parents) await unlinkStudentFromParent(parentId, sid);
+  } }),
   deleteFamily: (id) => ({ optimistic: false, touch: ["users"], remote: async ({ s }) => { await deleteUser(id, s.families[id].email.trim().toLowerCase()); } }),
   removeStaff: (id) => ({ optimistic: false, touch: [...WEEKLY, "users"], remote: async ({ s }) => { await deleteUser(id, s.staff[id].email.trim().toLowerCase()); } }),
   saveStaff: (p) => ({ optimistic: false, touch: ["users"], remote: async ({ s }) => {
@@ -539,6 +556,29 @@ export const remotes = {
       return { msg: `Terms created for ${year}. The rolls were not made: use Make the rolls on each term` };
     }
     return { msg: `${terms.length} ${terms.length === 1 ? "term" : "terms"} created for ${year}, with the rolls` };
+  } }),
+  // Correct who came to a class already held. `here` maps each student on
+  // the roll to whether they came. Written a mark at a time, as the tutor app
+  // does, and never touches the booking list, so no seat or token changes.
+  fixRoll: (cid, r, here) => ({ optimistic: false, touch: ["attendance"], remote: async ({ s, me }) => {
+    const people = (r.people || []).filter((p) => p.booked && typeof here[p.id] === "boolean");
+    const changed = people.filter((p) => here[p.id] !== p.here);
+    if (!people.length || (r.marked && !changed.length)) return undefined;
+    const word = (on) => (on ? "here" : "away");
+    // A finished roll gets only the marks this admin changed, so two admins correcting different
+    // students don't undo each other. An unfinished one is being marked, so every mark is written.
+    await updateDocument(rollPath(cid), r.id, {
+      ...Object.fromEntries((r.marked ? changed : people).map((p) => [`marks.${p.id}`, word(here[p.id])])),
+      updatedAt: serverTimestamp(), updatedBy: me.uid,
+      // A roll the tutor never finished is now finished, by this admin.
+      ...(r.marked ? {} : { rollCompletedAt: serverTimestamp(), rollCompletedBy: me.uid }),
+    });
+    await callFunction("recordAuditEvent", {
+      action: "attendance.mark", targetType: "attendance", targetId: String(r.id), targetName: label(s, cid),
+      payloadSummary: { classId: cid, className: label(s, cid), corrected: true, week: r.week, changed: changed.length, here: people.filter((p) => here[p.id]).length, away: people.filter((p) => !here[p.id]).length },
+      before: Object.fromEntries(changed.map((p) => [p.id, word(p.here)])), after: Object.fromEntries(changed.map((p) => [p.id, word(here[p.id])])),
+    }).catch((error) => { console.error("[portal] activity not recorded", error); });
+    return undefined;
   } }),
   createRolls: (id) => ({ optimistic: false, touch: ["attendance"], remote: async () => { await regenerateAttendanceForTerm({ termId: id, overwrite: false }); } }),
 

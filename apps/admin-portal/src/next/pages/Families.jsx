@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { A, CAL, SUBJECTS, YEARS, byNewest, checkIn, classesOf, cls, enrolmentsOf, fullName, openedText, owing, rewardsOwed, slot, subjectText, termAmount, toCheckOn, tutorNames, tutorOf, useStore, wk } from "../store.jsx";
-import { FamilyModal, InvoiceDrawer, InvoiceModal, LeaveModal, PickClassModal, StudentModal, TokensModal, useConfirm } from "../dialogs.jsx";
+import { FamilyModal, InvoiceDrawer, InvoiceModal, LeaveModal, LinkParentModal, PickClassModal, StudentModal, TokensModal, useConfirm } from "../dialogs.jsx";
 import { Avatar, Btn, Empty, Icon, LinkBtn, Menu, Modal, Seg, Status, Tabs, money } from "../ui.jsx";
 
 const cap = (t) => t[0].toUpperCase() + t.slice(1);
@@ -111,6 +111,8 @@ function StudentCard({ st }) {
   const [ask, asking] = useConfirm();
   const classes = classesOf(s, st.id);
   const waits = s.waitlist.filter((w) => w.studentId === st.id && (w.status === "active" || w.status === "offered"));
+  const fam = s.families[st.familyId];
+  const linked = !CAL.sample && fam && fam.hasAccount !== false;
   return (
     <section className="card">
       <div className="card-head">
@@ -121,6 +123,7 @@ function StudentCard({ st }) {
         <div className="row" style={{ gap: 8 }}>
           <LinkBtn onClick={() => setModal({ add: true })}>Add a class</LinkBtn>
           <Menu items={[{ label: "Edit name, year or subjects", icon: "edit", run: () => setModal({ edit: true }) }, s.can.waitAdd && { label: "Join a waitlist", icon: "clock", run: () => setModal({ wait: true }) },
+            linked && { label: "Unlink from this family", icon: "swap", run: () => ask({ title: `Unlink ${fullName(st)} from the ${fam.name} family?`, text: `${st.first} keeps their classes but comes off ${fam.first || fam.parent}'s account. The family stops seeing ${st.first} in the app, and ${st.first} can't be invoiced until a parent is linked again. Use this when a student was put under the wrong parent.`, confirm: `Unlink ${st.first}`, onConfirm: () => act(A.unlinkStudent(st.id), `${st.first} unlinked from the ${fam.name} family`) }) },
             { label: `Delete ${st.first}`, icon: "trash", danger: true, run: () => ask({ title: `Delete ${fullName(st)}?`, text: `${st.first} comes out of ${classes.length ? `${classes.length === 1 ? "their class" : `all ${classes.length} classes`} and ` : ""}every future roll, and off the family's account. Past rolls and invoices are kept. This can't be undone. If they are only stopping a class, use Remove on that class instead.`, confirm: `Delete ${st.first}`, onConfirm: () => act(A.removeStudent(st.id), `${fullName(st)} deleted`) }) }].filter(Boolean)} />
         </div>
       </div>
@@ -169,10 +172,15 @@ export function Family() {
   const [ask, asking] = useConfirm();
   const go = useNavigate();
   const f = s.families[id];
-  if (!f) return <Navigate to="/families" replace />;
+  if (!f) {
+    // A student who has just been linked to a parent now lives under that family.
+    const was = /^unlinked-(.+)$/.exec(id || ""), moved = was && s.students[was[1]];
+    return <Navigate to={moved ? `/families/${moved.familyId}` : "/families"} replace />;
+  }
+  const orphan = !f.former && f.hasAccount === false ? s.students[f.studentIds[0]] : null;
   const invoices = s.invoices.filter((i) => i.familyId === id).sort(byNewest);
   const account = f.hasAccount !== false;
-  const history = s.activity.filter((a) => a.familyId === id);
+  const history = s.activity.filter((a) => a.familyId === id && !a.minor);
   const due = owing(s, id);
   const rewards = rewardsOwed(s, id);
   const drift = f.checked ? [] : checkIn(s, id);
@@ -199,7 +207,9 @@ export function Family() {
               : ask({ title: `Delete the ${f.name} family?`, text: `${f.parent}'s login is deleted, so they can no longer sign in to the app, and their chats are closed. ${invoices.length ? `Their ${invoices.length === 1 ? "invoice is" : `${invoices.length} invoices are`} kept. ` : ""}This can't be undone.`, confirm: "Delete the family", onConfirm: () => Promise.resolve(act(A.deleteFamily(id), `${f.name} family deleted`)).then((out) => { if (out) go("/families"); }) })) }]} />}
         </div>
       </div>
-      {!account && <div className="note warn" style={{ marginBottom: 20 }}>{f.former ? "This family's login has been deleted. Their invoices are kept here for the record." : <>No parent login is linked to this student, so they can't be invoiced or messaged. Link a parent from <a href="/classic/people">People in the classic portal</a>.</>}</div>}
+      {!account && (f.former || !orphan
+        ? <div className="note warn" style={{ marginBottom: 20 }}>{f.former ? "This family's login has been deleted. Their invoices are kept here for the record." : "No parent login is linked to this family."}</div>
+        : <div className="note warn row between wrap" style={{ marginBottom: 20 }}><span>No parent login is linked to {orphan.first}, so they can't be invoiced or messaged.</span><Btn size="sm" onClick={() => setModal("link")}>Link a parent</Btn></div>)}
       <section className="card" style={{ marginBottom: 28 }}>
         <div className="facts">
           <div className="fact"><div className="label">Owing</div><div className={`num ${due ? "red" : ""}`}>{money(due)}</div></div>
@@ -264,6 +274,7 @@ export function Family() {
       {modal === "edit" && <FamilyModal familyId={id} onClose={() => setModal(null)} />}
       {modal === "student" && <StudentModal familyId={id} onClose={() => setModal(null)} />}
       {modal === "tokens" && <TokensModal familyId={id} onClose={() => setModal(null)} />}
+      {modal === "link" && orphan && <LinkParentModal studentId={orphan.id} onClose={() => setModal(null)} />}
       {asking}
       {inv && <InvoiceDrawer invoiceId={inv} onClose={() => setInv(null)} />}
     </div>
