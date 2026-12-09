@@ -14,11 +14,11 @@ vi.mock("../../backend/callable", async (orig) => ({ ...(await orig()), callFunc
 vi.mock("../../backend/firestoreWrites", async (orig) => ({ ...(await orig()), updateDocument: vi.fn(() => Promise.resolve()), serverTimestamp: () => "now" }));
 vi.mock("../../backend/usersApi", async (orig) => ({ ...(await orig()), adjustLessonTokens: vi.fn(() => Promise.resolve()) }));
 vi.mock("../../backend/studentsApi", async (orig) => ({ ...(await orig()), linkStudentToParent: vi.fn(() => Promise.resolve()), unlinkStudentFromParent: vi.fn(() => Promise.resolve()) }));
-vi.mock("../../backend/invoicesApi", async (orig) => ({ ...(await orig()), backfillXeroInvoices: vi.fn() }));
+vi.mock("../../backend/invoicesApi", async (orig) => ({ ...(await orig()), backfillXeroInvoices: vi.fn(), createInvoiceDraft: vi.fn(() => Promise.resolve()) }));
 
 import { callFunction } from "../../backend/callable";
 import { updateDocument } from "../../backend/firestoreWrites";
-import { backfillXeroInvoices } from "../../backend/invoicesApi";
+import { backfillXeroInvoices, createInvoiceDraft } from "../../backend/invoicesApi";
 import { linkStudentToParent, unlinkStudentFromParent } from "../../backend/studentsApi";
 import * as api from "../../backend/portalApi";
 import * as mail from "../../backend/weeklyUpdateApi";
@@ -60,6 +60,68 @@ describe("cancelling a class", () => {
     const out = await run(remotes.cancelSession("class-mon"), s);
     expect(api.notifySessionChange).toHaveBeenCalledWith(expect.objectContaining({ classId: "class-mon", kind: "cancelled", tokenGiven: true }));
     expect(out.msg).toMatch(/1 family got a token\. 1 person was told\. Could not reach Tessa, so let them know/);
+  });
+});
+
+describe("saving a class", () => {
+  const thu = (s) => s.classes.find((c) => c.id === "class-thu");
+
+  it("creates a class with exactly the times, seats, courses, price and minimum the admin set", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({ classId: "made-1" });
+    await run(remotes.saveClass({ id: "tue-1900-x", day: "tue", startTime: "19:00", endTime: "21:00", cap: 10, tutors: ["tutor-1"], courses: ["stdmath11", "advmath11"], name: "Year 11 Maths", price: 120, min: 3 }), s);
+    expect(callFunction).toHaveBeenCalledWith("adminCreateClass", { type: "advmath11", day: "Tuesday", startTime: "19:00", endTime: "21:00", capacity: 10, tutors: ["tutor-1"], generateAttendance: true });
+    expect(updateDocument).toHaveBeenCalledWith("classes", "made-1", { name: "Year 11 Maths", courses: ["stdmath11", "advmath11"], price: 120, minStudentsToOpen: 3 });
+  });
+
+  it("makes a plain weekly class with nothing extra written", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({ classId: "made-2" });
+    await run(remotes.saveClass({ id: "sat-0930-x", day: "sat", startTime: "09:30", endTime: "11:00", cap: 4, tutors: [], courses: [], name: "", price: null, min: null }), s);
+    expect(callFunction).toHaveBeenCalledWith("adminCreateClass", expect.objectContaining({ type: "5-10", day: "Saturday", startTime: "09:30", endTime: "11:00" }));
+    expect(updateDocument).not.toHaveBeenCalled();
+  });
+
+  it("sends only what changed when a class is edited, so future rolls are left alone", async () => {
+    const s = portal();
+    const c = thu(s);
+    await run(remotes.saveClass({ ...c, endTime: "20:00", price: 110 }), s);
+    expect(callFunction).toHaveBeenCalledWith("adminUpdateClass", { classId: "class-thu", endTime: "20:00" });
+    expect(updateDocument).toHaveBeenCalledWith("classes", "class-thu", { price: 110 });
+  });
+
+  it("turns a senior class into a weekly one, and clears its price", async () => {
+    const s = portal();
+    const c = { ...thu(s), price: 90 };
+    const priced = { ...s, classes: s.classes.map((x) => (x.id === c.id ? c : x)) };
+    await run(remotes.saveClass({ ...c, courses: [], price: null }), priced);
+    expect(callFunction).toHaveBeenCalledWith("adminUpdateClass", { classId: "class-thu", type: "5-10" });
+    expect(updateDocument).toHaveBeenCalledWith("classes", "class-thu", { courses: [], price: null });
+  });
+
+  it("writes nothing when nothing changed", async () => {
+    const s = portal();
+    await run(remotes.saveClass({ ...thu(s) }), s);
+    expect(callFunction).not.toHaveBeenCalled();
+    expect(updateDocument).not.toHaveBeenCalled();
+  });
+});
+
+describe("a one-off lesson on an invoice", () => {
+  const unit = () => createInvoiceDraft.mock.calls[0][0].lineItems[0].unitAmount ?? createInvoiceDraft.mock.calls[0][0].lineItems[0].unit;
+  it("charges the class's own price when it has one", async () => {
+    const s = portal();
+    s.classes.find((c) => c.id === "class-mon").price = 85;
+    const out = await run(remotes.addOneOff("class-mon", "student-1", "invoice"), s);
+    expect(unit()).toBe(85);
+    expect(out.msg).toMatch(/draft invoice for \$85/);
+  });
+
+  it("charges a senior class's standard, not the weekly rate", async () => {
+    const s = portal();
+    Object.assign(s.classes.find((c) => c.id === "class-mon"), { y11: true, type: "advmath11", courses: ["stdmath11", "advmath11"] });
+    await run(remotes.addOneOff("class-mon", "student-1", "invoice"), s);
+    expect(unit()).toBe(130);
   });
 });
 

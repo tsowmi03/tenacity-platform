@@ -7,6 +7,7 @@
 import { recipientSummary } from "../../pages/weeklyUpdateDigest";
 import { referralSourceLabel } from "../../backend/referralSources";
 import { courseLabel, preferredDayLabel } from "../../backend/year11Courses";
+import { coursesOf } from "../classKinds.js";
 import { ALL_STATEMENTS, APP_USAGE_OPTIONS, appUsageLabel, studentYearLabel, subjectLabel } from "../../backend/parentSurvey";
 import { attendanceId, clockFor, dayKeyOf, dayNumber, dayParts, daysBetween, relativeDay, relativeTime, shortDate, slotOf, sydney, termLabel } from "./dates";
 
@@ -58,7 +59,7 @@ function runOf(raw, clock) {
 }
 
 /** A class whose type marks it as a senior group sits outside the weekly Years 5 to 10 seats. */
-const isSenior = (c) => /1[12]/.test(String(c.type || "")) || c.y11 === true;
+const isSenior = (c) => coursesOf(c).length > 0 || c.y11 === true;
 
 function staffFrom(users, classDays) {
   const out = {};
@@ -358,7 +359,7 @@ export function shape(raw, nowValue = new Date()) {
   const studentIds = new Set(list(raw.students).map((st) => st.id));
   const classes = rawClasses.map((c) => {
     const slot = slotOf(c.startTime);
-    return { id: c.id, day: dayKeyOf(c.day), hour: slot.hour, time: slot.time, end: slotOf(c.endTime).time, startTime: c.startTime, endTime: c.endTime, cap: Number(c.capacity) || 4, name: c.name || "", type: c.type || "", tutors: list(c.tutors).filter((t) => staff[t]), enrolled: list(c.enrolledStudents).filter((id) => studentIds.has(id)), y11: isSenior(c) };
+    return { id: c.id, day: dayKeyOf(c.day), hour: slot.hour, time: slot.time, end: slotOf(c.endTime).time, startTime: c.startTime, endTime: c.endTime, cap: Number(c.capacity) || 4, name: c.name || "", type: c.type || "", courses: coursesOf(c), price: Number.isFinite(c.price) ? c.price : null, min: Number.isInteger(c.minStudentsToOpen) ? c.minStudentsToOpen : null, tutors: list(c.tutors).filter((t) => staff[t]), enrolled: list(c.enrolledStudents).filter((id) => studentIds.has(id)), y11: isSenior(c) };
   }).sort((a, b) => clock.days.findIndex((d) => d.k === a.day) - clock.days.findIndex((d) => d.k === b.day) || a.hour - b.hour);
 
   const feedback = list(raw.feedback);

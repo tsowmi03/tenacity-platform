@@ -198,7 +198,7 @@ ClassRollViewData buildClassRollViewData({
   students.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
 
   return ClassRollViewData(
-    classTitle: formatDashboardClassType(classInfo.type),
+    classTitle: formatClassTitle(classInfo),
     whenLabel: _whenLabel(
       sessionStart: sessionStart,
       sessionEnd: sessionEnd,
@@ -320,5 +320,4 @@ String _whenLabel({
 /// The feedback record has always carried a free-text `subject`, which the
 /// parent dashboard attributes with. Sourcing it from the class keeps that
 /// attribution accurate now that feedback can come from a session.
-String feedbackSubjectFor(ClassModel classInfo) =>
-    formatDashboardClassType(classInfo.type);
+String feedbackSubjectFor(ClassModel classInfo) => formatClassTitle(classInfo);

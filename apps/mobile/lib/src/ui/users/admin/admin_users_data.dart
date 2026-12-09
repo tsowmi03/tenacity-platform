@@ -117,7 +117,7 @@ AdminUsersViewData buildAdminUsersViewData({
     for (final studentId in classModel.enrolledStudents) {
       subjectsByStudent
           .putIfAbsent(studentId, () => <String>{})
-          .add(formatDashboardClassType(classModel.type));
+          .add(formatClassTitle(classModel));
     }
   }
 

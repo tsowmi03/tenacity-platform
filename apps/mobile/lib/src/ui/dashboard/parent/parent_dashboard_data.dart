@@ -284,7 +284,7 @@ List<ParentDashboardSession> _sessionsForChildren({
       sessions.add(
         ParentDashboardSession(
           classId: classModel.id,
-          title: formatDashboardClassType(classModel.type),
+          title: formatClassTitle(classModel),
           studentsLabel: joinNames(
             attending
                 .map((id) => childNamesById[id] ?? '')

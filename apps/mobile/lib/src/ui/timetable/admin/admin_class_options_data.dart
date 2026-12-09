@@ -191,7 +191,7 @@ AdminClassConfirmation? confirmationFor({
   required ClassModel classModel,
   required Attendance? attendance,
 }) {
-  final title = formatDashboardClassType(classModel.type);
+  final title = formatClassTitle(classModel);
   final cancelled = attendance?.cancelled ?? false;
 
   return switch (action) {

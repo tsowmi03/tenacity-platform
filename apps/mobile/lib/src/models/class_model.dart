@@ -34,6 +34,10 @@ class ClassModel {
   final List<String> enrolledStudents;
   final List<String> tutors;
 
+  /// Every Year 11 or 12 course the class is for, when it covers more than
+  /// one (Standard and Advanced sharing a room). Read through [coveredCourses].
+  final List<String> courses;
+
   const ClassModel({
     required this.id,
     required this.type,
@@ -44,6 +48,7 @@ class ClassModel {
     this.minimumStudentsToOpen = defaultMinimumStudentsToOpen,
     required this.enrolledStudents,
     required this.tutors,
+    this.courses = const [],
   });
 
   factory ClassModel.fromMap(Map<String, dynamic> data, String documentId) {
@@ -58,6 +63,12 @@ class ClassModel {
           data['minStudentsToOpen'] ?? defaultMinimumStudentsToOpen,
       enrolledStudents: List<String>.from(data['enrolledStudents'] ?? []),
       tutors: List<String>.from(data['tutors'] ?? []),
+      courses: [
+        for (final course
+            in (data['courses'] is List ? data['courses'] as List : const []))
+          if (course is String && course.trim().isNotEmpty)
+            course.trim().toLowerCase(),
+      ],
     );
   }
 
@@ -71,7 +82,27 @@ class ClassModel {
       'minStudentsToOpen': minimumStudentsToOpen,
       'enrolledStudents': enrolledStudents,
       'tutors': tutors,
+      'courses': courses,
     };
+  }
+
+  /// The Year 11 and 12 courses this class is for. The `courses` list counts
+  /// only while it includes the class's own [type], so a type changed somewhere
+  /// that doesn't know about the list is never contradicted by it. Empty for a
+  /// Years 5–10 class.
+  List<String> get coveredCourses {
+    final own = type.trim().toLowerCase();
+    if (courses.contains(own)) return courses;
+    return own.contains('11') || own.contains('12') ? [own] : const [];
+  }
+
+  /// Whether two classes teach the same thing, so a student can swap between
+  /// them. Years 5–10 classes compare by type, as they always have.
+  bool sameOfferingAs(ClassModel other) {
+    final mine = coveredCourses.toSet();
+    final theirs = other.coveredCourses.toSet();
+    if (mine.isEmpty && theirs.isEmpty) return type == other.type;
+    return mine.length == theirs.length && mine.containsAll(theirs);
   }
 
   /// Everyone expected at one session.
@@ -128,6 +159,7 @@ class ClassModel {
     int? minimumStudentsToOpen,
     List<String>? enrolledStudents,
     List<String>? tutors,
+    List<String>? courses,
   }) {
     return ClassModel(
       id: id ?? this.id,
@@ -140,6 +172,7 @@ class ClassModel {
           minimumStudentsToOpen ?? this.minimumStudentsToOpen,
       enrolledStudents: enrolledStudents ?? this.enrolledStudents,
       tutors: tutors ?? this.tutors,
+      courses: courses ?? this.courses,
     );
   }
 }

@@ -161,11 +161,14 @@ export function Avatar({ name, size, one }) {
   return <span className={`avatar a${n}`} style={size ? { "--sz": `${size}px` } : undefined} aria-hidden="true">{initials}</span>;
 }
 
-// The four seats in a class: taken, one-off this week, away, or free.
+// The seats in a class: taken, one-off this week, away, or free. A class
+// bigger than a dozen seats shows a count instead of a dot for each.
 export function Seats({ taken = 0, oneOff = 0, away = 0, total = 4, size }) {
   const kinds = [...Array(taken).fill("on"), ...Array(oneOff).fill("oneoff"), ...Array(away).fill("away")];
+  const label = `${taken + oneOff} of ${total} seats taken${away ? `, ${away} away` : ""}`;
+  if (Math.max(total, kinds.length) > 12) return <span className="seats-count" role="img" aria-label={label}>{taken + oneOff} of {total}{away ? ` · ${away} away` : ""}</span>;
   return (
-    <span className="seats" style={size ? { "--sz": `${size}px` } : undefined} role="img" aria-label={`${taken + oneOff} of ${total} seats taken${away ? `, ${away} away` : ""}`}>
+    <span className="seats" style={size ? { "--sz": `${size}px` } : undefined} role="img" aria-label={label}>
       {Array.from({ length: Math.max(total, kinds.length) }, (_, i) => <i key={i} className={kinds[i] || ""} />)}
     </span>
   );

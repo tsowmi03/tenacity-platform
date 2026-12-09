@@ -178,7 +178,7 @@ TutorDashboardViewData buildTutorDashboardViewData({
       TutorDashboardAttentionItem(
         classId: session.classModel.id,
         title:
-            'Roll not marked — ${DateFormat('EEE').format(session.startsAt)} ${formatDashboardClassType(session.classModel.type)}',
+            'Roll not marked — ${DateFormat('EEE').format(session.startsAt)} ${formatClassTitle(session.classModel)}',
         subtitle:
             '${relativeDayLabel(session.startsAt, localNow)} · ${_studentCount(session)} students',
       ),
@@ -186,7 +186,7 @@ TutorDashboardViewData buildTutorDashboardViewData({
       TutorDashboardAttentionItem(
         classId: session.classModel.id,
         title:
-            'Feedback due — ${DateFormat('EEE').format(session.startsAt)} ${formatDashboardClassType(session.classModel.type)}',
+            'Feedback due — ${DateFormat('EEE').format(session.startsAt)} ${formatClassTitle(session.classModel)}',
         subtitle:
             '${relativeDayLabel(session.startsAt, localNow)} · ${_feedbackOutstanding(session, feedbackStudentIdsByClass)} of ${session.attendance!.hereCountFor(session.classModel.rosterFor(session.attendance!))} still to write',
       ),
@@ -219,7 +219,7 @@ TutorDashboardSession _toDashboardSession(
   final duration = candidate.endsAt.difference(candidate.startsAt);
   return TutorDashboardSession(
     classId: candidate.classModel.id,
-    title: formatDashboardClassType(candidate.classModel.type),
+    title: formatClassTitle(candidate.classModel),
     startsAt: candidate.startsAt,
     durationLabel: durationLabelFor(duration),
     studentCount: _studentCount(candidate),

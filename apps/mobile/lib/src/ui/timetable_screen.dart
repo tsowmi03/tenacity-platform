@@ -1419,7 +1419,7 @@ class TimetableScreenState extends State<TimetableScreen>
     showAppBottomSheet<void>(
       context: context,
       builder: (sheetContext) => BookingOptionsSheet(
-        classTitle: formatDashboardClassType(classInfo.type),
+        classTitle: formatClassTitle(classInfo),
         whenLabel: _classWhenLabel(classInfo),
         options: options,
         onSelected: (option) {
@@ -1585,10 +1585,10 @@ class TimetableScreenState extends State<TimetableScreen>
         );
 
     // Filter out the current class, classes that cannot seat every selected
-    // child, and classes with a different type.
+    // child, and classes that teach something else.
     final availableClasses = timetableController.allClasses.where((c) {
       if (c.id == oldClass.id) return false;
-      if (c.type != oldClass.type) return false;
+      if (!c.sameOfferingAs(oldClass)) return false;
       // A one-week swap also needs the session not to have run yet, and not
       // to be today's once bookings for today have closed (MOB-48). Moving
       // into a class is a booking; only the destination is tested, since
@@ -1618,7 +1618,7 @@ class TimetableScreenState extends State<TimetableScreen>
           classId: newClass.id,
           dayOfWeek: newClass.dayOfWeek,
           timeLabel: _formatClassTime(newClass.startTime),
-          title: formatDashboardClassType(newClass.type),
+          title: formatClassTitle(newClass),
           spotsRemaining: spotsFor(newClass),
         ),
     ];
@@ -2039,7 +2039,7 @@ class TimetableScreenState extends State<TimetableScreen>
       context: context,
       allowUserDismissal: false,
       builder: (sheetContext) => AdminRosterSheet(
-        classTitle: formatDashboardClassType(classInfo.type),
+        classTitle: formatClassTitle(classInfo),
         whenLabel: _classWhenLabel(classInfo),
         hasSession: attendance != null,
         loadEntries: () => _rostersNeedingServerRefresh.contains(classInfo.id)
@@ -2205,7 +2205,7 @@ class TimetableScreenState extends State<TimetableScreen>
     final confirmed = await _confirmAdminClassAction(
       studentRemovalConfirmation(
         studentName: entry.name,
-        classTitle: formatDashboardClassType(classInfo.type),
+        classTitle: formatClassTitle(classInfo),
         isPermanent: entry.isPermanent,
       ),
     );
@@ -2377,7 +2377,7 @@ class TimetableScreenState extends State<TimetableScreen>
     showAppBottomSheet<void>(
       context: context,
       builder: (sheetContext) => AdminClassOptionsSheet(
-        classTitle: formatDashboardClassType(classInfo.type),
+        classTitle: formatClassTitle(classInfo),
         whenLabel: '${classInfo.dayOfWeek} ${classInfo.startTime}',
         options: options,
         onSelected: (option) {
@@ -2518,7 +2518,7 @@ class TimetableScreenState extends State<TimetableScreen>
       context: context,
       allowUserDismissal: false,
       builder: (sheetContext) => AdminWaitlistSheet(
-        classTitle: formatDashboardClassType(classInfo.type),
+        classTitle: formatClassTitle(classInfo),
         whenLabel: _classWhenLabel(classInfo),
         loadEntries: () => _loadWaitlistDisplayData(classInfo.id),
         onPromote: _confirmAndPromoteWaitlistEntry,
@@ -2605,7 +2605,7 @@ class TimetableScreenState extends State<TimetableScreen>
         context: context,
         allowUserDismissal: false,
         builder: (sheetContext) => AdminTutorAssignmentSheet(
-          classTitle: formatDashboardClassType(classInfo.type),
+          classTitle: formatClassTitle(classInfo),
           whenLabel: _classWhenLabel(classInfo),
           currentWeek: timetableController.currentWeek,
           tutors: buildAdminTutorChoices(tutors),
