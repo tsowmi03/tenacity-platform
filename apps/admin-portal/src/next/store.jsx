@@ -9,7 +9,7 @@
 // preview. `live/LiveStore.jsx` loads Firestore and, through `setRemotes`,
 // gives each action the backend call that makes it real.
 import { createContext, useContext } from "react";
-import { coursesOf, seniorPrice } from "./classKinds.js";
+import { courseChip, courseSubject, coursesForYear, coursesOf, seniorPrice } from "./classKinds.js";
 
 export const DAYS = [
   { k: "mon", short: "Mon", long: "Monday", date: 15, month: "February" },
@@ -25,6 +25,15 @@ export const WEEKDAYS = [["mon", "Monday"], ["tue", "Tuesday"], ["wed", "Wednesd
 export const START_TIMES = Array.from({ length: 13 }, (_, i) => ({ k: 8 + i, time: `${(8 + i) % 12 || 12}:00${8 + i < 12 ? "am" : "pm"}` }));
 export const SUBJECTS = ["Maths", "English"];
 export const YEARS = [5, 6, 7, 8, 9, 10];
+// The years a student can be given. Year 11 students enrol in courses, not plain subjects.
+export const STUDENT_YEARS = [...YEARS, 11];
+/** What a student in this year studies: Maths and English, or from Year 11 their courses ("advmath11"). */
+export const subjectsFor = (year) => (Number(year) >= 11 ? coursesForYear(year) : SUBJECTS);
+/** Whether a student takes a subject, counting a Year 11 course as its subject. */
+export const takesSubject = (list, subject) => (list || []).some((x) => {
+  const v = String(x).toLowerCase();
+  return v === subject.toLowerCase() || courseSubject(v) === subject;
+});
 export let WEEK = 3;
 // What the calendar says, in words. The sample values below are replaced by `configure`.
 export const CAL = { label: "Tuesday 16 February", month: "February", year: 2027, term: "Term 1", termFull: "Term 1 2027", weeks: 10, weekText: "Term 1 · week 3 of 10", nextTerm: "Term 2", nextTermFull: "Term 2 2027", nextWeeks: 10, inTerm: true, nextWeek: false, tomorrowLabel: "Tomorrow", holiday: "", moneyTerm: "Term 1 2027", me: "Tom", owners: "Tom and Josh", sample: true };
@@ -54,7 +63,9 @@ export const classPrice = (c, year) => {
   if (!c.y11) return rateFor(year);
   return seniorPrice(coursesOf(c)) ?? (/extension/i.test(c.name || "") ? 100 : 130);
 };
-export const subjectText = (list) => (list && list.length ? list.join(" and ") : "No subject set");
+/** "Maths", or a Year 11 course by name: "advmath11" is "Maths Advanced". */
+export const subjectName = (x) => { const v = String(x).toLowerCase(); const c = courseChip(v); return c === v ? x : c; };
+export const subjectText = (list) => (list && list.length ? list.map(subjectName).join(" and ") : "No subject set");
 const lineSum = (lines) => lines.reduce((n, l) => n + l.qty * l.unit, 0);
 
 // ---------- selectors ----------

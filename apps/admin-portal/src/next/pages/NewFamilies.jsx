@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { A, CAL, CLOSE_REASONS, DAYS, HOURS, SUBJECTS, YEARS, cls, enrolAmount, freePermanent, slot, subjectText, useStore } from "../store.jsx";
+import { A, CAL, CLOSE_REASONS, DAYS, HOURS, STUDENT_YEARS, cls, enrolAmount, freePermanent, slot, subjectName, subjectsFor, subjectText, useStore } from "../store.jsx";
 import { ClassModal, Confirm, PickClassModal, useConfirm } from "../dialogs.jsx";
 import { COURSES, INTEREST_COURSE_CODES, courseName, coursesOf, coursesText, toClock } from "../classKinds.js";
 import { Avatar, Btn, Empty, Icon, LinkBtn, Menu, Modal, Pick1, Picks, Seats, Seg, Status, downloadCsv, money } from "../ui.jsx";
@@ -104,9 +104,9 @@ function EditForm({ q, onClose }) {
     <Modal title="Edit the form" sub="Fix anything the parent got wrong before you accept" onClose={onClose} foot={<><Btn onClick={onClose}>Cancel</Btn><Btn tone="primary" disabled={!v.student.trim() || !v.subjects.length} onClick={() => { act(A.queue(q.id, { ...v, year: Number(v.year), emergency: contactLine(v) }), "Form saved"); onClose(); }}>Save</Btn></>}>
       <div className="row" style={{ alignItems: "flex-start" }}>
         <label className="field grow">Student<input className="input" value={v.student} onChange={(e) => set({ student: e.target.value })} /></label>
-        <label className="field" style={{ flex: "0 0 120px" }}>Year<select className="input" value={v.year} onChange={(e) => set({ year: e.target.value })}>{[...new Set([...YEARS, Number(q.year)].filter(Boolean))].map((y) => <option key={y} value={y}>Year {y}</option>)}</select></label>
+        <label className="field" style={{ flex: "0 0 120px" }}>Year<select className="input" value={v.year} onChange={(e) => set({ year: e.target.value, subjects: v.subjects.filter((x) => subjectsFor(e.target.value).includes(x)) })}>{[...new Set([...STUDENT_YEARS, Number(q.year)].filter(Boolean))].map((y) => <option key={y} value={y}>Year {y}</option>)}</select></label>
       </div>
-      <div className="field">Subjects<Picks value={v.subjects} onChange={(x) => set({ subjects: SUBJECTS.filter((k) => x.includes(k)) })} options={SUBJECTS} /></div>
+      <div className="field">{Number(v.year) >= 11 ? "Courses" : "Subjects"}<Picks value={v.subjects} onChange={(x) => set({ subjects: subjectsFor(v.year).filter((k) => x.includes(k)) })} options={subjectsFor(v.year)} label={subjectName} /></div>
       <label className="field">School<input className="input" value={v.school} onChange={(e) => set({ school: e.target.value })} /></label>
       <label className="field">Allergies<input className="input" value={v.allergies} onChange={(e) => set({ allergies: e.target.value })} placeholder="None" /></label>
       <label className="row" style={{ cursor: "pointer" }}><input type="checkbox" className="check" checked={v.leave} onChange={(e) => set({ leave: e.target.checked })} />May leave on their own after class</label>

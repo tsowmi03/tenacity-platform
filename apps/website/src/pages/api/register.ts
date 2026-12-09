@@ -11,6 +11,7 @@ import { requestIp, verifyTurnstile } from "@lib/turnstile";
 type ClassPayload = {
   id?: unknown;
   type?: unknown;
+  courses?: unknown;
   day?: unknown;
   startTime?: unknown;
   endTime?: unknown;
@@ -86,6 +87,8 @@ const cleanClasses = (value: unknown) => {
       return {
         id,
         type: cleanString(cls.type, 80),
+        // The Year 11 courses a shared class covers, as the class lists them.
+        courses: cleanStringList(cls.courses).map((code) => code.toLowerCase()),
         day: cleanString(cls.day, 40),
         startTime: cleanString(cls.startTime, 40),
         endTime: cleanString(cls.endTime, 40),

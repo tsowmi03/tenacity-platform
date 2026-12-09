@@ -1,7 +1,7 @@
 // Shared dialogs: the class drawer, students, families, invoices and tokens.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { A, CAL, DAYS, HOURS, LEAVE_REASONS, isoDay, yearText, SUBJECTS, TODAY, WEEK, WEEKDAYS, YEARS, attending, classLabel, classLength, classesOf, cls, freePermanent, freeThisWeek, fullName, payHint, classPrice, rateFor, rosterCheck, rostered, slot, subjectText, useStore, wk } from "./store.jsx";
+import { A, CAL, DAYS, HOURS, LEAVE_REASONS, isoDay, yearText, TODAY, WEEK, WEEKDAYS, attending, classLabel, classLength, classesOf, cls, freePermanent, freeThisWeek, fullName, payHint, classPrice, rateFor, rosterCheck, rostered, slot, STUDENT_YEARS, subjectName, subjectsFor, subjectText, useStore, wk } from "./store.jsx";
 import { COURSES, WEEKLY_TYPE, clockText, coursesOf, coursesText, defaultHours, defaultSeats, lengthText, primaryType, seniorPrice, toClock, toHours } from "./classKinds.js";
 import { Avatar, Btn, Drawer, Icon, IconBtn, LinkBtn, Menu, Modal, Pick1, Picks, Seg, Status, Tabs, money } from "./ui.jsx";
 
@@ -285,7 +285,7 @@ export function StudentModal({ familyId, studentId, onClose }) {
   const [school, setSchool] = useState(old ? old.school || "" : "");
   const ok = first.trim() && last.trim() && subjects.length;
   const save = () => {
-    act(A.saveStudent({ id: old ? old.id : `${familyId}-${first.trim().toLowerCase()}`, familyId, first: first.trim(), last: last.trim(), year: Number(year), subjects: SUBJECTS.filter((x) => subjects.includes(x)), school: school.trim() }), old ? `${first.trim()}'s details saved` : `${first.trim()} added`);
+    act(A.saveStudent({ id: old ? old.id : `${familyId}-${first.trim().toLowerCase()}`, familyId, first: first.trim(), last: last.trim(), year: Number(year), subjects: subjectsFor(year).filter((x) => subjects.includes(x)), school: school.trim() }), old ? `${first.trim()}'s details saved` : `${first.trim()} added`);
     onClose();
   };
   return (
@@ -295,10 +295,10 @@ export function StudentModal({ familyId, studentId, onClose }) {
         <label className="field grow">Last name<input className="input" value={last} onChange={(e) => setLast(e.target.value)} /></label>
       </div>
       <label className="field">School year
-        <select className="input" style={{ width: 140 }} value={year} onChange={(e) => setYear(e.target.value)}>{[...new Set([...YEARS, old && old.year].filter(Boolean))].map((y) => <option key={y} value={y}>Year {y}</option>)}</select>
-        <span className="muted tiny" style={{ fontWeight: 400 }}>Years 5 and 6 are ${rateFor(5)} a lesson. Years 7 to 10 are ${rateFor(7)}.</span>
+        <select className="input" style={{ width: 140 }} value={year} onChange={(e) => { setYear(e.target.value); setSubjects((cur) => cur.filter((x) => subjectsFor(e.target.value).includes(x))); }}>{[...new Set([...STUDENT_YEARS, old && old.year].filter(Boolean))].map((y) => <option key={y} value={y}>Year {y}</option>)}</select>
+        <span className="muted tiny" style={{ fontWeight: 400 }}>Years 5 and 6 are ${rateFor(5)} a lesson. Years 7 to 10 are ${rateFor(7)}. Year 11 is priced by its class.</span>
       </label>
-      <div className="field">Subjects<Picks value={subjects} onChange={setSubjects} options={SUBJECTS} /></div>
+      <div className="field">{Number(year) >= 11 ? "Courses" : "Subjects"}<Picks value={subjects} onChange={setSubjects} options={subjectsFor(year)} label={subjectName} /></div>
       <label className="field">School<input className="input" value={school} onChange={(e) => setSchool(e.target.value)} placeholder="Kingsgrove High" /></label>
     </Modal>
   );

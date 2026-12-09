@@ -12,7 +12,7 @@ enquiry and registration. The mobile app and admin portal are not covered.
 | Browser client | `initAnalytics()` in the same file, called from `_app.tsx` when the module loads. posthog-js is loaded with a dynamic import, so it stays out of the first-load bundle; calls made before it arrives are queued with their original timestamps. |
 | Link clicks (every page) | One capture-phase click listener in `analytics.ts` classifies every `<a>` as `cta_clicked`, `contact_clicked`, `outbound_link_clicked`, `terms_opened` or `privacy_opened`, with a `location` (nav, hero, footer, mobile_menu, or the section id). |
 | Marketing pages and registration | [`DesignRuntime.tsx`](../src/modules/design/DesignRuntime.tsx). The static design HTML has no tracking attributes. |
-| React pages | `year-11-interest`, `parent-feedback`, `unsubscribe` and `privacy` call `track()` directly. |
+| React pages | `parent-feedback`, `unsubscribe` and `privacy` call `track()` directly. |
 | Server events | [`src/lib/analyticsServer.ts`](../src/lib/analyticsServer.ts) (posthog-node). `registration_completed` from `/api/register` is the conversion of record, since ad blockers and closed tabs can't lose it. `referral_link_opened` comes from the `/r/<code>` redirect. `lead_delivery_failed` fires when an enquiry or class-time request was not both saved and emailed (AWP-29); a PostHog alert on it emails Tom, so it does not depend on SendGrid. |
 | Proxy | `/ingest/*` rewrites in `next.config.ts` send browser traffic to PostHog US through our own domain, so ad blockers don't drop it. |
 
@@ -27,7 +27,7 @@ enquiry and registration. The mobile app and admin portal are not covered.
   `redacted` in every string property, including `$current_url`, `$referrer`
   and the `$initial_*` properties.
 - Containers that render family details carry `ph-no-capture`, so autocapture
-  skips them: the enquiry, Year 11 and feedback forms, and the registration
+  skips them: the enquiry and feedback forms, and the registration
   child list, child chip, extras, summary and confirmation message. Link
   clicks inside them still report their destination, but not their text.
 - **Session replay records registration only**, unmasked (approved by Tom,
@@ -103,10 +103,9 @@ Properties are listed in `AnalyticsEvents`. Grouped by page:
   `registration_referral_source_selected`, `registration_turnstile_result`,
   `registration_submitted`, `registration_succeeded` / `_failed`,
   `registration_abandoned` (beacon on leaving mid-way),
-  `registration_redirected_to_year11`, `registration_completed` (server).
-- **Year 11 interest:** `year11_interest_started` / `_blocked` (validation
-  messages) / `_submitted` (course and day codes) / `_succeeded` / `_failed`,
-  `year11_student_added` / `_removed`.
+  `registration_completed` (server). For Year 11, `subjects` holds course
+  codes such as `advmath11`. The Year 11 interest form and its
+  `year11_interest_*` events were retired in WEB-24; registration replaced it.
 - **Parent feedback:** `parent_feedback_step_viewed` / `_completed` /
   `_blocked`, `parent_feedback_submitted` / `_succeeded` / `_failed`. No
   answers or ratings: those are stored with the response.
@@ -122,7 +121,7 @@ Built in PostHog (US project 663597):
 | --- | --- |
 | Website: Registration | The 7-step funnel, blocked steps and fields, abandonment, time per step, referral source, conversion by device |
 | Website: Traffic & enquiries | Visitors, referrers, top pages, CTAs, contact taps, the enquiry funnel, FAQs, devices |
-| Demand & referrals | `registration_no_slots_available` by year and subjects, Year 11 interest and days, the referral link funnel |
+| Demand & referrals | `registration_no_slots_available` by year and subjects (Year 11 by course), the referral link funnel |
 | Health & errors | Website `*_failed` events, `$exception` by app, registration failures, Turnstile problems, AI call errors, failed payments, LCP |
 
 Two alerts email Tom daily: any website failure in 24 hours, and AI spend

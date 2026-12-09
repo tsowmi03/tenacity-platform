@@ -25,7 +25,6 @@ type Page =
   | "about"
   | "contact"
   | "register"
-  | "year11_interest"
   | "parent_feedback"
   | "unsubscribe"
   | "privacy"
@@ -75,7 +74,7 @@ export type AnalyticsEvents = {
   hero_finder_submitted: {
     year: string | null;
     subject: string | null;
-    destination: "register" | "year11";
+    destination: "register";
   };
   faq_opened: { question: string; position: number; page: Page };
   reviews_navigated: {
@@ -116,7 +115,7 @@ export type AnalyticsEvents = {
     missing_fields: string[];
   };
   registration_back_clicked: { from_step: number; from_step_name: RegistrationStepName };
-  registration_year_selected: { year: string; stage: "Primary" | "High School" };
+  registration_year_selected: { year: string; stage: "Primary" | "High School" | "Senior" };
   registration_subject_toggled: {
     subject: string;
     selected: boolean;
@@ -184,9 +183,6 @@ export type AnalyticsEvents = {
     child_count: number;
     time_on_page_ms: number;
   };
-  registration_redirected_to_year11: {
-    source: "hero" | "hero_prefill" | "query_prefill";
-  };
   // Server only: an enquiry or class-time request that was not both saved
   // and emailed (AWP-29). A PostHog alert on this event emails Tom.
   lead_delivery_failed: {
@@ -203,22 +199,6 @@ export type AnalyticsEvents = {
     referral_source: string | null;
     referral_code_valid: boolean;
   };
-
-  // Year 11 interest
-  year11_interest_started: Record<string, never>;
-  year11_student_added: { student_count: number };
-  year11_student_removed: { student_count: number };
-  year11_interest_blocked: { errors: string[] };
-  year11_interest_submitted: {
-    student_count: number;
-    current_years: string[];
-    student_statuses: string[];
-    maths_courses: string[];
-    english_courses: string[];
-    preferred_days: string[];
-  };
-  year11_interest_succeeded: { student_count: number };
-  year11_interest_failed: { error: string };
 
   // Parent feedback
   parent_feedback_step_viewed: { step: number; step_name: string };
@@ -336,7 +316,6 @@ export const pageFromPath = (pathname: string): Page => {
   if (path === "/about") return "about";
   if (path === "/contact") return "contact";
   if (path === "/register") return "register";
-  if (path === "/year-11-interest") return "year11_interest";
   if (path === "/parent-feedback") return "parent_feedback";
   if (path === "/unsubscribe") return "unsubscribe";
   if (path === "/privacy") return "privacy";
@@ -503,7 +482,6 @@ const ctaFor = (url: URL) => {
   const path = url.pathname.replace(/\/+$/, "") || "/";
   const hash = url.hash.replace("#", "");
   if (path === "/register") return "register";
-  if (path === "/year-11-interest") return "year11";
   if (path === "/Year-11-Information-Sheet.pdf") return "year11_info_sheet";
   if (path === "/contact") return hash === "enquire" ? "enquire" : "contact";
   if (path === "/programs") {

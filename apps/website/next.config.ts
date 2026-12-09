@@ -59,6 +59,13 @@ const nextConfig: NextConfig = {
         destination: "/programs",
         permanent: true,
       },
+      // The Year 11 interest form was replaced by registration (WEB-24).
+      // Temporary, so the path is free for a Year 11 page later.
+      {
+        source: "/year-11-interest",
+        destination: "/register?year=11",
+        permanent: false,
+      },
       // The T&Cs were a PDF until WEB-9; old links and emails still point at it.
       {
         source: "/T&Cs.pdf",

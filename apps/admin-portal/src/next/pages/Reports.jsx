@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { A, CAL, CLOSE_REASONS, DAYS, FUNNEL, LEAVE_REASONS, SUBJECTS, WEEK, YEARS, attending, classesOf, fullName, isoDay, slot, tutorNames, useStore, wk } from "../store.jsx";
+import { A, CAL, CLOSE_REASONS, DAYS, FUNNEL, LEAVE_REASONS, SUBJECTS, WEEK, YEARS, attending, classesOf, fullName, isoDay, slot, subjectName, takesSubject, tutorNames, useStore, wk } from "../store.jsx";
 import { Btn, Empty, LinkBtn, Seg, Status, Tabs, downloadCsv, money } from "../ui.jsx";
 
 function Bars({ data, fmt = (v) => v }) {
@@ -219,7 +219,7 @@ function Utilisation({ s }) {
   );
 }
 
-const takes = (st, subject) => (st.subjects || []).some((x) => String(x).toLowerCase() === subject.toLowerCase());
+const takes = (st, subject) => takesSubject(st.subjects, subject);
 function Students({ s }) {
   const all = Object.values(s.students);
   const none = all.filter((st) => classesOf(s, st.id).length === 0);
@@ -375,7 +375,7 @@ function exportRows(tab, s, basis, group) {
   if (tab === "income") return [[group === "term" ? "Term" : "Month", "Invoices", "Invoiced", "Paid", "Unpaid"], ...incomeRows(s, basis, group).map((r) => [r.g, r.n, r.invoiced, r.paid, r.unpaid])];
   if (tab === "owing") return [["Family", "Invoice", "Amount", "Due", "Days late", "In Xero"], ...openInvoices(s).map((i) => [famName(s, i.familyId), i.no, i.amount, i.due, i.days || 0, i.xero === "synced" ? "Yes" : "No"])];
   if (tab === "attendance") { const a = attendanceStats(s); return [["Class", "Tutors", "Sessions held", "Attendances", "Came, on average"], ...a.perClass.map(({ c, held, came }) => [slot(c), tutorNames(s, c), held, came, per(came, held)]), [], ["Tutor", "Role", "Sessions", "Attendances", "Students a session"], ...a.perTutor.map(({ t, sessions, came }) => [t.name, t.role, sessions, came, per(came, sessions)])]; }
-  if (tab === "students") return [["Student", "Year", "Subjects", "School", "Family", "Classes"], ...Object.values(s.students).map((st) => [fullName(st), st.year || "", (st.subjects || []).join(" and "), st.school || "", s.families[st.familyId] ? s.families[st.familyId].name : "", classesOf(s, st.id).map((c) => slot(c)).join("; ")])];
+  if (tab === "students") return [["Student", "Year", "Subjects", "School", "Family", "Classes"], ...Object.values(s.students).map((st) => [fullName(st), st.year || "", (st.subjects || []).map(subjectName).join(" and "), st.school || "", s.families[st.familyId] ? s.families[st.familyId].name : "", classesOf(s, st.id).map((c) => slot(c)).join("; ")])];
   if (tab === "pipeline") return [["Heard about us", "Got in touch", "Trial", "Enrolled"], ...heardRows(s)];
   if (tab === "feedback") return [["When", "Years", "Subjects", "Recommend (0 to 10)", "Satisfaction (1 to 5)", "App usefulness (1 to 5)", "Opens the app", "What they wrote", "Asked to be contacted"], ...surveyRows(s).map((r) => [r.when, r.year, r.subject, r.nps, r.sat, r.app, r.use, r.said, r.contact ? "Yes" : ""])];
   return [["Class", "Tutors", "Enrolled", "Seats", "Filled"], ...s.classes.map((c) => [slot(c), tutorNames(s, c), c.enrolled.length, c.cap, pctOf(c.enrolled.length, c.cap)])];

@@ -29,7 +29,7 @@ const Head: React.FC<HeadProps> = ({
 }) => {
   const router = useRouter();
   const defaultDescription =
-    "Small-group Maths and English tutoring in Narwee from Year 5 to the HSC, with Year 11 classes starting in 2027. Personal classes, clear feedback and confident learning.";
+    "Small-group Maths and English tutoring in Narwee from Year 5 to the HSC, now including Year 11. Personal classes, clear feedback and confident learning.";
   const defaultImg = `/cropped-meta.jpg`;
   const metaTitle = title?.includes("Tenacity Tutoring")
     ? title

@@ -103,15 +103,16 @@ export default function Privacy() {
               <strong>Registration:</strong> your name, email and phone
               number; an emergency contact&apos;s name, phone number and
               relationship; each child&apos;s name, school year, subjects
-              and class times; any allergies, medical information or notes
+              or Year 11 courses, and class times; any allergies, medical information or notes
               you choose to give us; whether your child may leave the
               centre unaccompanied; and how you heard about us, including a
               referral link if you used one.
             </li>
             <li>
-              <strong>Year 11 interest:</strong> your contact details and
-              each student&apos;s name, school, year, course choices,
-              preferred days and any notes.
+              <strong>Year 11 interest</strong> (a form we used before Year
+              11 registration opened): your contact details and each
+              student&apos;s name, school, year, course choices, preferred
+              days and any notes.
             </li>
             <li>
               <strong>Parent feedback:</strong> your answers. Your name and

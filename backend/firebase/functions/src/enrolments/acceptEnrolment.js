@@ -21,6 +21,7 @@ const {
 const { acceptedFields } = require("./enrolmentFactory");
 const { buildUserDoc } = require("../users/userFactory");
 const { buildStudentDoc } = require("../students/studentFactory");
+const { COURSE_NAMES } = require("../shared/courses");
 const {
   addEnrolmentToReferral,
   claimedReferrer,
@@ -65,6 +66,15 @@ async function sendAcceptedEmailSafe(email, studentName, classes, subjects) {
     });
     return { sent: false, reason: "send-failed", error: err };
   }
+}
+
+// A Year 11 or 12 enrolment saves course codes ("advmath11"), which the parent
+// reads by name.
+function subjectsText(subjects) {
+  return subjects
+    .filter(Boolean)
+    .map((s) => COURSE_NAMES[s.toLowerCase()] || s)
+    .join(", ");
 }
 
 function buildClassesSummary(classesArr) {
@@ -318,7 +328,7 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
     parentInput.email,
     studentDisplay,
     buildClassesSummary(data.classes),
-    subjects.join(", ")
+    subjectsText(subjects)
   );
 
   await writeAuditLog(
@@ -385,4 +395,5 @@ const adminAcceptEnrolment = onCall(
 module.exports = {
   acceptEnrolmentImpl,
   adminAcceptEnrolment,
+  subjectsText,
 };

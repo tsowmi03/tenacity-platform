@@ -14,7 +14,20 @@ import {
   type ReferralSourceCode,
 } from "@lib/referralSources";
 import { sendClassTimeRequest, sendEmailForm } from "@lib/utils/apiHelper";
-import { classSlotLimits, hasValidClassSelection } from "@lib/registrationSlots";
+import {
+  classSlotLimits,
+  classSuitsStudent,
+  hasValidClassSelection,
+} from "@lib/registrationSlots";
+import {
+  classCourses,
+  isYear11CourseCode,
+  toggleYear11Course,
+  YEAR_11,
+  YEAR11_LESSON,
+  year11CourseLabel,
+  year11CourseSubject,
+} from "@lib/year11Courses";
 import { collection, getDocs } from "firebase/firestore";
 import { useEffect } from "react";
 
@@ -59,6 +72,8 @@ type DesignClass = {
   endTime?: string;
   capacity?: number;
   day?: string;
+  courses?: unknown;
+  y11?: unknown;
   [key: string]: unknown;
 };
 
@@ -237,22 +252,9 @@ const setupDesignInteractions = (page: DesignRuntimePage) => {
     .forEach((link) => addListener(link, "click", () => closeMenu("link")));
 
   const heroGo = getEl<HTMLAnchorElement>("hero-go");
-  addListener(heroGo, "click", (event) => {
+  addListener(heroGo, "click", () => {
     const year = getEl<HTMLSelectElement>("hero-year")?.value;
     const subject = getEl<HTMLSelectElement>("hero-subject")?.value;
-    // Year 11 isn't in the standard registration until classes start in
-    // 2027, so those families go to the interest form instead.
-    if (year === "Year 11") {
-      event.preventDefault();
-      trackBeacon("hero_finder_submitted", {
-        year,
-        subject: subject || null,
-        destination: "year11",
-      });
-      trackBeacon("registration_redirected_to_year11", { source: "hero" });
-      window.location.href = "/year-11-interest";
-      return;
-    }
     trackBeacon("hero_finder_submitted", {
       year: year || null,
       subject: subject || null,
@@ -787,7 +789,25 @@ const setupRegistrationRuntime = () => {
 
   const stageOf = (year: string) => {
     const yearNumber = Number.parseInt(year.replace("Year ", ""), 10);
-    return yearNumber <= 6 ? "Primary" : "High School";
+    return yearNumber <= 6 ? "Primary" : yearNumber >= 11 ? "Senior" : "High School";
+  };
+  const isYear11 = () => draft.studentYear === YEAR_11;
+  // "Maths Advanced & English Standard" for Year 11, "Maths & English" otherwise.
+  const subjectsText = (student: StudentData) =>
+    student.studentSubjects
+      .map((subject) =>
+        isYear11CourseCode(subject) ? year11CourseLabel(subject) : toDisplaySubject(subject)
+      )
+      .join(" & ");
+  // What a slot is for: "Year 11 · Maths Standard & Advanced", or "High School · Year 8".
+  const slotFor = (slot: DesignClass) => {
+    if (!isYear11()) return `${stageOf(draft.studentYear)} · ${draft.studentYear}`;
+    const codes = classCourses(slot);
+    const subjects = Array.from(new Set(codes.map((code) => year11CourseLabel(code).split(" ")[0])));
+    const levels = codes.map((code) => year11CourseLabel(code).split(" ").slice(1).join(" "));
+    return subjects.length === 1
+      ? `Year 11 · ${subjects[0]} ${levels.join(" & ")}`
+      : `Year 11 · ${codes.map(year11CourseLabel).join(" & ")}`;
   };
 
   const slotLimits = () =>
@@ -815,6 +835,7 @@ const setupRegistrationRuntime = () => {
   const matchingSlots = () =>
     classSlots
       .filter((slot) => {
+        if (!classSuitsStudent(draft.studentYear, draft.studentSubjects, slot)) return false;
         const remaining = adjustedSpotsRemaining(slot);
         return remaining === null || remaining > 0 || isSelected(slot);
       })
@@ -832,17 +853,28 @@ const setupRegistrationRuntime = () => {
       draft.studentSubjects,
       draft.classes
     );
+    const slotSub = getEl<HTMLElement>("slotSub");
+    if (slotSub) {
+      slotSub.textContent = isYear11()
+        ? `Weekly ${YEAR11_LESSON.hours}-hour classes. Choose the class times that suit your family.`
+        : "Weekly one-hour sessions. Choose the class times that suit your family.";
+    }
     if (title) {
       title.textContent =
         min !== max
           ? "Choose 1 or 2 class times"
           : max > 1
-            ? `Choose ${max} class times — one hour per subject`
+            ? isYear11()
+              ? `Choose ${max} class times — one per subject`
+              : `Choose ${max} class times — one hour per subject`
             : "Choose 1 class time";
     }
     if (hint) {
-      hint.textContent =
-        min !== max
+      hint.textContent = isYear11()
+        ? max > 1
+          ? "Maths and English are separate two-hour classes. Choose one class for each subject to continue."
+          : "Select the weekly two-hour class for this course."
+        : min !== max
           ? "Primary students can study Maths and English together in one hour. Choose one weekly class time for both subjects, or two class times if you prefer."
           : max > 1
             ? "High school students study Maths and English in separate one-hour sessions. Choose two different weekly class times to continue."
@@ -885,9 +917,9 @@ const setupRegistrationRuntime = () => {
       }
       const empty = document.createElement("div");
       empty.className = "slot";
-      empty.innerHTML = `<span class="slot-day">Full</span><span class="slot-meta"><span class="slot-time">No available times</span><br><span class="slot-sub">${stageOf(
-        draft.studentYear
-      )} · ${draft.studentYear}</span></span><span class="slot-tag neutral">Ask us</span>`;
+      empty.innerHTML = `<span class="slot-day">Full</span><span class="slot-meta"><span class="slot-time">No available times</span><br><span class="slot-sub">${
+        isYear11() ? `Year 11 · ${subjectsText(draft)}` : `${stageOf(draft.studentYear)} · ${draft.studentYear}`
+      }</span></span><span class="slot-tag neutral">Ask us</span>`;
       slotList.appendChild(empty);
       // Nothing to pick, so offer the call-back form without being asked.
       openTimeRequest();
@@ -901,7 +933,7 @@ const setupRegistrationRuntime = () => {
       button.type = "button";
       button.className = `slot${selected ? " selected" : ""}`;
       button.setAttribute("aria-pressed", String(selected));
-      button.disabled = selectionFull && !selected;
+      button.disabled = selectionFull && !selected && !isYear11();
       button.dataset.id = slot.id;
       const remaining = adjustedSpotsRemaining(slot);
       const availabilityClass =
@@ -921,9 +953,7 @@ const setupRegistrationRuntime = () => {
         `<span class="slot-meta"><span class="slot-time">${formatClassTime(
           slot.startTime
         )} - ${formatClassTime(slot.endTime)}</span>` +
-        `<br><span class="slot-sub">${stageOf(draft.studentYear)} · ${
-          draft.studentYear
-        }</span></span>` +
+        `<br><span class="slot-sub">${slotFor(slot)}</span></span>` +
         `<span class="slot-tag ${availabilityClass}">${availabilityLabel}</span>` +
         '<span class="slot-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M20 6L9 17l-5-5"/></svg></span>';
       button.addEventListener("click", () => {
@@ -932,6 +962,13 @@ const setupRegistrationRuntime = () => {
           draft.classes = draft.classes.filter(
             (selected) => selected.id !== slot.id
           );
+        } else if (isYear11()) {
+          // One class per course: a class for a course already covered replaces it.
+          const covers = classCourses(slot).filter((code) => draft.studentSubjects.includes(code));
+          draft.classes = draft.classes.filter(
+            (chosen) => !classCourses(chosen).some((code) => covers.includes(code))
+          );
+          if (draft.classes.length < slotLimits().max) draft.classes.push(slot);
         } else if (draft.classes.length < slotLimits().max) {
           draft.classes.push(slot);
         }
@@ -1090,7 +1127,10 @@ const setupRegistrationRuntime = () => {
         phone,
         email,
         studentYear: draft.studentYear,
-        subjects: [...draft.studentSubjects],
+        // A Year 11 course ("advmath11") is sent as its subject.
+        subjects: Array.from(
+          new Set(draft.studentSubjects.map((subject) => year11CourseSubject(subject) ?? subject))
+        ),
         preferredDays: days,
         preferredTimes: value("timeRequestTimes"),
         website: getEl<HTMLInputElement>("timeRequestWebsite")?.value ?? "",
@@ -1135,7 +1175,7 @@ const setupRegistrationRuntime = () => {
   const studentMeta = (student: StudentData) =>
     [
       student.studentYear,
-      student.studentSubjects.map(toDisplaySubject).join(" & "),
+      subjectsText(student),
       student.classes
         .map((slot) => `${slot.day ?? ""} ${formatClassTime(slot.startTime)}`)
         .join(" · "),
@@ -1188,6 +1228,27 @@ const setupRegistrationRuntime = () => {
           )
         );
       });
+    document
+      .querySelectorAll<HTMLButtonElement>("#courseGrid .choice")
+      .forEach((button) => {
+        button.classList.toggle(
+          "selected",
+          draft.studentSubjects.includes(button.dataset.val ?? "")
+        );
+      });
+    // Year 11 picks a course (subject and level); other years pick subjects.
+    const senior = isYear11();
+    getEl<HTMLElement>("subjectGrid")?.toggleAttribute("hidden", senior);
+    getEl<HTMLElement>("courseGrid")?.toggleAttribute("hidden", !senior);
+    getEl<HTMLElement>("courseNote")?.toggleAttribute("hidden", !senior);
+    const subjectTitle = getEl<HTMLElement>("subjectTitle");
+    if (subjectTitle) subjectTitle.textContent = senior ? "Which courses?" : "Which subjects?";
+    const subjectSub = getEl<HTMLElement>("subjectSub");
+    if (subjectSub) {
+      subjectSub.textContent = senior
+        ? "Choose Maths, English or both, at the level your child takes at school."
+        : "Choose one or both - many students enrol in Maths and English.";
+    }
   };
 
   const syncStudentInputs = () => {
@@ -1740,8 +1801,12 @@ const setupRegistrationRuntime = () => {
         .querySelectorAll<HTMLButtonElement>("#yearGrid .choice")
         .forEach((item) => item.classList.remove("selected"));
       button.classList.add("selected");
+      const wasYear11 = isYear11();
       draft.studentYear = button.dataset.val ?? "";
       draft.classes = [];
+      // Year 11 chooses courses and other years choose subjects, so a change
+      // between them starts the choice again.
+      if (wasYear11 !== isYear11()) draft.studentSubjects = [];
       markStarted();
       if (draft.studentYear) {
         track("registration_year_selected", {
@@ -1770,6 +1835,24 @@ const setupRegistrationRuntime = () => {
         track("registration_subject_toggled", {
           subject,
           selected: index < 0,
+          subject_count: draft.studentSubjects.length,
+        });
+      });
+    });
+
+  document
+    .querySelectorAll<HTMLButtonElement>("#courseGrid .choice")
+    .forEach((button) => {
+      addListener(button, "click", () => {
+        const code = button.dataset.val ?? "";
+        const wasSelected = draft.studentSubjects.includes(code);
+        draft.studentSubjects = toggleYear11Course(draft.studentSubjects, code);
+        draft.classes = [];
+        markStarted();
+        syncChoiceUi();
+        track("registration_subject_toggled", {
+          subject: code,
+          selected: !wasSelected,
           subject_count: draft.studentSubjects.length,
         });
       });
@@ -1909,13 +1992,6 @@ const setupRegistrationRuntime = () => {
     }
 
     if (!parsed) return;
-    if (parsed.year === "Year 11") {
-      trackBeacon("registration_redirected_to_year11", {
-        source: queryYear ? "query_prefill" : "hero_prefill",
-      });
-      window.location.replace("/year-11-interest");
-      return;
-    }
     if (parsed.year) {
       const yearButton = document.querySelector<HTMLButtonElement>(
         `#yearGrid .choice[data-val="${parsed.year}"]`
@@ -1926,7 +2002,8 @@ const setupRegistrationRuntime = () => {
         prefilledYear = parsed.year;
       }
     }
-    if (parsed.subject) {
+    // A Year 11 family still chooses the level, so only the year carries over.
+    if (parsed.subject && draft.studentYear !== YEAR_11) {
       const subjects =
         parsed.subject === "Maths & English"
           ? ["Mathematics", "English"]
