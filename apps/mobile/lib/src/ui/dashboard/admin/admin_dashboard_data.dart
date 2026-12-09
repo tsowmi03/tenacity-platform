@@ -343,7 +343,7 @@ AdminDashboardViewData buildAdminDashboardViewData({
           studentId: studentId,
           studentName: studentNamesById[studentId] ?? formerStudentDisplayName,
           classId: session.classModel.id,
-          className: formatDashboardClassType(session.classModel.type),
+          className: formatClassTitle(session.classModel),
           dayLabel: relativeDayLabel(session.startsAt, localNow),
           timeLabel: DateFormat('h:mm').format(session.startsAt),
         ),
@@ -387,7 +387,7 @@ AdminDashboardViewData buildAdminDashboardViewData({
               classId: session.classModel.id,
               startsAt: session.startsAt,
               title: 'Roll not marked — '
-                  '${formatDashboardClassType(session.classModel.type)}',
+                  '${formatClassTitle(session.classModel)}',
               subtitle: [
                 relativeDayLabel(session.startsAt, localNow),
                 DateFormat('h:mm').format(session.startsAt),
@@ -467,7 +467,7 @@ AdminDashboardSession _toSession(
   return AdminDashboardSession(
     classId: candidate.classModel.id,
     attendanceDocId: attendance?.id,
-    title: formatDashboardClassType(candidate.classModel.type),
+    title: formatClassTitle(candidate.classModel),
     tutorLabel: _tutorLabelFor(candidate, tutorNamesById),
     startsAt: candidate.startsAt,
     endsAt: candidate.endsAt,

@@ -342,7 +342,7 @@ String formatAdminClassTime(String value) {
 String adminClassSubtitle(ClassModel classModel) {
   return '${classModel.dayOfWeek}, '
       '${formatAdminClassTime(classModel.startTime)} · '
-      '${formatDashboardClassType(classModel.type)}';
+      '${formatClassTitle(classModel)}';
 }
 
 /// One selectable class in the dashboard's New enrol picker.
@@ -402,7 +402,7 @@ List<AdminClassChoice> buildAdminClassChoices({
       .map(
         (classModel) => AdminClassChoice(
           classModel: classModel,
-          title: formatDashboardClassType(classModel.type),
+          title: formatClassTitle(classModel),
           subtitle: '${classModel.dayOfWeek}, '
               '${formatAdminClassTime(classModel.startTime)}',
           enrolled: classModel.enrolledStudents.length,

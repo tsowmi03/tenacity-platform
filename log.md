@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-09 | [Admins set every detail of a class, and Year 11 levels can share one (AWP-39, MOB-74)](#2026-12-09--admins-set-every-detail-of-a-class-and-year-11-levels-can-share-one-awp-39-mob-74) |
 | 2026-12-05 | [The new admin portal does everything the classic one did (AWP-37)](#2026-12-05--the-new-admin-portal-does-everything-the-classic-one-did-awp-37) |
 | 2026-12-05 | [The term rollover activates a term added after the last one ended (TP-51)](#2026-12-05--the-term-rollover-activates-a-term-added-after-the-last-one-ended-tp-51) |
 | 2026-12-05 | [The admin portal sends reminders, term invoices and emails itself (AWP-35)](#2026-12-05--the-admin-portal-sends-reminders-term-invoices-and-emails-itself-awp-35) |
@@ -297,6 +298,27 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-09 — Admins set every detail of a class, and Year 11 levels can share one (AWP-39, MOB-74)
+
+**What changed**
+- The new portal's class form (new class and Edit class) now sets everything about a class:
+  - **Who it's for:** Years 5 to 10, or one or more Year 11 and 12 courses. One class can cover several, such as Maths Standard and Advanced together.
+  - **Times:** any start and end time, to the five minutes, with 1, 1½ and 2 hour shortcuts. Moving the start keeps the length.
+  - **Seats** (1 to 200), **how many students it needs to run**, a **price per lesson** that overrides the standard one, a **name**, and the tutors.
+- A new class starts from the standard for who it's for: an hour and four seats for Years 5 to 10, two hours and eight seats for Year 11 or 12 (1½ hours if it is only Extension). The admin can change any of it.
+- The form will not let seats drop below the number enrolled, or a class end before it starts.
+- Invoices use a class's own price when it has one. A Year 11 or 12 class is otherwise priced from its courses, not its name.
+- New families → Year 11 interest opens the same form, with Standard and Advanced of one subject grouped into one class.
+- The timetable shows when a class runs longer than an hour, and a class with more than a dozen seats shows a count instead of dots.
+- The app (MOB-74) shows a shared class to a student taking any of its courses, names it "Year 11 Standard & Advanced Maths", and lets students swap only between classes that cover the same courses.
+- Production data: the Tuesday Year 11 Maths and Wednesday Year 11 English classes were moved to 7–9pm and set to cover Standard and Advanced. They no longer appear as Years 5 to 10 times on the website. Done with Tom's approval.
+
+**Why:** Year 11 classes could only be made as one-hour classes of one course, and admins could not change length, seats or price. Tutoring is grouping Standard and Advanced in the same room.
+
+**Status:** Live in the admin portal. The app change goes out with the next app release (release.sh from the main checkout). Until then, older app versions show a shared class only to students taking its Advanced course; admins can still enrol Standard students from the portal.
 
 ---
 

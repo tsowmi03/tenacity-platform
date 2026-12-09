@@ -9,6 +9,7 @@
 // preview. `live/LiveStore.jsx` loads Firestore and, through `setRemotes`,
 // gives each action the backend call that makes it real.
 import { createContext, useContext } from "react";
+import { coursesOf, seniorPrice } from "./classKinds.js";
 
 export const DAYS = [
   { k: "mon", short: "Mon", long: "Monday", date: 15, month: "February" },
@@ -45,8 +46,14 @@ export const isoDay = (d) => new Intl.DateTimeFormat("en-CA", { timeZone: "Austr
 export const dayMonth = (day) => new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
 export const byNewest = (a, b) => (a.createdIso && b.createdIso ? b.createdIso.localeCompare(a.createdIso) : Number(b.no) - Number(a.no));
 export const rateFor = (year) => (year <= 6 ? 60 : 70);
-// A lesson's price. A Year 11 class is two hours for $130, or an hour and a half of Extension 1 for $100.
-export const classPrice = (c, year) => (c.y11 ? (/extension/i.test(c.name || "") ? 100 : 130) : rateFor(year));
+// A lesson's price. A class with its own price is charged that. Otherwise a
+// senior class is $130, or $100 when it is only Extension courses, and a weekly
+// class is priced by the student's year.
+export const classPrice = (c, year) => {
+  if (Number.isFinite(c.price)) return c.price;
+  if (!c.y11) return rateFor(year);
+  return seniorPrice(coursesOf(c)) ?? (/extension/i.test(c.name || "") ? 100 : 130);
+};
 export const subjectText = (list) => (list && list.length ? list.join(" and ") : "No subject set");
 const lineSum = (lines) => lines.reduce((n, l) => n + l.qty * l.unit, 0);
 

@@ -163,7 +163,8 @@ html { --c: var(--maths); --c-soft: var(--maths-soft); }
 .avatar.a3 { background: #ffe9a8; color: #6f4a00; }
 .avatar.a4 { background: #ffdfda; color: #a3362b; }
 .avatar.a5 { background: #e1e7f0; color: #33486b; }
-.seats { --sz: 12px; display: inline-flex; gap: 4px; align-items: center; }
+.seats { --sz: 12px; display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.seats-count { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted); }
 .seats i { width: var(--sz); height: var(--sz); border-radius: 50%; border: 1.5px solid var(--line-2); transition: background 0.2s, border-color 0.2s, transform 0.2s var(--ease); }
 .seats i.on { background: var(--c, var(--brand)); border-color: var(--c, var(--brand)); }
 .seats i.oneoff { border-color: var(--c, var(--brand)); background: color-mix(in srgb, var(--c, var(--brand)) 30%, transparent); }
@@ -253,7 +254,7 @@ textarea.input { height: auto; padding: 9px 12px; resize: vertical; min-height: 
 .week-day .status { background: var(--accent); color: var(--accent-ink); font-family: var(--font); letter-spacing: 0; align-self: center; }
 .week-time { padding-top: 12px; text-align: right; font-family: var(--display); font-weight: 650; font-size: 16px; letter-spacing: -0.02em; line-height: 1.2; }
 .week-time small { display: block; font: 600 11px var(--font); letter-spacing: 0; color: var(--muted); }
-.slot { display: grid; gap: 8px; align-content: stretch; }
+.slot { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: stretch; min-width: 0; }
 .cell { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 12px 13px; min-height: 116px; width: 100%; font-weight: 400; color: inherit; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); box-shadow: var(--shadow); cursor: pointer; text-align: left; transition: transform 0.14s var(--ease), box-shadow 0.14s, border-color 0.14s, opacity 0.2s; }
 .cell-names { font-weight: 600; line-height: 1.4; }
 .cell:hover { transform: translateY(-2px); box-shadow: var(--lift); border-color: var(--line-2); }

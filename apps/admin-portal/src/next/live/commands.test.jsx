@@ -63,6 +63,50 @@ describe("cancelling a class", () => {
   });
 });
 
+describe("saving a class", () => {
+  const thu = (s) => s.classes.find((c) => c.id === "class-thu");
+
+  it("creates a class with exactly the times, seats, courses, price and minimum the admin set", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({ classId: "made-1" });
+    await run(remotes.saveClass({ id: "tue-1900-x", day: "tue", startTime: "19:00", endTime: "21:00", cap: 10, tutors: ["tutor-1"], courses: ["stdmath11", "advmath11"], name: "Year 11 Maths", price: 120, min: 3 }), s);
+    expect(callFunction).toHaveBeenCalledWith("adminCreateClass", { type: "advmath11", day: "Tuesday", startTime: "19:00", endTime: "21:00", capacity: 10, tutors: ["tutor-1"], generateAttendance: true });
+    expect(updateDocument).toHaveBeenCalledWith("classes", "made-1", { name: "Year 11 Maths", courses: ["stdmath11", "advmath11"], price: 120, minStudentsToOpen: 3 });
+  });
+
+  it("makes a plain weekly class with nothing extra written", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({ classId: "made-2" });
+    await run(remotes.saveClass({ id: "sat-0930-x", day: "sat", startTime: "09:30", endTime: "11:00", cap: 4, tutors: [], courses: [], name: "", price: null, min: null }), s);
+    expect(callFunction).toHaveBeenCalledWith("adminCreateClass", expect.objectContaining({ type: "5-10", day: "Saturday", startTime: "09:30", endTime: "11:00" }));
+    expect(updateDocument).not.toHaveBeenCalled();
+  });
+
+  it("sends only what changed when a class is edited, so future rolls are left alone", async () => {
+    const s = portal();
+    const c = thu(s);
+    await run(remotes.saveClass({ ...c, endTime: "20:00", price: 110 }), s);
+    expect(callFunction).toHaveBeenCalledWith("adminUpdateClass", { classId: "class-thu", endTime: "20:00" });
+    expect(updateDocument).toHaveBeenCalledWith("classes", "class-thu", { price: 110 });
+  });
+
+  it("turns a senior class into a weekly one, and clears its price", async () => {
+    const s = portal();
+    const c = { ...thu(s), price: 90 };
+    const priced = { ...s, classes: s.classes.map((x) => (x.id === c.id ? c : x)) };
+    await run(remotes.saveClass({ ...c, courses: [], price: null }), priced);
+    expect(callFunction).toHaveBeenCalledWith("adminUpdateClass", { classId: "class-thu", type: "5-10" });
+    expect(updateDocument).toHaveBeenCalledWith("classes", "class-thu", { courses: [], price: null });
+  });
+
+  it("writes nothing when nothing changed", async () => {
+    const s = portal();
+    await run(remotes.saveClass({ ...thu(s) }), s);
+    expect(callFunction).not.toHaveBeenCalled();
+    expect(updateDocument).not.toHaveBeenCalled();
+  });
+});
+
 describe("the term invoice run", () => {
   it("sends one invoice a family, priced as the page showed, with one due date for the run", async () => {
     const s = portal();

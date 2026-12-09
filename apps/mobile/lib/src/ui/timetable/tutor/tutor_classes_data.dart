@@ -214,7 +214,7 @@ TutorClassesViewData buildTutorClassesViewData({
         endsAt: endsAt,
         time: DateFormat('h:mm').format(startsAt),
         durationLabel: durationLabelFor(endsAt.difference(startsAt)),
-        title: formatDashboardClassType(classModel.type),
+        title: formatClassTitle(classModel),
         subtitle:
             '${roster.length} ${roster.length == 1 ? 'student' : 'students'}',
         studentCount: roster.length,

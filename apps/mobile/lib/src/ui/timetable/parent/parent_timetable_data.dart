@@ -208,7 +208,7 @@ ParentTimetableViewData buildParentTimetableViewData({
         durationLabel: durationLabelFor(
           sessionEndFor(startsAt, classModel.endTime).difference(startsAt),
         ),
-        title: formatDashboardClassType(classModel.type),
+        title: formatClassTitle(classModel),
         subtitle: [
           joinNames(attending.map((id) => namesById[id] ?? '').toList()),
           ...tutorNames,

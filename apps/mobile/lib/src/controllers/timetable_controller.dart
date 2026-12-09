@@ -883,11 +883,11 @@ class TimetableController extends ChangeNotifier {
           eligibleSubjects.contains("english");
     }
 
-    // If the class type contains a year indicator (i.e. "11" or "12"),
-    // then it's a detailed subject for Year 11/12.
-    if (type.contains("11") || type.contains("12")) {
-      // Only show if there's an exact match in the eligible subjects.
-      return eligibleSubjects.contains(type);
+    // A Year 11/12 class suits a student taking any course it covers. Most
+    // cover one course (their type); a shared class lists several.
+    final covered = classModel.coveredCourses;
+    if (covered.isNotEmpty) {
+      return covered.any(eligibleSubjects.contains);
     }
 
     // Otherwise, for non-year-specific types (e.g. "maths" or "english"),

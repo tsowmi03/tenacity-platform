@@ -241,7 +241,7 @@ ParentBrowseViewData buildParentBrowseViewData({
         durationLabel: durationLabelFor(
           sessionEndFor(startsAt, classModel.endTime).difference(startsAt),
         ),
-        title: formatDashboardClassType(classModel.type),
+        title: formatClassTitle(classModel),
         subtitle: [
           ..._notesFor(
             state: state,

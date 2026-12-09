@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import 'package:tenacity/src/models/class_model.dart';
 
 /// Formatting shared by the role dashboards.
 ///
@@ -88,6 +89,29 @@ String formatDashboardClassType(String rawType) {
   if (normalized.isEmpty) return 'Tutoring class';
   return labels[normalized] ?? rawType.trim();
 }
+
+/// A class's title. A class shared by several courses of one year and subject
+/// reads "Year 11 Standard & Advanced Maths"; any other class reads as its
+/// type does in [formatDashboardClassType].
+String formatClassTitle(ClassModel classModel) {
+  final courses = classModel.coveredCourses;
+  if (courses.length < 2) return formatDashboardClassType(classModel.type);
+  final parts = [for (final code in courses) _courseCode.firstMatch(code)];
+  final first = parts.first;
+  final sameGroup = first != null &&
+      parts.every((p) => p != null && p[2] == first[2] && p[3] == first[3]);
+  if (!sameGroup) return courses.map(formatDashboardClassType).join(' & ');
+  final levels = parts.map((p) => _levelNames[p![1]]!).join(' & ');
+  return 'Year ${first[3]} $levels ${first[2] == 'math' ? 'Maths' : 'English'}';
+}
+
+final _courseCode = RegExp(r'^(std|adv|ex1|ex2)(math|eng)(11|12)$');
+const _levelNames = {
+  'std': 'Standard',
+  'adv': 'Advanced',
+  'ex1': 'Extension 1',
+  'ex2': 'Extension 2',
+};
 
 /// `Year 9` from a grade of either `9` or `Year 9`. Empty for a student whose
 /// year was never recorded.

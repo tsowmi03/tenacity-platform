@@ -126,7 +126,7 @@ StudentDetailData buildStudentDetailData({
       if (classModel.enrolledStudents.contains(student.id))
         StudentClassRow(
           classId: classModel.id,
-          title: formatDashboardClassType(classModel.type),
+          title: formatClassTitle(classModel),
           whenLabel:
               '${classModel.dayOfWeek}, ${_timeLabel(classModel.startTime)}',
           isMine: classModel.tutors.contains(tutorId),
