@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-10 | [Families enrol in Year 11 on the website; the interest form is retired (WEB-24)](#2026-12-10--families-enrol-in-year-11-on-the-website-the-interest-form-is-retired-web-24) |
 | 2026-12-09 | [Admins set every detail of a class, and Year 11 levels can share one (AWP-39, MOB-74)](#2026-12-09--admins-set-every-detail-of-a-class-and-year-11-levels-can-share-one-awp-39-mob-74) |
 | 2026-12-05 | [The new admin portal does everything the classic one did (AWP-37)](#2026-12-05--the-new-admin-portal-does-everything-the-classic-one-did-awp-37) |
 | 2026-12-05 | [The term rollover activates a term added after the last one ended (TP-51)](#2026-12-05--the-term-rollover-activates-a-term-added-after-the-last-one-ended-tp-51) |
@@ -298,6 +299,22 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-10 — Families enrol in Year 11 on the website; the interest form is retired (WEB-24)
+
+**What changed**
+- Registration offers Year 11. A Year 11 student chooses Maths, English or both, at Standard or Advanced, and picks one class per subject. They only see Year 11 classes, and Years 5 to 10 never see them. Fixes the live bug where Year 11 classes appeared as Years 5 to 10 times.
+- The enrolment saves the course codes (for example `advmath11`), so after the admin accepts it the app shows the student the right classes.
+- The Year 11 interest form and its API are removed. `/year-11-interest` now opens registration at Year 11.
+- Every "coming 2027" or "register interest" line on the website is gone. The programs page shows Year 11 Standard and Advanced: 2 hours a week, $130 a session.
+- The admin portal names Year 11 courses ("Maths Advanced") instead of codes. Its student forms offer the Year 11 courses when the year is 11.
+- The parent's "enrolment accepted" email names Year 11 courses instead of codes.
+
+**Why:** Year 11 classes run now (Maths Tuesday, English Wednesday, 7 to 9pm), so families should enrol the same way as every other year.
+
+**Status:** Live. The website and admin portal deployed on merge, and the accepted-email change deployed with Cloud Functions.
 
 ---
 

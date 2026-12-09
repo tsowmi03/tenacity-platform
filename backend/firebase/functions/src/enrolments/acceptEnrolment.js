@@ -67,6 +67,23 @@ async function sendAcceptedEmailSafe(email, studentName, classes, subjects) {
   }
 }
 
+// A Year 11 or 12 enrolment saves course codes ("advmath11"), which the parent
+// reads by name. The codes are the class codes the portal and the app use.
+const COURSE_NAMES = {
+  stdmath11: "Maths Standard", advmath11: "Maths Advanced", ex1math11: "Maths Extension 1",
+  stdeng11: "English Standard", adveng11: "English Advanced", ex1eng11: "English Extension 1",
+  stdmath12: "Maths Standard", advmath12: "Maths Advanced", ex1math12: "Maths Extension 1",
+  ex2math12: "Maths Extension 2", stdeng12: "English Standard", adveng12: "English Advanced",
+  ex1eng12: "English Extension 1", ex2eng12: "English Extension 2",
+};
+
+function subjectsText(subjects) {
+  return subjects
+    .filter(Boolean)
+    .map((s) => COURSE_NAMES[s.toLowerCase()] || s)
+    .join(", ");
+}
+
 function buildClassesSummary(classesArr) {
   if (!Array.isArray(classesArr)) return "";
   return classesArr
@@ -318,7 +335,7 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
     parentInput.email,
     studentDisplay,
     buildClassesSummary(data.classes),
-    subjects.join(", ")
+    subjectsText(subjects)
   );
 
   await writeAuditLog(
@@ -385,4 +402,5 @@ const adminAcceptEnrolment = onCall(
 module.exports = {
   acceptEnrolmentImpl,
   adminAcceptEnrolment,
+  subjectsText,
 };

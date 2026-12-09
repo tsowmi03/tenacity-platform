@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { A, CAL, SUBJECTS, YEARS, byNewest, checkIn, classesOf, cls, enrolmentsOf, fullName, openedText, owing, rewardsOwed, slot, subjectText, termAmount, toCheckOn, tutorNames, tutorOf, useStore, wk } from "../store.jsx";
+import { A, CAL, SUBJECTS, YEARS, byNewest, checkIn, classesOf, cls, enrolmentsOf, fullName, openedText, owing, rewardsOwed, slot, subjectText, takesSubject, termAmount, toCheckOn, tutorNames, tutorOf, useStore, wk } from "../store.jsx";
 import { FamilyModal, InvoiceDrawer, InvoiceModal, LeaveModal, LinkParentModal, PickClassModal, StudentModal, TokensModal, useConfirm } from "../dialogs.jsx";
 import { Avatar, Btn, Empty, Icon, LinkBtn, Menu, Modal, Seg, Status, Tabs, money } from "../ui.jsx";
 
@@ -13,7 +13,7 @@ function StudentList() {
   const [subject, setSubject] = useState("All");
   const all = Object.values(s.students).sort((a, b) => a.first.localeCompare(b.first));
   const needle = q.trim().toLowerCase();
-  const list = all.filter((st) => (!year || (year === "none" ? classesOf(s, st.id).length === 0 : st.year === Number(year))) && (subject === "All" || st.subjects.includes(subject)) && (!needle || fullName(st).toLowerCase().includes(needle)));
+  const list = all.filter((st) => (!year || (year === "none" ? classesOf(s, st.id).length === 0 : st.year === Number(year))) && (subject === "All" || takesSubject(st.subjects, subject)) && (!needle || fullName(st).toLowerCase().includes(needle)));
   return (
     <>
       <div className="row wrap" style={{ marginBottom: 14 }}>

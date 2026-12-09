@@ -137,11 +137,11 @@ export function Tabs({ value, onChange, options }) {
 }
 
 // Pick any number from a short list, such as a student's subjects.
-export const Picks = ({ value, onChange, options }) => (
+export const Picks = ({ value, onChange, options, label = (o) => o }) => (
   <div className="row wrap">
     {options.map((o) => {
       const on = value.includes(o);
-      return <button key={o} type="button" aria-pressed={on} className={`btn sm ${on ? "primary" : ""}`} onClick={() => onChange(on ? value.filter((x) => x !== o) : [...value, o])}>{on && <Icon name="check" size={13} strokeWidth="3" />}{o}</button>;
+      return <button key={o} type="button" aria-pressed={on} className={`btn sm ${on ? "primary" : ""}`} onClick={() => onChange(on ? value.filter((x) => x !== o) : [...value, o])}>{on && <Icon name="check" size={13} strokeWidth="3" />}{label(o)}</button>;
     })}
   </div>
 );

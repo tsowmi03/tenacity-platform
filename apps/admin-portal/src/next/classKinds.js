@@ -18,6 +18,13 @@ export const COURSES = [
 const byCode = Object.fromEntries(COURSES.map((c) => [c.code, c]));
 const isExtension = (code) => /^ex[12]/.test(code);
 
+/** "Maths Advanced" for a course code, as a student's subject is shown. Anything else stays as it is. */
+export const courseChip = (code) => (byCode[code] ? byCode[code].chip : code);
+/** "Maths" for a course code, or null. */
+export const courseSubject = (code) => (byCode[code] ? byCode[code].subject : null);
+/** Every course a student in this year can take. */
+export const coursesForYear = (year) => COURSES.filter((c) => c.year === Number(year)).map((c) => c.code);
+
 /** "Year 11 Maths Advanced" */
 export const courseName = (code) => { const c = byCode[code]; return c ? `Year ${c.year} ${c.subject} ${c.level}` : code; };
 

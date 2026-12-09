@@ -44,3 +44,17 @@ describe("clock times", () => {
     expect([1, 1.5, 2, 1.25, 0.75].map(lengthText)).toEqual(["1 hour", "1½ hours", "2 hours", "1 hour 15 min", "45 min"]);
   });
 });
+
+describe("a Year 11 student's courses", () => {
+  it("names a course as a student's subject, and offers a year's courses", async () => {
+    const { subjectText, subjectsFor, takesSubject } = await import("./store.jsx");
+    expect(subjectText(["advmath11", "stdeng11"])).toBe("Maths Advanced and English Standard");
+    expect(subjectText(["Maths", "English"])).toBe("Maths and English");
+    expect(subjectText([])).toBe("No subject set");
+    expect(subjectsFor(8)).toEqual(["Maths", "English"]);
+    expect(subjectsFor("11")).toEqual(["stdmath11", "advmath11", "ex1math11", "stdeng11", "adveng11", "ex1eng11"]);
+    expect(takesSubject(["advmath11"], "Maths")).toBe(true);
+    expect(takesSubject(["advmath11"], "English")).toBe(false);
+    expect(takesSubject(["maths"], "Maths")).toBe(true);
+  });
+});
