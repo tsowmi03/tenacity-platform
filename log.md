@@ -309,7 +309,7 @@ omitted, and open follow-ups are tracked at the bottom.
 - The enrolment saves the course codes (for example `advmath11`), so after the admin accepts it the app shows the student the right classes.
 - The Year 11 interest form and its API are removed. `/year-11-interest` now opens registration at Year 11.
 - Every "coming 2027" or "register interest" line on the website is gone. The programs page shows Year 11 Standard and Advanced: 2 hours a week, $130 a session.
-- The admin portal names Year 11 courses ("Maths Advanced") instead of codes. Its student forms offer the Year 11 courses when the year is 11.
+- The admin portal names Year 11 courses ("Maths Advanced") instead of codes. Its student forms offer the Year 11 courses when the year is 11, and the backend now accepts course codes when a student is created or edited.
 - The parent's "enrolment accepted" email names Year 11 courses instead of codes.
 
 **Why:** Year 11 classes run now (Maths Tuesday, English Wednesday, 7 to 9pm), so families should enrol the same way as every other year.

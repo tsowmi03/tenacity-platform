@@ -7,8 +7,10 @@ const {
   assertArray,
   validateShape,
 } = require("../shared/validation");
+const { COURSE_CODES } = require("../shared/courses");
 
-const STUDENT_SUBJECTS = ["Maths", "English"];
+// Years 5 to 10 take Maths and English; a Year 11 or 12 student takes courses.
+const STUDENT_SUBJECTS = ["Maths", "English", ...COURSE_CODES];
 
 function assertStudentSubject(value, field) {
   return assertEnum(value, field, STUDENT_SUBJECTS);

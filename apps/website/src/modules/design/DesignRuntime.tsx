@@ -252,7 +252,7 @@ const setupDesignInteractions = (page: DesignRuntimePage) => {
     .forEach((link) => addListener(link, "click", () => closeMenu("link")));
 
   const heroGo = getEl<HTMLAnchorElement>("hero-go");
-  addListener(heroGo, "click", (event) => {
+  addListener(heroGo, "click", () => {
     const year = getEl<HTMLSelectElement>("hero-year")?.value;
     const subject = getEl<HTMLSelectElement>("hero-subject")?.value;
     trackBeacon("hero_finder_submitted", {
