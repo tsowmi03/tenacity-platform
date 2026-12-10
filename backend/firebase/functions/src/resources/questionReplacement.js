@@ -208,6 +208,7 @@ async function writeTextQuestion({ job, parsed, slot, why, brief, callAi, model,
   const ask = async (userMessage, responseSchema, stageLabel) => {
     try {
       const { parsed: out } = await callAi({
+        purpose: responseSchema === CHECK_SCHEMA ? "question.replace_check" : "question.replace_write",
         progressPhase: "diagrams",
         apiKey: null,
         model,

@@ -118,10 +118,10 @@ it("keeps a planned checkpoint across a provider change and does not cache inval
 
 it("logs correlated stage failures with redaction even when callers handle the exception", async () => {
   const h = harness();
-  await assert.rejects(resourceStage(h.job(), "build", async () => {
+  await require("./lenientLog").lenientLog(() => assert.rejects(resourceStage(h.job(), "build", async () => {
     resourceEvent(h.job(), "provider.completed", { responseId: "provider-1", inputTokens: 12, customPrompt: "private" });
     throw Object.assign(new Error("private content"), { code: "BUILD_FAILED" });
-  }));
+  })));
   const [start, provider, failure] = h.events;
   assert.equal(failure.event, "stage.failed");
   assert.equal(start.stageExecutionId, failure.stageExecutionId);

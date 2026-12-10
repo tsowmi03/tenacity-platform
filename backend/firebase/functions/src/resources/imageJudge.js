@@ -110,6 +110,7 @@ async function judgeStimulusImages({
     text: `Year level: ${year || "unspecified"}\nPurpose: ${purposeText}\nTask: ${task || "(none given)"}\n\nJudge all ${images.length} images.`,
   });
   const result = await callAi({
+    purpose: "image.judge",
     anthropicApiKey,
     model,
     maxTokens: 2000,

@@ -8,7 +8,7 @@ const hash = (value) => createHash("sha256").update(JSON.stringify(value)).diges
 // Named stages opt in with a version and the data they actually consume.
 // Bump the version when changing the meaning of a stage's instructions.
 // Request-based identities remain available for historical and unnamed stages.
-function checkpointFor({ bucket, job, stageId, request, contract }) {
+function checkpointFor({ bucket, job, stageId, request, contract, purpose = null }) {
   const legacyKey = hash(request);
   const base = `resources/checkpoints/${job.jobId}/`;
   const legacy = bucket.file(`${base}${legacyKey}.json`);
@@ -19,7 +19,7 @@ function checkpointFor({ bucket, job, stageId, request, contract }) {
     : legacyKey;
   const file = compatible ? bucket.file(`${base}${key}.json`) : legacy;
   const index = compatible ? bucket.file(`${base}stage-${hash(stageId)}.json`) : null;
-  const fields = { stageId: stageId || key, checkpointVersion: version };
+  const fields = { stageId: stageId || key, checkpointVersion: version, ...(purpose ? { purpose } : {}) };
   const event = (name, extra) => resourceEvent(job, name, { ...fields, ...extra });
 
   async function download(object, outcome) {

@@ -7,6 +7,8 @@
 
 const admin = require("firebase-admin");
 const logger = require("firebase-functions/logger");
+const { resourceEvent } = require("./resourceLog");
+const { failureFields } = require("./failureName");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const { onDocumentUpdated } = require("firebase-functions/v2/firestore");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
@@ -63,10 +65,12 @@ const deliverResourceOnChange = onDocumentUpdated(
     try {
       const deps = { db: admin.firestore(), storage: admin.storage(), send: sendEmail, jobId };
       const result = action === "deliver" ? await deliverOnComplete(deps) : await noticeOnFailure(deps);
-      logger.info("[deliverResourceOnChange]", { jobId, action, outcome: result.outcome });
+      // RES-162. In the job's own event stream, so its trace ends with the email.
+      resourceEvent({ jobId }, "delivery.resolved", { action, outcome: result.outcome }, result.outcome === "failed" ? "warn" : "info");
       return null;
     } catch (err) {
       // Never rethrown: a retried trigger must not send a second email.
+      resourceEvent({ jobId }, "delivery.failed", { action, ...failureFields(err) }, "error");
       logger.error("[deliverResourceOnChange] failed", { jobId, action, errorMessage: err?.message });
       return null;
     }

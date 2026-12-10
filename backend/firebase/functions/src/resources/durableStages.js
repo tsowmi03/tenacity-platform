@@ -128,7 +128,7 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
     return result;
   };
   const durableCall = async (request) => {
-    const { signal, apiKey, anthropicApiKey, openaiApiKey, stageLabel, stageId, splitAllowed, optionalReview, bestEffort, concurrent, validateStageResult, progressPhase, checkpointContract, stageTimeoutMs: _stageTimeoutMs, checkpointKey, ...sentRequest } = request;
+    const { signal, apiKey, anthropicApiKey, openaiApiKey, stageLabel, stageId, purpose, splitAllowed, optionalReview, bestEffort, concurrent, validateStageResult, progressPhase, checkpointContract, stageTimeoutMs: _stageTimeoutMs, checkpointKey, ...sentRequest } = request;
     // RES-161. A step that reads a printed PDF is saved under the booklet it
     // read, not the file: the same booklet printed again differs in its bytes
     // (Chromium numbers its images in a different order each time), and a
@@ -143,12 +143,15 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
     }
     // Versioned planned artifacts are reusable across providers. Legacy hashes stay exact.
     if (job.generationVersion === 1) { delete publicRequest.model; if (stageId) publicRequest.logicalStageId = stageId; }
-    const checkpoint = checkpointFor({ bucket: storage.bucket(), job, stageId, request: publicRequest, contract: checkpointContract });
+    // RES-162. What the call is for, in the log only: it is no part of the
+    // request, so naming a call never changes where its result is saved.
+    const named = purpose ? { purpose: String(purpose).slice(0, 60) } : {};
+    const checkpoint = checkpointFor({ bucket: storage.bucket(), job, stageId, request: publicRequest, contract: checkpointContract, purpose: named.purpose });
     const { key, legacyKey } = checkpoint;
     const cached = await checkpoint.read(validateStageResult, () => progress("Preserving saved generation progress"));
     if (cached) {
       completed += 1;
-      resourceEvent(job, "checkpoint.reused", { stageId: stageId || key, completedStages: completed });
+      resourceEvent(job, "checkpoint.reused", { stageId: stageId || key, ...named, completedStages: completed });
       return cached;
     }
     if (request.optionalReview && (job.optionalReviewFailures?.[key] || job.optionalReviewFailures?.[legacyKey])) {
@@ -156,7 +159,7 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
     }
     const optionalFailure = job.optionalStageFailures?.[key] || job.optionalStageFailures?.[legacyKey];
     if (bestEffort && bestEffortGivenUp(optionalFailure)) {
-      resourceEvent(job, "stage.skipped", { stageId: stageId || key, reason: "best_effort_failed_before" });
+      resourceEvent(job, "stage.skipped", { stageId: stageId || key, ...named, reason: "best_effort_failed_before" });
       throw bestEffortSkipped(optionalFailure.code);
     }
     // Concurrent stages (diagram fills run under Promise.all) reach here
@@ -185,7 +188,9 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
     if (recovery.split) throw controlError("RESOURCE_STAGE_SPLIT", "Continuing in smaller batches.");
     if (recovery.exhausted) throw planDeadEnd(stageId, recovery.lastCode) || controlError("RESOURCE_RECOVERY_EXHAUSTED", "This stage could not finish after bounded retries. Completed stages are retained; reduce the request before retrying.");
     if (INVOCATION_BUDGET_MS - (Date.now() - invocationStarted) < MIN_CALL_BUDGET_MS) throw controlError("RESOURCE_STAGE_YIELD", "Continuing in a fresh worker.");
-    const running = resourceStage(job, stageId || key, () => runFreshStage({ request, signal, stageLabel, checkpoint, key, legacyKey, recovery }), { model: recovery.fallback ? fallbackModel : request.model, batchIndex: /^(questions|solutions)\./.test(stageId || "") ? Number(stageId.split(".")[1]) : undefined });
+    const running = resourceStage(job, stageId || key, () => runFreshStage({ request, signal, stageLabel, checkpoint, key, legacyKey, recovery }), { model: recovery.fallback ? fallbackModel : request.model, batchIndex: /^(questions|solutions)\./.test(stageId || "") ? Number(stageId.split(".")[1]) : undefined,
+      // A step the booklet can do without: its failure is not the job's.
+      ...named, ...(bestEffort || optionalReview ? { optional: true } : {}) });
     if (!(concurrent && bestEffort)) inFlight = running;
     return running;
   };
@@ -221,7 +226,7 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
           controller.abort();
         }, budget);
       });
-      const { stageLabel: _label, stageId: _stageId, splitAllowed: _split, optionalReview: _optional, bestEffort: _bestEffort, concurrent: _concurrent, validateStageResult: validate, progressPhase: _phase, checkpointContract: _contract, stageTimeoutMs: _stageTimeout, checkpointKey: _checkpointKey, ...providerRequest } = request;
+      const { stageLabel: _label, stageId: _stageId, purpose: _purpose, splitAllowed: _split, optionalReview: _optional, bestEffort: _bestEffort, concurrent: _concurrent, validateStageResult: validate, progressPhase: _phase, checkpointContract: _contract, stageTimeoutMs: _stageTimeout, checkpointKey: _checkpointKey, ...providerRequest } = request;
       if (recovery.fallback && fallbackModel) providerRequest.model = fallbackModel;
       if (recovery.lastReason) providerRequest.userMessage += `\n\nThe prior response failed validation (${recovery.lastReason}). Correct that issue while preserving the original scope and requested limits.`;
       resourceEvent(job, "provider.started", { model: providerRequest.model, provider: providerForModel(providerRequest.model), timeoutMs: budget, remainingMs: INVOCATION_BUDGET_MS - (Date.now() - invocationStarted), retryCount: recovery.failures || 0 });
@@ -380,6 +385,7 @@ async function generateWorksheetBatches({ job, request, callAi, count }) {
     };
     const result = await callAi({
       ...request,
+      purpose: "questions.batch",
       maxTokens: Math.min(request.maxTokens, 16000),
       stageLabel: `Writing questions ${start}–${end} of ${count}`,
       validateStageResult,

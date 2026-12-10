@@ -165,6 +165,7 @@ async function callCuratorWithFallback({
   userMessage,
   responseSchema,
   callAi = callAiForResource,
+  purpose = "sourcing.plan",
   signal,
   safetyIdentifier,
   posthogProperties,
@@ -174,6 +175,7 @@ async function callCuratorWithFallback({
 }) {
   const invoke = async (targetModel) => {
     const result = await callAi({
+      purpose,
       anthropicApiKey: anthropicApiKey || apiKey,
       openaiApiKey,
       model: targetModel,
@@ -296,6 +298,7 @@ async function selectPublicDomainText({
     openaiApiKey,
     apiKey,
     model,
+    purpose: "sourcing.text_plan",
     systemPrompt: SELECTION_SYSTEM_PROMPT,
     userMessage,
     responseSchema: SELECTION_SCHEMA,
@@ -452,6 +455,7 @@ async function planStimulusSelections({
     openaiApiKey,
     apiKey,
     model,
+    purpose: "sourcing.stimulus_plan",
     systemPrompt: STIMULUS_PLAN_SYSTEM_PROMPT,
     userMessage,
     responseSchema: STIMULUS_PLAN_SCHEMA,

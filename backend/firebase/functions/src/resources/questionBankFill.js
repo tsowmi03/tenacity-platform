@@ -153,12 +153,16 @@ const CHECK_SCHEMA = {
 // `answered` is false when the solution finds the question itself broken
 // ("the conditions are inconsistent"). A second check once agreed with such a
 // verdict, and the broken question went into a booklet with it as its answer.
+// RES-162. What each bank call is for, in the log: a paper makes a hundred of
+// them, and without a name they are told apart only by a hash.
+const BANK_PURPOSES = new Map();
 const FINAL_ANSWER_SCHEMA = {
   type: "object",
   additionalProperties: false,
   required: ["answered", "answer"],
   properties: { answered: { type: "boolean" }, answer: { type: "string" } },
 };
+for (const [schema, purpose] of [[CHOOSE_SCHEMA, "bank.choose"], [CHECK_SCHEMA, "bank.check"], [FINAL_ANSWER_SCHEMA, "bank.answer_read"], [SAME_SCHEMA, "bank.compare"], [RESOLVE_SCHEMA, "bank.solve"], [WORKING_SCHEMA, "bank.working_check"], [FIT_SCHEMA, "bank.fit"]]) BANK_PURPOSES.set(schema, purpose);
 const FINAL_ANSWER_EFFORT = "low";
 
 // Where a node's questions sit, and how its answers are addressed. A topic
@@ -770,6 +774,7 @@ async function applyQuestionBank({
   // best effort: a failed one is recorded and the slot is drawn instead.
   const request = (userMessage, schema, effort, stageLabel) =>
     callAi({
+      purpose: BANK_PURPOSES.get(schema) || "bank.call",
       model: BANK_MODEL,
       anthropicApiKey,
       maxTokens: BANK_MAX_TOKENS,

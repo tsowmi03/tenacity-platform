@@ -25,6 +25,7 @@
  */
 
 const logger = require("firebase-functions/logger");
+const { resourceEvent } = require("./resourceLog");
 
 const { DIAGRAM_REGISTRY } = require("./diagramRegistry");
 const {
@@ -311,6 +312,7 @@ async function requestRepairedDiagram({
 }) {
   const schema = buildDiagramRepairSchema(type);
   const { parsed } = await callAi({
+    purpose: "diagram.repair",
     model,
     maxTokens: DIAGRAM_REPAIR_MAX_TOKENS,
     effort: DIAGRAM_REPAIR_EFFORT,
@@ -348,6 +350,7 @@ async function requestRepairedDiagram({
 
 async function judgeDiagram({ job, type, spec, question, marks, callAi, model, signal }) {
   const { parsed } = await callAi({
+    purpose: "diagram.judge",
     model,
     maxTokens: DIAGRAM_REPAIR_MAX_TOKENS,
     effort: DIAGRAM_REPAIR_EFFORT,
@@ -603,7 +606,7 @@ async function repairDiagrams({
       trail: [],
     });
     changed = true;
-    logger.warn("[resource] required diagram missing", { jobId: job?.jobId, diagramLabel: missing.label, diagramType: missing.diagramType });
+    resourceEvent(job, "diagrams.required_missing", { stageId: "diagrams.validate_repair", diagramLabel: missing.label, diagramType: missing.diagramType, recoveryDecision: "omit_required" }, "warn");
   }
 
   if (!owners.length) return { changed, warnings, omissions, summary };
@@ -625,9 +628,14 @@ async function repairDiagrams({
         if (!png) return;
         const seen = await look({ png, question: entry.question, marks: entry.marks });
         summary.looked += 1;
-        if (seen && seen.agrees === false) disagreed.set(entry, seen);
+        if (seen && seen.agrees === false) {
+          disagreed.set(entry, seen);
+          resourceEvent(job, "diagrams.look_disagreed", { stageId: "diagrams.validate_repair", diagramLabel: entry.label, diagramType: String(entry.owner.diagram?.type || "unknown"), reason: (seen.problems || []).slice(0, 6).map(String), recoveryDecision: "repair" }, "warn");
+        }
       } catch (err) {
         if (stopsJob(err)) throw err;
+        // A look that could not be had keeps the diagram: say so, once each.
+        resourceEvent(job, "diagrams.look_unavailable", { stageId: "diagrams.validate_repair", diagramLabel: entry.label, errorCode: String(err?.code || err?.name || "LOOK_FAILED").slice(0, 60), recoveryDecision: "keep_diagram" }, "warn");
       }
     }));
     summary.disagreed = disagreed.size;
@@ -650,7 +658,7 @@ async function repairDiagrams({
     if (fixes.length) {
       changed = true;
       summary.normalised = (summary.normalised || 0) + 1;
-      logger.info("[resource] diagram normalised", { jobId: job?.jobId, diagramLabel: entry.label, diagramType, fixes: fixes.slice(0, 8) });
+      resourceEvent(job, "diagrams.normalised", { stageId: "diagrams.validate_repair", diagramLabel: entry.label, diagramType, fixedCount: fixes.length, fixes: fixes.slice(0, 8).map(String) });
     }
 
     try {
@@ -667,6 +675,9 @@ async function repairDiagrams({
       const attemptLog = [];
       const record = (row) => {
         attemptLog.push(row);
+        // The event carries the code; the line under it keeps the validator's
+        // or the judge's own sentence, which can quote the question.
+        resourceEvent(job, "diagrams.repair_attempt", { stageId: "diagrams.validate_repair", diagramLabel: entry.label, diagramType, required: entry.required === true, attempt: row.attempt, outcome: row.outcome, reason: row.reasonCode || undefined, model: row.model || model || undefined }, ["accepted", "detected"].includes(row.outcome) ? "info" : "warn");
         logger.info("[resource] diagram repair attempt", {
           jobId: job?.jobId,
           diagramLabel: entry.label,
@@ -720,6 +731,7 @@ async function repairDiagrams({
       });
 
       const outcome = applyRepairOutcome({ entry, diagramType, result, warnings, omissions, summary });
+      resourceEvent(job, "diagrams.repair_resolved", { stageId: "diagrams.validate_repair", diagramLabel: entry.label, diagramType, required: entry.required === true, outcome: outcome.outcome, attempt: result.attempts }, outcome.outcome === OUTCOME.OMITTED ? "warn" : "info");
       if (outcome.outcome === OUTCOME.OMITTED && entry.required) {
         logger.warn("[resource] required diagram left out", {
           jobId: job?.jobId,
@@ -742,16 +754,7 @@ async function repairDiagrams({
   }
 
   if (summary.attempted) {
-    logger.info("[resource] diagram repair pass", {
-      jobId: job?.jobId,
-      checked: summary.checked,
-      attempted: summary.attempted,
-      repaired: summary.repaired,
-      omitted: summary.omitted,
-      calls: summary.calls,
-      model: model || null,
-      provider,
-    });
+    resourceEvent(job, "diagrams.repair_pass", { stageId: "diagrams.validate_repair", diagramCount: summary.checked, issueCount: summary.attempted, fixedCount: summary.repaired, droppedCount: summary.omitted, providerCallCount: summary.calls, model: model || undefined, provider: provider || undefined });
   }
 
   return { changed, warnings, omissions, summary };
@@ -829,7 +832,10 @@ async function redrawDiagrams({
       budget,
       verify,
       judge: judged,
-      record: (row) => logger.info("[resource] diagram redraw attempt", { jobId: job?.jobId, diagramLabel: entry.label, diagramType: String(entry.owner.diagram?.type || "unknown"), ...row }),
+      record: (row) => {
+        resourceEvent(job, "diagrams.redraw_attempt", { stageId: "editor.redraw", diagramLabel: entry.label, diagramType: String(entry.owner.diagram?.type || "unknown"), attempt: row.attempt, outcome: row.outcome, reason: row.reasonCode || undefined }, row.outcome === "accepted" ? "info" : "warn");
+        logger.info("[resource] diagram redraw attempt", { jobId: job?.jobId, diagramLabel: entry.label, diagramType: String(entry.owner.diagram?.type || "unknown"), ...row });
+      },
     });
     if (result.spec) {
       entry.owner.diagram = result.spec;

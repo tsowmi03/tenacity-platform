@@ -10,7 +10,7 @@ const logger = require("firebase-functions/logger");
 const admin = require("firebase-admin");
 
 const { createDurableCaller, assertRequestSize, generateWorksheetBatches, WORKSHEET_BATCH_SIZE, MAX_RECOVERIES, controlError } = require("./durableStages");
-const { resourceEvent, resourceStage, terminalFields, timestampMs } = require("./resourceLog");
+const { resourceEvent, resourceNote, resourceStage, terminalFields, timestampMs } = require("./resourceLog");
 const { canKeepDraftAfterReview, longWorkRequested, requestedMinutes, unavailableReviewWarning, ONE_CALL_MAX_WORK_MINUTES } = require("./contentVerification");
 const { canWriteInSections, generateSectionedResource, longRequestReason, usesSectionedGeneration, writeBookletAssessment, writtenInSections } = require("./sectionedGeneration");
 const { generatePlannedResource, usesPlannedGeneration } = require("./plannedGeneration");
@@ -1070,7 +1070,7 @@ async function createResourceJobImpl({ payload, actor, deps }) {
   });
 
   await jobRef.set(doc);
-  resourceEvent(doc, "job.queued", { generationVersion: doc.generationVersion });
+  resourceEvent(doc, "job.queued", { generationVersion: doc.generationVersion, ...jobShape(doc) });
   return { jobId: jobRef.id };
 }
 
@@ -1382,7 +1382,7 @@ async function createResourceRevisionImpl({ payload, actor, deps }) {
   });
 
   await jobRef.set(doc);
-  resourceEvent(doc, "job.queued", { generationVersion: doc.generationVersion });
+  resourceEvent(doc, "job.queued", { generationVersion: doc.generationVersion, ...jobShape(doc) });
   return { jobId: jobRef.id };
 }
 
@@ -1659,28 +1659,28 @@ async function buildDocxWithDiagramReliability({
   const resource = cloneGeneratedResource(parsed);
   const shapeFixes = normaliseQuestionShape(resource, { subject: options?.subject });
   if (shapeFixes.placeholderOptions || shapeFixes.englishDiagramFlags) {
-    logger.info("Normalised question shape before build", shapeFixes);
+    resourceNote("document.shape_normalised", { fixedCount: (shapeFixes.placeholderOptions || 0) + (shapeFixes.englishDiagramFlags || 0), fixes: Object.entries(shapeFixes).filter(([, count]) => count).map(([name, count]) => `${name} ${count}`) });
   }
   // RES-114: notes about how the resource was made never reach the student.
   const notesRemoved = stripPipelineNotes(resource);
   if (notesRemoved.length) {
-    logger.info("Removed pipeline notes before build", { count: notesRemoved.length, notes: notesRemoved.slice(0, 5) });
+    resourceNote("document.notes_removed", { removed: notesRemoved.length });
   }
   // RES-151: a resource without marks doesn't print them in its wording either.
   if (options?.showMarks === false) {
     const marksRemoved = stripMarkAnnotations(resource);
-    if (marksRemoved.length) logger.info("Removed mark annotations from a resource without marks", { count: marksRemoved.length });
+    if (marksRemoved.length) resourceNote("document.marks_removed", { removed: marksRemoved.length });
   }
   // RES-115: a sketch question gets an empty number plane, never the answer.
   const sketchBlanked = blankSketchDiagrams(resource);
-  if (sketchBlanked.length) logger.info("Blanked graphs on sketch questions", { count: sketchBlanked.length, where: sketchBlanked.slice(0, 5) });
+  if (sketchBlanked.length) resourceNote("diagrams.sketch_blanked", { diagramCount: sketchBlanked.length, questions: sketchBlanked.slice(0, 20).map(String) });
   const warnings = [];
   // RES-129. The last line of defence: the diagram pass has already settled
   // these, so anything still marked as needing a diagram it does not have is
   // released here with a warning rather than refused by validation.
   for (const missing of releaseMissingRequiredDiagrams(resource)) {
     warnings.push(optionalDiagramOmittedWarning(missing));
-    logger.warn("Released a question marked as needing a diagram it does not have", { diagramLabel: missing.label });
+    resourceNote("diagrams.required_released", { diagramLabel: missing.label, reason: "required_without_diagram_at_build" }, "warn");
   }
   let mathRepairRounds = 0;
   let mathFieldsRepaired = 0;
@@ -1708,10 +1708,7 @@ async function buildDocxWithDiagramReliability({
       }
       if (mathIssues.length) warnings.push(mathFallbackWarning(mathIssues));
       if (mathFieldsRepaired) {
-        logger.info("Maths formatting repaired before completion", {
-          rounds: mathRepairRounds,
-          fields: mathFieldsRepaired,
-        });
+        resourceNote("math.repaired", { repairRound: mathRepairRounds, fixedCount: mathFieldsRepaired });
       }
       for (const outcome of fixedBy) onFixed?.(outcome);
       return { buffer, warnings, resource, replaced };
@@ -1731,7 +1728,7 @@ async function buildDocxWithDiagramReliability({
             // The repair is a second chance, not a new way to fail: a stop
             // signal goes on, anything else leaves the first failure standing.
             if (isCancellationError(fixError) || fixError?.resourceControl || fixError?.name === "AbortError") throw fixError;
-            logger.warn("The general repair could not run", { errorCode: fixError?.code || fixError?.name || "FIX_FAILED" });
+            resourceNote("document.fix_unavailable", { repairRound: fixRounds, ...failureFields(fixError), errorCode: fixError?.code || fixError?.name || "FIX_FAILED" }, "warn");
           }
           if (fixed?.changed) {
             fixedBy.push(fixed);
@@ -1748,7 +1745,6 @@ async function buildDocxWithDiagramReliability({
         if (!isolated) throw err;
         if (isolated.replaced) replaced.push(isolated.replaced);
         if (isolated.warning) warnings.push(isolated.warning);
-        logger.warn("One question failed the build and was isolated", { questionLabel: isolated.label, action: isolated.action, ...isolated.fields });
         onQuestionIsolated?.(isolated);
         // A question written afresh gets the maths repair afresh.
         if (err.code === "RESOURCE_MATH_UNRESOLVED") mathRepairRounds = 0;
@@ -1763,7 +1759,7 @@ async function buildDocxWithDiagramReliability({
           `The diagram for ${err.diagramLabel || "a question"} failed, but could not be omitted safely`
         );
       }
-      if (err.diagramRequired !== false) logger.warn("Required diagram left out at build", { diagramLabel: err.diagramLabel || null, diagramType: err.diagramType || null, detail: errorMessage(err).slice(0, 300) });
+      resourceNote("diagrams.omitted_at_build", { diagramLabel: err.diagramLabel || undefined, diagramType: err.diagramType || undefined, required: err.diagramRequired !== false, ...failureFields(err) }, err.diagramRequired !== false ? "warn" : "info");
       warnings.push(diagramWarning(err));
       if (warnings.length >= 50) {
         throw new Error("Too many diagram failures to build this resource safely");
@@ -2037,6 +2033,7 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
       }));
       previewPath = pdfPath;
     } catch (err) {
+      resourceEvent(job, "preview.upload_failed", { ...failureFields(err), recoveryDecision: "convert_later" }, "warn");
       logger.warn("[saveGeneratedResource] preview upload failed; the trigger will convert later", { jobId: job.jobId, errorMessage: err?.message });
     }
   }
@@ -2448,6 +2445,7 @@ async function generateResourcePreviewLogged({ job, db, storage, pdfConverter })
       return true;
     });
   } catch (err) {
+    resourceEvent(job, "preview.attach_failed", failureFields(err), "warn");
     logger.warn("[generateResourcePreview] failed to attach preview", {
       jobId: job.jobId,
       errorMessage: err?.message,
@@ -2615,7 +2613,6 @@ function applyEnglishIntegrity(job, parsed) {
     if (unused.removed.length) {
       changed = true;
       resourceEvent(job, "stimulus.unused_removed", { removed: unused.removed.length, renumbered: Boolean(unused.renumbered) });
-      logger.info("[resource] removed unused stimulus texts", { jobId: job.jobId, removed: unused.removed });
     }
   }
   return changed;
@@ -3184,6 +3181,7 @@ async function generateSplitResource({
     });
 
   const { parsed: content } = await callAi({
+    purpose: "split.content",
     apiKey,
     model,
     maxTokens,
@@ -3199,6 +3197,7 @@ async function generateSplitResource({
   let assessment;
   try {
     ({ parsed: assessment } = await callAi({
+      purpose: "split.assessment",
       apiKey,
       model,
       maxTokens,
@@ -3337,6 +3336,51 @@ function fillFailureEndsJob(err) {
   return Boolean(err?.resourceControl) && err.code !== "RESOURCE_RECOVERY_EXHAUSTED" && err.code !== "RESOURCE_STAGE_TIMEOUT";
 }
 
+/**
+ * RES-162. What the English bank gave each reading text and image the plan
+ * asked for, and why each of the others went to another source.
+ */
+function logStimulusBank(job, usage) {
+  const used = usage?.used || [];
+  const fallbacks = usage?.fallbacks || [];
+  if (!used.length && !fallbacks.length) return;
+  const reasons = {};
+  for (const entry of fallbacks) reasons[String(entry.reason || "unknown").slice(0, 60)] = (reasons[String(entry.reason || "unknown").slice(0, 60)] || 0) + 1;
+  resourceEvent(job, "sourcing.bank_resolved", {
+    stageId: "sourcing.bank", fromBankCount: used.length, fallbackCount: fallbacks.length,
+    reason: Object.entries(reasons).map(([name, count]) => `${name} ${count}`).join(", ") || undefined,
+  });
+  for (const entry of fallbacks.slice(0, 20)) {
+    resourceEvent(job, "sourcing.bank_fallback", { stageId: "sourcing.bank", sourceKind: entry.kind, slot: entry.slot, reason: [String(entry.reason || "unknown").slice(0, 60), ...(entry.problems || [])].join(": "), recoveryDecision: "next_source" }, "warn");
+  }
+}
+
+/**
+ * RES-162. What the question bank did for each question that needed a
+ * diagram: which took a textbook one, and why each of the others is drawn.
+ * It was on the job record and nowhere in the log.
+ */
+function logBankFill(job, bank) {
+  const used = bank?.used || [];
+  const skipped = bank?.skipped || [];
+  if (!used.length && !skipped.length) return;
+  const label = (entry) => `Q${entry.questionNumber}${entry.partLabel ? `(${entry.partLabel})` : ""}`;
+  // A reason can carry an exception's message after a colon; the code before it is enough.
+  const code = (entry) => String(entry.reason || "unknown").split(":")[0].slice(0, 60);
+  const reasons = {};
+  for (const entry of skipped) reasons[code(entry)] = (reasons[code(entry)] || 0) + 1;
+  resourceEvent(job, "bank.fill_resolved", {
+    stageId: "bank.fill", outcome: bank.mode, diagramCount: used.length + skipped.length, fromBankCount: used.length, drawnCount: skipped.length,
+    reason: Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([name, count]) => `${name} ${count}`).join(", ") || undefined,
+  });
+  for (const entry of skipped.slice(0, 60)) {
+    resourceEvent(job, "bank.slot_drawn", { stageId: "bank.fill", questionLabel: label(entry), diagramType: entry.diagramType || entry.type, reason: code(entry), attempt: entry.looks });
+  }
+  for (const entry of used.slice(0, 60)) {
+    resourceEvent(job, "bank.slot_filled", { stageId: "bank.fill", questionLabel: label(entry), diagramType: entry.diagramType || entry.type, outcome: entry.match === "type" ? "matched_by_type" : "matched_by_skill", attempt: entry.looks });
+  }
+}
+
 async function fillDiagramsLogged({ job, parsed, callAi, apiKey, model, signal, onlyMissing = false }) {
   const targets = collectDiagramTargets(parsed);
   // A revision returns the diagrams it kept; only a question that names a type
@@ -3367,6 +3411,7 @@ async function fillDiagramsLogged({ job, parsed, callAi, apiKey, model, signal, 
     const schema = buildDiagramFillSchema(type);
     const optionalGroup = group.every((target) => target.diagramRequired === false);
     const request = {
+      purpose: "diagram.fill",
       progressPhase: "diagrams",
       apiKey,
       model,
@@ -3422,13 +3467,7 @@ async function fillDiagramsLogged({ job, parsed, callAi, apiKey, model, signal, 
       // group's timeout is retried by the stage runner first, and reaches here
       // as RESOURCE_RECOVERY_EXHAUSTED once those retries are spent.
       if (fillFailureEndsJob(err) || (!optionalGroup && err?.code === "RESOURCE_STAGE_TIMEOUT")) throw err;
-      logger.warn("[resource] diagram fill failed", {
-        jobId: job.jobId,
-        diagramType: type,
-        count: group.length,
-        required: !optionalGroup,
-        reasonCode: classifyResourceFailure(err).reasonCode,
-      });
+      resourceEvent(job, "diagrams.fill_failed", { stageId: "diagrams.fill", diagramType: type, diagramCount: group.length, required: !optionalGroup, ...failureFields(err), recoveryDecision: "omit" }, "warn");
       const detail = err?.code === "RESOURCE_OPTIONAL_SKIPPED"
         ? "the diagram could not be generated earlier in this run"
         : "the diagram could not be generated";
@@ -3475,7 +3514,7 @@ async function fillMissingDiagrams({ job, parsed, callAi, model, signal }) {
   } catch (err) {
     if (isCancellationError(err) || err?.resourceControl) throw err;
     // The diagram pass releases what is still missing and warns about it.
-    logger.warn("[resource] missing diagrams could not be drawn", { jobId: job.jobId, count: missing.length, error: errorMessage(err).slice(0, 300) });
+    resourceEvent(job, "diagrams.missing_not_drawn", { diagramCount: missing.length, ...failureFields(err), recoveryDecision: "release_with_warning" }, "warn");
     return [];
   }
 }
@@ -3674,13 +3713,10 @@ async function runGenerationPipelineLogged(job, deps) {
       bank: stimulusBank,
     });
     if (passageSourcing.used) {
-      logger.info("[resource] sourced public-domain passage", {
-        jobId: job.jobId,
-        source: passageSourcing.sourced.source,
-        sourceUrl: passageSourcing.sourced.sourceUrl,
-        wordCount: passageSourcing.sourced.wordCount,
-      });
+      resourceEvent(job, "sourcing.passage_sourced", { stageId: "sourcing.passage", source: String(passageSourcing.sourced.source || "").slice(0, 80), wordCount: passageSourcing.sourced.wordCount });
     } else if (passageSourcing.warning) {
+      // The warning is the tutor's sentence, which names the text they asked for.
+      resourceEvent(job, "sourcing.passage_unavailable", { stageId: "sourcing.passage", reason: passageSourcing.reasonCode || "no_verified_source", recoveryDecision: "write_original" }, "warn");
       logger.warn("[resource] public-domain sourcing skipped", {
         jobId: job.jobId,
         warning: passageSourcing.warning,
@@ -3701,16 +3737,13 @@ async function runGenerationPipelineLogged(job, deps) {
       bank: stimulusBank,
     });
     if (stimulusSourcing.used) {
-      logger.info("[resource] sourced public-domain stimulus", {
-        jobId: job.jobId,
-        texts: stimulusSourcing.texts.length,
-        images: stimulusSourcing.visuals.length,
-        regionFallbacks: stimulusSourcing.visuals.filter((v) => v?.regionFallbackUsed).length,
-        imagesJudged: stimulusSourcing.visuals.filter((v) => v?.judged).length,
+      resourceEvent(job, "sourcing.stimulus_sourced", {
+        stageId: "sourcing.stimulus", added: stimulusSourcing.texts.length, diagramCount: stimulusSourcing.visuals.length,
+        fallbackCount: stimulusSourcing.visuals.filter((v) => v?.regionFallbackUsed).length,
+        fromBankCount: [...stimulusSourcing.texts, ...stimulusSourcing.visuals].filter((entry) => entry?.bank || entry?.fromBank || entry?.bankId).length,
       });
-    } else if (stimulusSourcing.skipped) {
-      logger.info("[resource] stimulus not needed for this resource", { jobId: job.jobId });
     } else if (stimulusSourcing.warning) {
+      resourceEvent(job, "sourcing.stimulus_unavailable", { stageId: "sourcing.stimulus", reason: stimulusSourcing.reasonCode || "no_verified_source", recoveryDecision: "write_original" }, "warn");
       logger.warn("[resource] stimulus sourcing skipped", {
         jobId: job.jobId,
         warning: stimulusSourcing.warning,
@@ -3719,6 +3752,7 @@ async function runGenerationPipelineLogged(job, deps) {
     throwIfCancelled(deps);
   }
 
+  logStimulusBank(job, passageSourcing?.bankUsage || stimulusSourcing?.bankUsage);
   resourceEvent(job, "sourcing.resolved", { outcome: passageSourcing.used || stimulusSourcing.used ? "sourced" : "skipped", reason: passageSourcing.used || stimulusSourcing.used ? "verified_sources" : "not_applicable_or_unavailable" });
   if (!passageSourcing.used) resourceEvent(job, "stage.skipped", { stageId: "sourcing.passage", reason: passageSourcing.warning ? "source_unavailable" : "not_required" });
   if (!stimulusSourcing.used) resourceEvent(job, "stage.skipped", { stageId: "sourcing.stimulus", reason: stimulusSourcing.warning ? "source_unavailable" : "not_required" });
@@ -3841,6 +3875,7 @@ async function runGenerationPipelineLogged(job, deps) {
         });
       }
       return await trackedCallAi({
+        purpose: "generation.write",
         progressPhase: "write",
         model: generationModel,
         maxTokens,
@@ -3897,8 +3932,9 @@ async function runGenerationPipelineLogged(job, deps) {
     });
   } catch (err) {
     if (isCancellationError(err) || err?.resourceControl) throw err;
-    logger.warn("[resource] question bank skipped", { jobId: job.jobId, error: errorMessage(err).slice(0, 300) });
+    resourceEvent(job, "bank.fill_failed", { stageId: "bank.fill", ...failureFields(err), recoveryDecision: "draw_all" }, "warn");
   }
+  logBankFill(job, questionBank);
   if (questionBank.used?.length) raw = JSON.stringify(parsed, withoutSourceImageBytes, 2);
   // Keyed by what the row answers rather than by object, so the set survives
   // the draft fallback below swapping in a copy of the document.
@@ -3929,11 +3965,10 @@ async function runGenerationPipelineLogged(job, deps) {
     resourceEvent(job, "review.draft_retained", { stageId: "diagrams.fill", outcome: "draft", recoveryDecision: "keep_draft" }, "warn");
   }
   if (diagramFill.requested) {
-    logger.info("[resource] diagrams filled", {
-      jobId: job.jobId,
-      requested: diagramFill.requested,
-      filled: diagramFill.filled,
-    });
+    resourceEvent(job, "diagrams.filled", { stageId: "diagrams.fill", diagramCount: diagramFill.requested, diagramsDone: diagramFill.filled, droppedCount: (diagramFill.omitted || []).length });
+    for (const entry of (diagramFill.omitted || []).slice(0, 30)) {
+      resourceEvent(job, "diagrams.fill_omitted", { stageId: "diagrams.fill", diagramLabel: entry.label, diagramType: entry.diagramType, required: entry.required === true, reason: String(entry.detail || "").slice(0, 120) }, "warn");
+    }
     // The generation response described diagrams by name only. What is stored —
     // and what a repair attempt would re-read — has to be the document that
     // actually has them.
@@ -4167,6 +4202,7 @@ Return ONLY corrections, as valid JSON, for the entries you actually changed:
   try {
     const model = modelForResourceJob(job);
     const { parsed: verifiedParsed } = await callAi({
+      purpose: "answers.verify",
       optionalReview: usesPlannedGeneration(job),
       apiKey,
       model,
@@ -4207,10 +4243,7 @@ Return ONLY corrections, as valid JSON, for the entries you actually changed:
       applied += 1;
     }
 
-    logger.info("Answer verification pass completed", {
-      questionCount: rows.length,
-      corrected: applied,
-    });
+    resourceEvent(job, "answers.verified", { stageId: "answers.verify", questionCount: rows.length, fixedCount: applied });
 
     return { ...parsed, answers: verifiedAnswers };
   } catch (err) {
@@ -4321,6 +4354,7 @@ async function runRepairPipelineLogged(job, deps) {
   const usageByProvider = {};
   const trackedCallAi = createTrackedAiCaller({ job, deps, callAi, usageByProvider });
   const { parsed, raw } = await trackedCallAi({
+    purpose: "document.repair",
     model: repairModel,
     maxTokens: maxTokensForResourceJob(job),
     effort: RESOURCE_GENERATION_EFFORT,
@@ -4637,6 +4671,7 @@ async function runRevisionPipelineLogged(job, deps) {
   throwIfCancelled(deps);
 
   const { parsed, raw } = await trackedCallAi({
+    purpose: "revision.write",
     model: revisionModel,
     maxTokens: maxTokensForResourceJob(job),
     effort: RESOURCE_GENERATION_EFFORT,
@@ -4913,13 +4948,30 @@ async function queueResourceFallback({ db, storage, job, err, clock }) {
   });
 }
 
+/** What kind of request a job is. None of it is content or a name. */
+function jobShape(job) {
+  return {
+    subject: job?.subject, year: job?.year === undefined || job?.year === null ? undefined : String(job.year), resourceType: job?.resourceType, answerMode: job?.answerMode,
+    revision: Boolean(String(job?.revisionInstruction || "").trim()) || undefined,
+  };
+}
+
 async function emitResourceTerminal({ db, job, outcome, errorCode, failure = null, clock }) {
   let current = job;
   try { const snap = await db.collection("resourceJobs").doc(job.jobId).get(); if (snap.exists) current = snap.data(); }
   catch { resourceEvent(job, "summary.unavailable", { reason: "job_read_failed" }, "warn"); }
   // RES-134. A failed job says what failed, where, and on which question:
   // `failure` is the code, the safe reason and the stage, none of it content.
-  resourceEvent(job, `job.${outcome === "complete" ? "completed" : outcome}`, { ...terminalFields(current, outcome, clock ? clock() : new Date()), ...(failure || {}), errorCode, reviewStatus: current.reviewStatus || "not_requested", warningCount: current.warnings?.length || 0 }, outcome === "failed" ? "error" : "info");
+  resourceEvent(job, `job.${outcome === "complete" ? "completed" : outcome}`, {
+    ...terminalFields(current, outcome, clock ? clock() : new Date()), ...jobShape(current), ...(failure || {}), errorCode,
+    reviewStatus: current.reviewStatus || "not_requested", warningCount: current.warnings?.length || 0,
+    // RES-162. What the booklet cost along the way, so a search of final
+    // events finds the jobs that lost questions or diagrams without opening each.
+    warningCodes: [...new Set((current.warnings || []).map((warning) => String(warning?.code || "UNCODED").slice(0, 40)))].slice(0, 12),
+    replacedCount: current.replacedQuestions?.length || 0, droppedCount: current.omittedDiagrams?.length || 0,
+    fromBankCount: current.questionBankUsage?.used?.length || 0,
+    editorOutcome: current.visualCheck?.editor?.outcome,
+  }, outcome === "failed" ? "error" : "info");
   if (outcome === "complete") await recordResourceTiming({ db, job: current });
 }
 

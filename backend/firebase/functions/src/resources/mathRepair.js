@@ -134,6 +134,7 @@ async function repairMathFallbacks({ resource, issues, callAi, model, round, att
     return `${index + 1}.${where ? ` (${where})` : ""} could not typeset: ${failing}\n${JSON.stringify(field.text)}`;
   }).join("\n\n");
   const { parsed } = await callAi({
+    purpose: "math.repair",
     model,
     maxTokens: MATH_REPAIR_MAX_TOKENS,
     effort: MATH_REPAIR_EFFORT,
@@ -298,6 +299,7 @@ async function repairPrintFaults({ resource, faults, callAi, model, round, attem
     return `${index + 1}. ${printed}\n${JSON.stringify(field.text)}`;
   }).join("\n\n");
   const { parsed } = await callAi({
+    purpose: "print.code_repair",
     model,
     maxTokens: MATH_REPAIR_MAX_TOKENS,
     effort: MATH_REPAIR_EFFORT,
