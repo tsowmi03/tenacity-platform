@@ -52,7 +52,7 @@ const {
   isCancellationError,
   throwIfCancelled,
 } = require("./cancellation");
-const { diagramOwnerLabel, questionTextFor, releaseMissingRequiredDiagrams, repairDiagrams, withDiagramBrief } = require("./diagramRepair");
+const { diagramOwnerLabel, questionTextFor, redrawDiagrams, releaseMissingRequiredDiagrams, repairDiagrams, withDiagramBrief } = require("./diagramRepair");
 const { normaliseDiagramSpec } = require("./diagramNormalise");
 const { createProviderBudget, queuePolicy } = require("./providerBudget");
 const { QUESTION_BANK_MODES, applyQuestionBank, questionBankModeFor } = require("./questionBankFill");
@@ -72,8 +72,9 @@ const {
   sourceVisualStimulus,
 } = require("./sourcedText");
 const { createPdfPreviewConverter } = require("./pdfPreview");
-const { EDITOR_MODES, MAX_EDITOR_STARTS, bookletEditorModel, contentKey, editBooklet, editorStore, editorSummary, editorWarnings, readBooklet } = require("./bookletEditor");
-const { stablePdf } = require("./print/stablePdf");
+const { EDITOR_MODES, MAX_EDITOR_STARTS, bookletEditorModel, contentKey, editBooklet, editorStore, editorSummary, editorWarnings, readBooklet, repairNotes } = require("./bookletEditor");
+const { lookAtDiagram } = require("./diagramLook");
+const { readStimulusFit } = require("./stimulusFit");
 const { blockingFaults, faultKey, findLayoutFaults, layoutWarnings, mergeFaults, parseQuestionRef, planLayoutFixes, resolveQuestion, visualCheckModel } = require("./visualCheck");
 const { ENGINES: PRINT_ENGINES, printResourcePdf } = require("./print/printPdf");
 const { scanRawMarkup } = require("./print/rawScan");
@@ -158,6 +159,10 @@ const aiFixerEnabled = defineBoolean("RESOURCE_AI_FIXER_ENABLED", { default: tru
 // "repair" (read, put right what it finds, read again), "read" (findings
 // become tutor warnings and nothing is changed) or "off".
 const bookletEditorMode = defineString("RESOURCE_BOOKLET_EDITOR", { default: "repair" });
+// RES-159. A look at each drawn diagram beside its question before the build.
+const diagramLookEnabled = defineBoolean("RESOURCE_DIAGRAM_LOOK", { default: true });
+// RES-159. A second read of a reading text the bank's pick chose.
+const stimulusCheckEnabled = defineBoolean("RESOURCE_STIMULUS_CHECK", { default: true });
 // Feature flag (default ON): source a verified public-domain passage for English
 // passage-based resources instead of letting the model invent the text. See
 // sourcedText.js. The default lives in code so it survives every deploy; set
@@ -1959,8 +1964,25 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
     ? {
       repair: editorMode === "repair" && !String(job.revisionInstruction || "").trim(),
       store: editorStore({ bucket: storage.bucket(), jobId: job.jobId }),
-      read: (pdf) => readBooklet({ pdfBuffer: pdf, job, callAi, model: editorModel, signal }),
-      fix: (args) => fixWith("editor.fix", args),
+      read: (pdf, resource) => readBooklet({ pdfBuffer: pdf, job, callAi, model: editorModel, signal, sameAs: resource ? contentKey(resource, job) : null }),
+      // A drawn diagram the editor faults is drawn again, and looked at
+      // beside its question, before anything else is tried: the general
+      // repair cannot see a diagram and can only leave one out. What the
+      // redraw cannot better goes to that repair with the other notes.
+      fix: (args) => repairNotes({
+        args,
+        fix: (rest) => fixWith("editor.fix", rest),
+        redraw: ({ resource, notes, round }) => resourceStage(job, "editor.redraw", async () => {
+          // Side by side and optional: one worker sees a redraw through.
+          const beside = (request) => callAi({ ...request, bestEffort: true, concurrent: true, progressPhase: "finish" });
+          const result = await redrawDiagrams({
+            job, parsed: resource, notes, callAi: beside, model, signal,
+            look: ({ png, question, marks }) => lookAtDiagram({ job, png, question, marks, callAi, model: editorModel, signal }),
+          });
+          resourceEvent(job, "editor.redraw", { repairRound: round, diagramCount: notes.length, fixedCount: result.redrawn.length, outcome: result.changed ? "changed" : "unchanged" });
+          return result;
+        }),
+      }),
       // What a rebuild told the tutor is forgotten when its booklet is discarded.
       mark: () => {
         const replaced = isolated.replaced.length;
@@ -2069,15 +2091,6 @@ function mergeWarnings(earlier = [], later = []) {
   });
 }
 
-/** When the job was made, as a Date; null when it does not say. */
-function jobCreatedDate(job) {
-  const at = job?.createdAt;
-  if (at instanceof Date) return at;
-  if (typeof at?.toDate === "function") return at.toDate();
-  if (typeof at === "string" || typeof at === "number") { const date = new Date(at); return Number.isNaN(date.getTime()) ? null : date; }
-  return null;
-}
-
 /**
  * RES-158. The booklet editor's turn, on the booklet that passed the page
  * check. Returns that booklet or a repaired one that read better, with the
@@ -2111,7 +2124,7 @@ async function runBookletEditor({ job, editor, start, rebuild, convert, check, m
     edited = await editBooklet({
       start,
       repair: editor.repair,
-      read: (document, resource) => remembered("read", resource, () => resourceStage(job, "editor.read", () => editor.read(document))),
+      read: (document, resource) => remembered("read", resource, () => resourceStage(job, "editor.read", () => editor.read(document, resource))),
       fix: editor.fix,
       rebuild: (resource) => resourceStage(job, "editor.rebuild", () => rebuild(resource)),
       print: convert,
@@ -2182,9 +2195,7 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
       });
       print.engine = printed.engine;
       print.fallbackReason = printed.fallbackReason;
-      // RES-161. One booklet, one file: a later worker that prints it again
-      // finds the page check it was already given.
-      return stablePdf(printed.pdf, { date: jobCreatedDate(job) });
+      return printed.pdf;
     } catch (err) {
       if (mustPropagate(err)) throw err;
       resourceEvent(job, "visual.convert_failed", { errorCode: err?.code || "PREVIEW_CONVERSION" }, "warn");
@@ -2246,7 +2257,10 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
     let seen = [];
     if (lookAvailable) {
       try {
-        seen = await findLayoutFaults({ pdfBuffer: document, job, callAi, signal });
+        // RES-161. Saved under what was printed, not the file: a later
+        // worker prints the booklet again, and the same pages come back as
+        // different bytes.
+        seen = await findLayoutFaults({ pdfBuffer: document, job, callAi, signal, sameAs: resource ? `${contentKey(resource, job)}:${print.engine || ""}` : null });
         looked = true;
       } catch (err) {
         if (mustPropagate(err)) throw err;
@@ -3481,11 +3495,15 @@ async function runDiagramRepairPass(args) {
 
 async function runDiagramRepairPassLogged({ job, parsed, deps, callAi, model }) {
   const repair = deps?.repairDiagrams || repairDiagrams;
+  // RES-159. Each drawn diagram is looked at beside its question by the
+  // model that reads the finished booklet.
+  const lookModel = deps?.diagramLook === true && typeof callAi === "function" ? bookletEditorModel() : null;
   const result = await repair({
     job,
     parsed,
     callAi,
     model,
+    look: lookModel ? ({ png, question, marks }) => lookAtDiagram({ job, png, question, marks, callAi, model: lookModel, signal: deps?.signal }) : null,
     provider: providerForModel(model),
     // RES-129. Half of each diagram's attempts go to the other provider.
     backupModel: deps?.enableFailover === false ? null : backupModelFor(model),
@@ -3493,6 +3511,7 @@ async function runDiagramRepairPassLogged({ job, parsed, deps, callAi, model }) 
     isCancelled: deps?.isCancelled,
   });
   if (!result.summary?.checked) resourceEvent(job, "stage.skipped", { stageId: "diagrams.validate_repair", reason: "no_diagrams_to_check" });
+  if (result.summary?.looked) resourceEvent(job, "diagrams.looked", { diagramCount: result.summary.looked, issueCount: result.summary.disagreed || 0, fixedCount: result.summary.repaired || 0, droppedCount: result.summary.omitted || 0 });
   if (result.summary?.requiredOmitted) {
     resourceEvent(job, "diagrams.required_omitted", { diagramCount: result.summary.requiredOmitted, recoveryDecision: "omit_required" }, "warn");
   }
@@ -3633,6 +3652,15 @@ async function runGenerationPipelineLogged(job, deps) {
   const stimulusBank = {
     db: deps.questionBankDb || deps.db, bucket: storage?.bucket?.(), embed: deps.embedStimulus,
     providerBudget: deps.providerBudget,
+    // RES-159. A text the bank's pick chose is read in full against the
+    // request, by the model that reads the finished booklet.
+    secondReader: deps.stimulusCheck === true && bookletEditorModel()
+      ? async ({ slot, stimulus }) => {
+        const verdict = await readStimulusFit({ job, slot, stimulus, callAi: sourcingCallAi, model: bookletEditorModel(), signal: deps.signal, anthropicApiKey: deps.anthropicApiKey, openaiApiKey: deps.openaiApiKey });
+        resourceEvent(job, "sourcing.second_read", { stageId: "sourcing.bank.texts", outcome: verdict.fits ? "kept" : "turned_down", reason: verdict.fits ? undefined : (verdict.problems[0] || "unfit") }, verdict.fits ? "info" : "warn");
+        return verdict;
+      }
+      : null,
   };
   if (shouldSourcePassage({ job, enablePdTextSourcing, hasUploadedContent })) {
     passageSourcing = await maybeSourcePassage({
@@ -5788,6 +5816,8 @@ const processResourceJob = onDocumentCreated(
           enableFailover: llmFailoverEnabled.value(),
           enableAiFixer: aiFixerEnabled.value(),
           bookletEditor: bookletEditorMode.value(),
+          diagramLook: diagramLookEnabled.value(),
+          stimulusCheck: stimulusCheckEnabled.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
@@ -5821,6 +5851,8 @@ const processResourceFallback = onDocumentUpdated(
           enableFailover: llmFailoverEnabled.value(),
           enableAiFixer: aiFixerEnabled.value(),
           bookletEditor: bookletEditorMode.value(),
+          diagramLook: diagramLookEnabled.value(),
+          stimulusCheck: stimulusCheckEnabled.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
@@ -5917,6 +5949,8 @@ const retryResourceJob = onCall(
           enableFailover: llmFailoverEnabled.value(),
           enableAiFixer: aiFixerEnabled.value(),
           bookletEditor: bookletEditorMode.value(),
+          diagramLook: diagramLookEnabled.value(),
+          stimulusCheck: stimulusCheckEnabled.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },

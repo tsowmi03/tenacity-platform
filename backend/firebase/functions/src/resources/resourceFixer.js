@@ -238,8 +238,15 @@ function refusedPath(resource, err) {
  * it quotes. A failure that places nothing is shown the whole resource, cut
  * to size with the likeliest fields first.
  */
-function fixScope({ resource, err = null, faults = [], parseQuestionRef = null }) {
+function fixScope({ resource, err = null, faults = [], parseQuestionRef = null, preferWhole = false }) {
   const all = listFields(resource);
+  // RES-158. A reader's note often names one question for a fault that runs
+  // through the booklet ("every row of the guide prints its marks", filed
+  // under Question 1). A resource small enough to show whole is shown whole,
+  // so the repair can put the fault right everywhere it occurs.
+  if (preferWhole && all.reduce((size, field) => size + fieldLine(field).length + 1, 0) <= MAX_VIEW_CHARS) {
+    return { fields: all, placed: true, whole: true, partial: false, refused: null };
+  }
   const numbers = questionsNamed({ resource, err, faults, parseQuestionRef });
   const quoted = quotedBy({ err, faults });
   const refused = err ? refusedPath(resource, err) : [];
@@ -333,7 +340,9 @@ function buildRequest({ job, err, faults, notes = null, scope, round, attempt, h
   }
   lines.push(
     "",
-    scope.placed
+    scope.whole
+      ? "Every field of the resource follows (path = value). Change only the fields a note concerns; when a note describes a fault that recurs, put it right in every field that has it:"
+      : scope.placed
       ? `The fields the ${notes ? "notes concern" : "failure concerns"} (path = value):`
       : scope.partial
         ? `The ${notes ? "notes do" : "failure does"} not say where ${notes ? "they are" : "it is"}. Part of the resource follows, with the likeliest fields first (path = value):`
@@ -476,7 +485,7 @@ async function fixResource({
   // note places itself as a print fault does: by its question and its quote.
   const fromEditor = Array.isArray(notes) && notes.length > 0;
   if (fromEditor) { err = null; faults = notes.map((note) => ({ question: note.question, excerpt: note.quote })); allowLeaveOut = false; }
-  const scope = fixScope({ resource, err, faults, parseQuestionRef });
+  const scope = fixScope({ resource, err, faults, parseQuestionRef, preferWhole: fromEditor });
   if (!scope.fields.length) return result;
   const errorCode = fromEditor ? NOTES_CODE : err ? failureFields(err).errorCode : "RESOURCE_PRINT_CHECK_FAILED";
   const canReplace = typeof replaceQuestion === "function";

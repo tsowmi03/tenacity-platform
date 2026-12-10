@@ -12,8 +12,8 @@ const assert = require("node:assert/strict");
 
 const { runVisualCheck } = require("../../src/resources");
 const { controlError, createDurableCaller } = require("../../src/resources/durableStages");
+const { findLayoutFaults } = require("../../src/resources/visualCheck");
 const { houseRules, answerModeText } = require("../../src/resources/houseRules");
-const { stablePdf } = require("../../src/resources/print/stablePdf");
 const { NOTES_CODE, NOTES_SYSTEM_PROMPT, AUTO_REPAIRED, fixResource } = require("../../src/resources/resourceFixer");
 const { parseQuestionRef } = require("../../src/resources/visualCheck");
 const {
@@ -400,7 +400,7 @@ describe("after the page check", () => {
 describe("the repair, given the editor's notes", () => {
   const notes = [finding({ quote: "70", problem: "Co-interior angles add to 180, so z is 110.", fix: "Give 110 with the working." })];
 
-  it("is shown the notes and the question they name, and may write an answer again", async () => {
+  it("is shown the notes and the whole of a small booklet, and may write an answer again", async () => {
     const resource = worksheet();
     let sent;
     const outcome = await fixResource({
@@ -416,12 +416,24 @@ describe("the repair, given the editor's notes", () => {
     assert.match(sent.userMessage, /1\. Question 3, page 2 \(major, answer_wrong\): Co-interior angles add to 180/);
     assert.match(sent.userMessage, /The editor suggests: Give 110 with the working\./);
     assert.match(sent.userMessage, /answers\[2\]\.answer = "70"/);
-    assert.doesNotMatch(sent.userMessage, /answers\[0\]\.answer/);
+    // A note filed under one question may describe a fault that recurs.
+    assert.match(sent.userMessage, /Every field of the resource follows/);
+    assert.match(sent.userMessage, /answers\[0\]\.answer/);
     assert.match(resource.answers[2].answer, /110 degrees/);
     assert.equal(resource.questions.length, 3, "a note never leaves a question out");
     assert.equal(outcome.changed, 1);
     assert.deepEqual(outcome.revised, ["Question 3"]);
     assert.deepEqual(outcome.warnings.filter((warning) => warning.code === AUTO_REPAIRED), []);
+  });
+
+  it("is shown only the questions the notes name when the booklet is too long to show whole", async () => {
+    const resource = worksheet();
+    resource.questions[0].stem = `${resource.questions[0].stem} ${"A long passage of working. ".repeat(2600)}`;
+    let sent;
+    await fixResource({ resource, notes, job: JOB, model: "m", round: 1, parseQuestionRef, callAi: async (request) => { sent = request; return { parsed: { diagnosis: "", edits: [], replaceQuestions: [], removeDiagrams: [], leaveOutQuestions: [] } }; } });
+    assert.match(sent.userMessage, /The fields the notes concern/);
+    assert.match(sent.userMessage, /answers\[2\]\.answer = "70"/);
+    assert.doesNotMatch(sent.userMessage, /answers\[0\]\.answer/);
   });
 
   it("still refuses to empty a text, and keeps a failure's stricter rule for a failure", async () => {
@@ -436,34 +448,60 @@ describe("the repair, given the editor's notes", () => {
   });
 });
 
-describe("one booklet, one file (RES-161)", () => {
-  const chromium = (stamp) => Buffer.from(`%PDF-1.4\n1 0 obj\n<</Creator (Chromium)\n/CreationDate (D:${stamp}+00'00')\n/ModDate (D:${stamp}+00'00')>>\nendobj\n%%EOF`, "latin1");
-  const libreOffice = (stamp, iso, id) => Buffer.from(`%PDF-1.7\n<xmp:CreateDate>${iso}Z</xmp:CreateDate><xmp:MetadataDate>${iso}Z</xmp:MetadataDate><rdf:li>${iso}Z</rdf:li>\n<</CreationDate(D:${stamp}Z')>>\ntrailer\n/ID [ <${id}>\n<${id}> ]\n/DocChecksum /${id}\n%%EOF`, "latin1");
-  const date = new Date("2026-12-10T05:06:07Z");
-
-  it("gives two prints of the same booklet the same bytes, on both print paths", () => {
-    const a = stablePdf(chromium("20261210124808"), { date });
-    const b = stablePdf(chromium("20261211090000"), { date });
-    assert.ok(a.equals(b));
-    assert.match(a.toString("latin1"), /\/CreationDate \(D:20261210050607\+00'00'\)/);
-    const c = stablePdf(libreOffice("20261210125030", "2026-12-10T12:50:30", "52809A0F7A34B3C4BD1F34743F8A1034"), { date });
-    const d = stablePdf(libreOffice("20261210125955", "2026-12-10T12:59:55", "0F7A34B3C4BD1F34743F8A103452809A"), { date });
-    assert.ok(c.equals(d));
-    assert.match(c.toString("latin1"), /<xmp:CreateDate>2026-12-10T05:06:07Z</);
-    assert.doesNotMatch(c.toString("latin1"), /52809A0F7A34B3C4BD1F34743F8A1034/);
+describe("a step saved under the booklet it read (RES-161)", () => {
+  // Each caller is one worker; they share the job's saved steps.
+  function workers(callAi) {
+    const values = new Map();
+    const current = { status: "processing", attemptId: "a" };
+    const db = { runTransaction: async (fn) => fn({ get: async () => ({ exists: true, data: () => current }), update: (_ref, patch) => Object.assign(current, patch) }) };
+    const storage = { bucket: () => ({ file: (path) => ({
+      download: async () => { if (!values.has(path)) throw Object.assign(new Error("missing"), { code: 404 }); return [Buffer.from(values.get(path))]; },
+      save: async (data) => values.set(path, data),
+    }) }) };
+    return () => createDurableCaller({ job: { jobId: "j", attemptId: "a", ref: {} }, db, storage, callAi, timeoutMs: 400, optionalTimeoutMs: 100 });
+  }
+  const look = (pdf, key) => ({
+    model: "m", systemPrompt: "Check the pages.", stageId: "visual.check.v1", bestEffort: true,
+    messages: [{ role: "user", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: Buffer.from(pdf).toString("base64") } }] }],
+    ...(key ? { checkpointKey: key } : {}),
   });
 
-  it("never changes a file's length, and tells different booklets apart", () => {
-    const first = libreOffice("20261210125030", "2026-12-10T12:50:30", "52809A0F7A34B3C4BD1F34743F8A1034");
-    assert.equal(stablePdf(first, { date }).length, first.length);
-    const other = Buffer.from(first.toString("latin1").replace("%PDF-1.7\n", "%PDF-1.7\n% another booklet\n"), "latin1");
-    assert.notEqual(stablePdf(first, { date }).toString("latin1").match(/\/ID \[ <([0-9A-F]+)>/)[1], stablePdf(other, { date }).toString("latin1").match(/\/ID \[ <([0-9A-F]+)>/)[1]);
+  it("is found by a later worker whose print of the same booklet has different bytes", async () => {
+    const asked = [];
+    const worker = workers(async (request) => { asked.push(request); return { parsed: { faults: [`look ${asked.length}`] } }; });
+    assert.deepEqual((await worker()(look("%PDF images in one order", "booklet-1"))).parsed, { faults: ["look 1"] });
+    assert.deepEqual((await worker()(look("%PDF images in another order", "booklet-1"))).parsed, { faults: ["look 1"] });
+    assert.equal(asked.length, 1);
+    assert.equal("checkpointKey" in asked[0], false);
   });
 
-  it("leaves anything that is not a PDF alone, and works without a date", () => {
-    const text = Buffer.from("not a pdf /CreationDate (D:20261210124808)");
-    assert.equal(stablePdf(text), text);
-    assert.match(stablePdf(chromium("20261210124808")).toString("latin1"), /D:20000101000000/);
+  it("is not given to another booklet, another stage or another prompt", async () => {
+    const asked = [];
+    const worker = workers(async (request) => { asked.push(request); return { parsed: { faults: [] } }; });
+    await worker()(look("%PDF a", "booklet-1"));
+    await worker()(look("%PDF a", "booklet-2"));
+    await worker()({ ...look("%PDF a", "booklet-1"), stageId: "editor.read.v1" });
+    await worker()({ ...look("%PDF a", "booklet-1"), systemPrompt: "Check the pages again." });
+    assert.equal(asked.length, 4);
+  });
+
+  it("stays filed under the file's bytes when no booklet is named", async () => {
+    const asked = [];
+    const worker = workers(async (request) => { asked.push(request); return { parsed: { faults: [] } }; });
+    await worker()(look("%PDF a"));
+    await worker()(look("%PDF a"));
+    await worker()(look("%PDF b"));
+    assert.equal(asked.length, 2);
+  });
+
+  it("is how the page look and the editor's read are saved", async () => {
+    const requests = [];
+    const callAi = async (request) => { requests.push(request); return { parsed: { faults: [], findings: [], verdict: "" } }; };
+    const pdf = Buffer.from("%PDF-1.4");
+    await findLayoutFaults({ pdfBuffer: pdf, job: JOB, callAi, model: "m", sameAs: "booklet-1:chromium" });
+    await findLayoutFaults({ pdfBuffer: pdf, job: JOB, callAi, model: "m" });
+    await readBooklet({ pdfBuffer: pdf, job: JOB, callAi, model: "m", sameAs: "booklet-1" });
+    assert.deepEqual(requests.map((request) => request.checkpointKey), ["booklet-1:chromium", undefined, "booklet-1"]);
   });
 });
 

@@ -111,6 +111,11 @@ const MARKS_LINE = /^\s*marks?\s*:/i;
 // note on how a question is marked: a run of three or more numbers.
 const NUMBER_LIST = /\d+(?:\.\d+)?(?:\s*(?:,|;|\band\b)\s*\d+(?:\.\d+)?){2,}/i;
 
+// RES-160. A marking criterion starts with its marks ("1 mark: a thesis
+// that…", "- 2 marks: identifies a technique"). With marks off, the Year 5
+// benchmark worksheet printed them down the whole guide (11 Dec 2026).
+const MARKS_PREFIX = /^(\s*(?:[-•*]\s+)?)\d+(?:\.5)?\s*marks?\s*:\s*(?=\S)/i;
+
 // "Each part is worth (2 marks)" is a sentence about marks, not a tag on one.
 const MARK_TAG_IS_OBJECT = /\b(?:worth|of|for|is|are|total|totals|totalling)\s*$/i;
 
@@ -120,7 +125,12 @@ function stripMarkTags(text) {
   if (!/marks?/i.test(source)) return { text: source, removed: [] };
   const removed = [];
   const lines = [];
-  for (const line of source.split("\n")) {
+  for (const whole of source.split("\n")) {
+    // What earns the marks stays; the marks it earns go, and it starts with a capital.
+    const line = MARKS_PREFIX.test(whole) && !NUMBER_LIST.test(whole)
+      ? whole.replace(MARKS_PREFIX, (prefix, lead) => { removed.push(prefix.slice(lead.length).trim()); return lead; }).replace(/^(\s*(?:[-•*]\s+)?)(\p{Ll})/u, (_all, lead, first) => `${lead}${first.toUpperCase()}`)
+      : whole;
+    if (line !== whole && !/marks?/i.test(line)) { lines.push(line); continue; }
     // A line or closing sentence that only lists how the marks are shared out.
     const sentences = splitSentences(line).filter((sentence) => {
       if (!MARKS_LINE.test(sentence) || NUMBER_LIST.test(sentence)) return true;

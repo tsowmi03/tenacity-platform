@@ -704,6 +704,24 @@ async function sourceSetFromBank({
         taken.add(sameTextKey(stimulus));
         chosen.push({ slot, stimulus, reason: pick.reason });
       }
+      // RES-159. Each chosen text is read in full against the request before
+      // anything is written on it. One the reader turns down leaves its slot
+      // open for the next source; a read that fails keeps the text.
+      if (typeof bank.secondReader === "function" && chosen.length) {
+        const verdicts = await Promise.all(chosen.map(async ({ slot, stimulus }) => {
+          try {
+            return await bank.secondReader({ slot, stimulus });
+          } catch (err) {
+            if (isFatal(err)) throw err;
+            return null;
+          }
+        }));
+        for (let index = chosen.length - 1; index >= 0; index -= 1) {
+          if (verdicts[index]?.fits !== false) continue;
+          const [{ slot }] = chosen.splice(index, 1);
+          usage.fallbacks.push({ kind: slot.kind, slot: slot.number, reason: "second_reader", problems: (verdicts[index].problems || []).slice(0, 4) });
+        }
+      }
       const ids = chosen.map(({ stimulus }) => stimulus.id);
       const missing = ids.filter((id) => !picked.examples[id]);
       Object.assign(picked.examples, await examplesFor(bank.db, missing));

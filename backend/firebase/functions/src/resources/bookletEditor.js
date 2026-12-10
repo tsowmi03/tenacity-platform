@@ -168,7 +168,7 @@ function cleanFinding(raw) {
  * One read of the printed booklet. Returns the cleaned findings, most serious
  * first. Throws when the call fails; the caller delivers the booklet as it is.
  */
-async function readBooklet({ pdfBuffer, job, callAi, model, signal }) {
+async function readBooklet({ pdfBuffer, job, callAi, model, signal, sameAs = null }) {
   if (!model) throw Object.assign(new Error("No model available for the booklet editor"), { code: "EDITOR_UNAVAILABLE" });
   if (typeof callAi !== "function") throw new TypeError("readBooklet requires callAi");
   if (!Buffer.isBuffer(pdfBuffer) || !pdfBuffer.length) throw new TypeError("readBooklet requires a PDF");
@@ -191,6 +191,8 @@ async function readBooklet({ pdfBuffer, job, callAi, model, signal }) {
     progressPhase: "finish",
     bestEffort: true,
     stageTimeoutMs: EDITOR_READ_TIMEOUT_MS,
+    // Saved under the booklet read, not the file it was printed to.
+    ...(sameAs ? { checkpointKey: sameAs } : {}),
   });
   const raw = Array.isArray(result?.parsed?.findings) ? result.parsed.findings : [];
   const seen = new Set();
@@ -391,7 +393,34 @@ async function editBooklet({
   return { ...current, findings, first, rounds, kept, discarded, revised, fixes, reason };
 }
 
+// What the editor calls a diagram at odds with its question.
+const DIAGRAM_KINDS = new Set(["diagram_mismatch", "diagram_missing"]);
+
+/**
+ * One repair of the editor's notes. A drawn diagram the editor faults is
+ * drawn again first: the general repair cannot see a diagram, and can only
+ * leave one out or have its question written afresh. What the redraw cannot
+ * better goes to that repair with the other notes.
+ *
+ *   redraw({ resource, notes, round }) → { changed, redrawn: [labels], left: [notes] }
+ *   fix({ resource, notes, round, history }) → the general repair's outcome
+ */
+async function repairNotes({ args, redraw = null, fix }) {
+  const notes = args.notes || [];
+  const about = redraw ? notes.filter((note) => DIAGRAM_KINDS.has(note.kind)) : [];
+  const drawn = about.length ? await redraw({ ...args, notes: about }) : { changed: false, redrawn: [], left: [] };
+  const rest = notes.filter((note) => !about.includes(note) || (drawn.left || []).includes(note));
+  const fixed = rest.length ? await fix({ ...args, notes: rest }) : null;
+  if (!drawn.changed) return fixed;
+  return {
+    replaced: [], warnings: [], ...(fixed || {}),
+    changed: true,
+    revised: [...new Set([...(drawn.redrawn || []), ...(fixed?.revised || [])])],
+  };
+}
+
 module.exports = {
+  DIAGRAM_KINDS,
   EDITOR_ROUNDS,
   EDITOR_SCHEMA,
   EDITOR_STAGE_ID,
@@ -410,5 +439,6 @@ module.exports = {
   editorUserText,
   editorWarnings,
   readBooklet,
+  repairNotes,
   repairable,
 };

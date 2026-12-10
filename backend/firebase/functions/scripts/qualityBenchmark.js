@@ -305,7 +305,7 @@ async function runOne(request, { runDir, gradeOnly, keys, client, graderModel, m
     if (!gradeOnly) {
       const inputFile = path.join(dir, "input.json");
       writeJson(inputFile, replayInput(request));
-      await replay({ input: inputFile, output: replayDir, keys, maxCalls, questionBank: true, pdSourcing: true, editor,
+      await replay({ input: inputFile, output: replayDir, keys, maxCalls, questionBank: true, pdSourcing: true, editor, earlyChecks: editor !== "off",
         ...(converter ? { pdfConverter: converter } : visualCheck ? { pdfConverter: localPdfConverter({ soffice }) } : {}) });
     }
     result.generation = generationInfo(replayDir);

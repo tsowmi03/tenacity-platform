@@ -124,3 +124,24 @@ describe("marks that are a question's data (RES-151)", () => {
     assert.equal(both.removed.length, 2);
   });
 });
+
+describe("marking criteria without their marks (RES-160)", () => {
+  it("takes the marks off the front of a criterion and keeps what earns them", () => {
+    assert.deepEqual(stripMarkTags("1 mark: a thesis that answers how the wording helps."), { text: "A thesis that answers how the wording helps.", removed: ["1 mark:"] });
+    assert.deepEqual(stripMarkTags("- 2 marks: identifies a technique (1 mark each)."), { text: "- Identifies a technique.", removed: ["2 marks:", "(1 mark each)"] });
+    assert.equal(stripMarkTags("Step one (1 mark).\n2 marks: selects the correct answer").text, "Step one.\nSelects the correct answer");
+  });
+
+  it("leaves data and sentences that only mention marks", () => {
+    for (const text of ["3 marks: 40, 50 and 60 are the scores.", "The 5 marks: how are they shared?", "Marks: 40, 50, 60, 70, 80."]) {
+      assert.deepEqual(stripMarkTags(text), { text, removed: [] }, text);
+    }
+  });
+
+  it("reaches a marking guide's criteria when marks are off", () => {
+    const resource = { markingGuide: [{ questionNumber: 1, markingCriteria: ["1 mark: a thesis that answers the question.", "2 marks: names a technique and explains it."] }] };
+    assert.equal(stripMarkAnnotations(resource).length, 2);
+    assert.deepEqual(resource.markingGuide[0].markingCriteria, ["A thesis that answers the question.", "Names a technique and explains it."]);
+  });
+});
+
