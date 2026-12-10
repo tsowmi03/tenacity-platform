@@ -9,6 +9,7 @@ const { toHttpsError } = require("../shared/errors");
 const { displayName, writeAuditLog } = require("../shared/auditLog");
 const { updatedMeta } = require("../shared/timestamps");
 const { assertString, validateShape } = require("../shared/validation");
+const { lessonTokenYear, recordLessonTokenExpiry } = require("./lessonTokenBalance");
 const { validateUpdateUserInput } = require("./userSchemas");
 
 /**
@@ -58,7 +59,13 @@ async function updateUserImpl({ payload, actor, deps }) {
       );
     }
 
-    const patch = { ...updates, ...updatedMeta(actor.uid, clock) };
+    const at = clock ? clock() : new Date();
+    const patch = { ...updates, ...updatedMeta(actor.uid, () => at) };
+    if (updates.lessonTokens !== undefined) {
+      const year = lessonTokenYear(at);
+      recordLessonTokenExpiry({ db, transaction: txn, uid, user: before, year, at });
+      patch.lessonTokensYear = year;
+    }
     txn.update(userRef, patch);
     after = { ...before, ...patch };
   });

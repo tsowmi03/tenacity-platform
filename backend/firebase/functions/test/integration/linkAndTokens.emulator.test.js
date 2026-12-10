@@ -7,6 +7,7 @@ const { linkImpl } = require("../../src/users/linkStudent");
 const {
   adjustLessonTokensImpl,
 } = require("../../src/users/adjustLessonTokens");
+const { lessonTokenYear } = require("../../src/users/lessonTokenBalance");
 const { getAdmin, clearCollection } = require("../helpers/emulator");
 
 const actor = { uid: "admin-actor", email: "admin@tenacitytutoring.com" };
@@ -23,6 +24,7 @@ async function seedParent(db, uid, students = [], extra = {}) {
       phone: "0",
       students,
       lessonTokens: 0,
+      lessonTokensYear: lessonTokenYear(new Date()),
       fcmTokens: [],
       unreadChats: {},
       activeChats: [],

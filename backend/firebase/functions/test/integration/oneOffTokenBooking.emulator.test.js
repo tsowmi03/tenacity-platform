@@ -11,6 +11,7 @@ const { describe, it, before, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
 
 const { enrollStudentOneOff } = require("../../lib/notifications/attendance");
+const { lessonTokenYear } = require("../../src/users/lessonTokenBalance");
 const { getAdmin, clearCollection, clearCollectionGroup } = require("../helpers/emulator");
 
 const PARENT_ID = "parent-1";
@@ -57,6 +58,7 @@ describe("one-off booking with lesson tokens (emulator)", () => {
       firstName: "Pat",
       lastName: "Parent",
       lessonTokens: 1,
+      lessonTokensYear: lessonTokenYear(new Date()),
     });
     await db.collection("users").doc(ADMIN_ID).set({ role: "admin" });
     for (const id of [STUDENT_ID, SIBLING_ID]) {

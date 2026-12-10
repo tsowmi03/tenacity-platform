@@ -1,5 +1,6 @@
 "use strict";
 
+const { lessonTokenYear } = require("./lessonTokenBalance");
 const { createdMeta } = require("../shared/timestamps");
 
 /**
@@ -38,6 +39,7 @@ function buildUserDoc(input, { actorUid, clock } = {}) {
 
   if (input.role === "parent") {
     base.students = [];
+    base.lessonTokensYear = lessonTokenYear(base.createdAt.toDate());
     base.lessonTokens =
       typeof input.lessonTokens === "number" ? input.lessonTokens : 0;
   }

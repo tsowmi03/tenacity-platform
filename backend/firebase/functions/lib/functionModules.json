@@ -407,6 +407,10 @@
     "./notifications/attendance",
     "rescheduleStudentToDifferentClass"
   ],
+  "resetAnnualLessonTokens": [
+    "../src/users/resetAnnualLessonTokens",
+    "resetAnnualLessonTokens"
+  ],
   "retryResourceJob": [
     "../src/resources/index",
     "retryResourceJob"
