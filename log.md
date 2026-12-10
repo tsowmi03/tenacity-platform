@@ -328,6 +328,7 @@ omitted, and open follow-ups are tracked at the bottom.
 - A step the booklet can do without logs a warning when it fails, so an error in the log means a failed booklet.
 - A job's last log line carries the kind of request, the warning codes, and how many questions were replaced, diagrams left out and textbook questions used.
 - The operations guide has a section on finding where a job went wrong.
+- The three settings added with the editor and the early checks (RES-158, RES-159) now have values in both projects' settings files. Without them the first production deploy of the editor stopped at its dry run and changed nothing; the editor went live with this deploy. A test now fails when a declared setting has no value.
 
 **Why:** When a booklet came out wrong, finding the step that caused it meant reading thousands of raw log lines, most of them repeats. The first trace run on a real booklet found a fault at once: the diagram look added in RES-159 had failed on every booklet, in one millisecond, because its request was missing a field. It was fixed before RES-159 shipped.
 
