@@ -269,6 +269,8 @@ function summariseRun(results, { previous = null, meta = {} } = {}) {
     const then = aggregate(both.map((r) => ({ ...prevRows.get(r.id), subject: r.subject })));
     comparison = {
       previousRunId: previous.meta?.runId || null,
+      // RES-157: runs before it graded a LibreOffice conversion of the Word file.
+      previousPrint: previous.meta?.print || "libreoffice",
       matchedRequests: both.length,
       overall: delta(now.overall, then.overall),
       bySubject: Object.fromEntries(Object.keys(bySubject).map((s) => [s, delta(now.bySubject[s], then.bySubject[s])])),
@@ -304,8 +306,9 @@ function renderMarkdown(summary) {
   const lines = [
     `# Resource quality benchmark — ${summary.meta.runId || "run"}`,
     "",
-    `Rubric v${summary.meta.rubricVersion} · grader ${summary.meta.graderModel || GRADER_MODEL} · ${summary.counts.graded}/${summary.counts.requests} graded`,
+    `Rubric v${summary.meta.rubricVersion} · grader ${summary.meta.graderModel || GRADER_MODEL} · ${summary.counts.graded}/${summary.counts.requests} graded${summary.meta.print ? ` · ${summary.meta.print} print` : ""}`,
     c ? `Compared with ${c.previousRunId || "previous run"} over the ${c.matchedRequests} request${c.matchedRequests === 1 ? "" : "s"} graded in both (bracketed figures).` : "",
+    c && summary.meta.print && c.previousPrint !== summary.meta.print ? `The earlier run graded a ${c.previousPrint} print and this one a ${summary.meta.print} print, so the layout and diagram figures are not like for like.` : "",
     "",
     "| | Score |",
     "|---|---|",

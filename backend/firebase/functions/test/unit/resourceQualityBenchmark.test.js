@@ -146,7 +146,7 @@ describe("runOne", () => {
   });
   it("gives the replay a converter only with --visual-check (RES-49)", async () => {
     assert.equal(bench.parseArgs([]).visualCheck, false);
-    assert.equal(bench.parseArgs(["--visual-check"]).visualCheck, true);
+    assert.equal(bench.parseArgs(["--print", "libreoffice", "--visual-check"]).visualCheck, true);
     const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "res113-test-"));
     try {
       const seen = [];
@@ -201,7 +201,7 @@ describe("resume", () => {
       assert.equal(bench.resumeAction({ id: ids[2] }, runDir, { graderModel: rubric.GRADER_MODEL }), "generate");
 
       const calls = { grades: 0, generated: 0 };
-      const options = bench.parseArgs(["--resume", runDir, "--only", ids.join(",")]);
+      const options = bench.parseArgs(["--resume", runDir, "--only", ids.join(","), "--print", "libreoffice"]);
       const summary = await bench.runBenchmark(options, { keys: { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" }, client: fakeClient(calls), replay: fakeReplay(calls), soffice: writeSoffice(root) });
       assert.deepEqual(calls, { grades: 2, generated: 1 });
       assert.deepEqual(summary.counts, { requests: 3, graded: 3, failed: 0 });
@@ -249,10 +249,10 @@ describe("resume keeps the run's own request list", () => {
         fs.writeFileSync(path.join(output, "summary.json"), JSON.stringify({ status: "failed", errorCode: "X" }));
       };
       const deps = { keys: { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" }, client: {}, replay };
-      await bench.runBenchmark(bench.parseArgs(["--output", runDir, "--only", "m01-y5-fractions-worksheet,e01-y5-figurative-language-worksheet"]), deps);
+      await bench.runBenchmark(bench.parseArgs(["--output", runDir, "--only", "m01-y5-fractions-worksheet,e01-y5-figurative-language-worksheet", "--print", "libreoffice"]), deps);
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDir, "run.json"), "utf8")).requestIds, ["m01-y5-fractions-worksheet", "e01-y5-figurative-language-worksheet"]);
       calls.generated = 0;
-      const summary = await bench.runBenchmark(bench.parseArgs(["--resume", runDir]), deps);
+      const summary = await bench.runBenchmark(bench.parseArgs(["--resume", runDir, "--print", "libreoffice"]), deps);
       assert.equal(calls.generated, 2, "only the two original requests are generated again");
       assert.equal(summary.counts.requests, 2);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
@@ -267,8 +267,87 @@ describe("run lock guards the request list (Codex review on #372)", () => {
       fs.writeFileSync(path.join(runDir, "run.json"), JSON.stringify(manifest));
       fs.writeFileSync(path.join(runDir, ".lock"), String(process.ppid));
       const deps = { keys: { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" }, client: {}, replay: async () => { throw new Error("must not run"); } };
-      await assert.rejects(bench.runBenchmark(bench.parseArgs(["--output", runDir, "--only", "e01-y5-figurative-language-worksheet"]), deps), /in use/);
+      await assert.rejects(bench.runBenchmark(bench.parseArgs(["--output", runDir, "--only", "e01-y5-figurative-language-worksheet", "--print", "libreoffice"]), deps), /in use/);
       assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDir, "run.json"), "utf8")), manifest);
     } finally { fs.rmSync(runDir, { recursive: true, force: true }); }
+  });
+});
+
+describe("production print (RES-157)", () => {
+  const client = { messages: { stream: () => ({ finalMessage: async () => ({ stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 10 }, content: [{ type: "text", text: JSON.stringify(gradeWith([4, 4, 4, 4, 4, 4])) }] }) }) } };
+  const converter = { convert: async () => Buffer.from("x"), convertHtml: async () => Buffer.from("x") };
+
+  it("prints through production by default and keeps the page check flag for LibreOffice", () => {
+    assert.equal(bench.parseArgs([]).print, "production");
+    assert.equal(bench.parseArgs(["--print", "libreoffice", "--visual-check"]).visualCheck, true);
+    assert.throws(() => bench.parseArgs(["--visual-check"]), /belongs to --print libreoffice/);
+    assert.throws(() => bench.parseArgs(["--print", "word"]), /production or libreoffice/);
+  });
+
+  it("grades the PDF the job printed, and never converts the Word file itself", async () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "res157-test-"));
+    try {
+      const request = bench.loadRequests()[0];
+      let given = null;
+      const replay = async ({ output, pdfConverter }) => {
+        given = pdfConverter;
+        fs.mkdirSync(output, { recursive: true });
+        fs.writeFileSync(path.join(output, "summary.json"), JSON.stringify({ status: "complete", visualCheck: { outcome: "fixed", faults: 2, fixed: 2, rounds: 1, engine: "chromium" } }));
+        fs.writeFileSync(path.join(output, "resource.docx"), "docx");
+        fs.writeFileSync(path.join(output, "resource.pdf"), "printed");
+      };
+      const result = await bench.runOne(request, { runDir, gradeOnly: false, keys: {}, client, graderModel: "m", maxCalls: 5, replay, soffice: "/nonexistent/soffice", converter });
+      assert.equal(result.status, "graded", result.error);
+      assert.equal(given, converter);
+      assert.equal(fs.readFileSync(path.join(runDir, request.id, "resource.pdf"), "utf8"), "printed");
+      assert.deepEqual(result.generation.pageCheck, { outcome: "fixed", faults: 2, fixed: 2, rounds: 1, engine: "chromium" });
+    } finally { fs.rmSync(runDir, { recursive: true, force: true }); }
+  });
+
+  it("fails a request whose job printed nothing instead of grading a LibreOffice file", async () => {
+    const runDir = fs.mkdtempSync(path.join(os.tmpdir(), "res157-test-"));
+    try {
+      const replay = async ({ output }) => {
+        fs.mkdirSync(output, { recursive: true });
+        fs.writeFileSync(path.join(output, "summary.json"), JSON.stringify({ status: "complete" }));
+        fs.writeFileSync(path.join(output, "resource.docx"), "docx");
+      };
+      const result = await bench.runOne(bench.loadRequests()[0], { runDir, gradeOnly: false, keys: {}, client, graderModel: "m", maxCalls: 5, replay, soffice: "/nonexistent/soffice", converter });
+      assert.equal(result.status, "generation_failed");
+      assert.match(result.error, /printed no PDF/);
+    } finally { fs.rmSync(runDir, { recursive: true, force: true }); }
+  });
+
+  it("reads the converter's address from the production settings and renews its token", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "res157-test-"));
+    try {
+      const envFile = path.join(dir, ".env");
+      fs.writeFileSync(envFile, "A=1\nRESOURCE_PDF_PREVIEW_URL=https://converter.example\n");
+      assert.equal(bench.productionConverterUrl({ env: {}, envFile }), "https://converter.example");
+      assert.equal(bench.productionConverterUrl({ env: { RESOURCE_PDF_PREVIEW_URL: "https://other.example" }, envFile }), "https://other.example");
+      let clock = 0;
+      let minted = 0;
+      const header = bench.gcloudAuthHeader({ run: () => `token-${++minted}\n`, now: () => clock });
+      assert.equal(await header(), "Bearer token-1");
+      clock = 10 * 60 * 1000;
+      assert.equal(await header(), "Bearer token-1");
+      clock = 50 * 60 * 1000;
+      assert.equal(await header(), "Bearer token-2");
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("stops before the run when the converter does not answer", async () => {
+    await assert.rejects(bench.productionConverter({ url: "https://converter.example", getAuthHeader: async () => "Bearer t", fetchImpl: async () => ({ status: 403 }) }), /did not answer \(403\)/);
+    await assert.rejects(bench.productionConverter({ url: "" }), /No production converter address/);
+    const made = await bench.productionConverter({ url: "https://converter.example", getAuthHeader: async () => "Bearer t", fetchImpl: async () => ({ status: 200 }) });
+    assert.equal(typeof made.convertHtml, "function");
+  });
+
+  it("says when two runs printed differently", () => {
+    const row = { id: "m1", subject: "maths", status: "graded", grade: gradeWith([4, 4, 4, 4, 4, 4]) };
+    const previous = rubric.summariseRun([row], { meta: { runId: "old" } });
+    const md = rubric.renderMarkdown(rubric.summariseRun([row], { previous, meta: { runId: "new", print: "production" } }));
+    assert.match(md, /production print/);
+    assert.match(md, /earlier run graded a libreoffice print/);
   });
 });

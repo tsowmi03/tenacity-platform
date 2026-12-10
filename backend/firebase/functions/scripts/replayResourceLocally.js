@@ -121,6 +121,12 @@ async function runReplay(options) {
     const [bytes] = await storage.bucket().file(final.outputPath).download();
     fs.writeFileSync(path.join(output, "resource.docx"), bytes, { mode: 0o600 });
   }
+  // RES-157. With a converter the job prints its own PDF, after the page
+  // check and its repairs: the file a tutor downloads.
+  if (final.previewPath) {
+    const [bytes] = await storage.bucket().file(final.previewPath).download();
+    fs.writeFileSync(path.join(output, "resource.pdf"), bytes, { mode: 0o600 });
+  }
   const summary = { status: final.status, errorCode: final.errorCode || null, error: final.error || null,
     warnings: final.warnings || [], sourceSelections: (final.sourceSelections || []).map((s) => s.title),
     questionBankUsage: final.questionBankUsage || null,
@@ -128,7 +134,9 @@ async function runReplay(options) {
     jobId, providerCalls: calls, elapsedMs: Date.now() - started, progress: final.progress,
     contentVerification: events.filter((e) => e.event === "content.verified"),
     terminal: events.filter((e) => ["job.completed", "job.failed", "job.cancelled"].includes(e.event)),
-    outputFile: final.outputPath ? path.join(output, "resource.docx") : null };
+    visualCheck: final.visualCheck || null,
+    outputFile: final.outputPath ? path.join(output, "resource.docx") : null,
+    printedFile: final.previewPath ? path.join(output, "resource.pdf") : null };
   fs.writeFileSync(path.join(output, "summary.json"), JSON.stringify(summary, null, 2), { mode: 0o600 });
   console.log(JSON.stringify(summary, null, 2));
   return summary;

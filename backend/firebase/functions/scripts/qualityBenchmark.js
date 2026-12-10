@@ -2,24 +2,33 @@
 
 // RES-113. Resource quality benchmark: generate a fixed set of maths and
 // English requests with the real pipeline (scripts/replayResourceLocally.js),
-// convert each DOCX to PDF with LibreOffice, and have a Claude grader score
-// the PDF against the rubric in qualityBenchmark/rubric.js. Writes one
-// summary.json and summary.md per run, optionally compared with an earlier
-// run's summary.json.
+// and have a Claude grader score each PDF against the rubric in
+// qualityBenchmark/rubric.js. Writes one summary.json and summary.md per run,
+// optionally compared with an earlier run's summary.json.
+//
+// RES-157. The graded PDF is the one a tutor downloads: printed by the
+// production converter's Chromium, after the page check and its repairs.
+// Until then the benchmark graded a LibreOffice conversion of the Word file,
+// which no tutor receives, so its layout findings were about the wrong file.
+// --print libreoffice keeps that older path for a machine with no access to
+// the converter.
 //
 //   npm run benchmark:resources -- --dry-run
 //   npm run benchmark:resources -- --firebase-secrets [--only m01-...,e06-...] [--compare <summary.json>]
 //   npm run benchmark:resources -- --grade-only <runDir> [--compare <summary.json>]
 //   npm run benchmark:resources -- --firebase-secrets --resume <runDir>   (after an interrupted run)
+//   npm run benchmark:resources -- --print libreoffice [--visual-check]   (no production converter)
 //
 // Production access is read-only, exactly as in the replay runner: Secret
 // Manager (with --firebase-secrets), the maths and English banks, and
-// public-domain text sources. Every write stays under the run directory.
+// public-domain text sources. The production PDF converter is a stateless
+// service: it is sent each booklet's page and returns a PDF, and keeps
+// nothing. Every write stays under the run directory.
 
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFile } = require("node:child_process");
+const { execFile, execFileSync } = require("node:child_process");
 const { promisify } = require("node:util");
 const { randomUUID } = require("node:crypto");
 
@@ -28,6 +37,10 @@ const REQUESTS_FILE = path.join(__dirname, "qualityBenchmark", "requests.json");
 const DEFAULT_RUNS_DIR = path.join(__dirname, "..", ".benchmark-runs");
 const SOFFICE_CANDIDATES = ["/Applications/LibreOffice.app/Contents/MacOS/soffice", "/opt/homebrew/bin/soffice", "/usr/bin/soffice"];
 const DEFAULT_MAX_CALLS = 200;
+const PRINT_MODES = Object.freeze(["production", "libreoffice"]);
+const PRODUCTION_ENV_FILE = path.join(__dirname, "..", ".env.tenacity-tutoring-b8eb2");
+// An identity token lasts an hour; a full run lasts nearly two.
+const TOKEN_LIFE_MS = 40 * 60 * 1000;
 // Rough planning numbers, shown by --dry-run only. A Year 5 worksheet took
 // 35s to generate and $0.07 to grade (2026-11-18); booklets and papers are
 // several times longer.
@@ -35,9 +48,9 @@ const ESTIMATE_PER_REQUEST = Object.freeze({ minutes: 5, graderUsd: 0.2 });
 
 function parseArgs(argv) {
   const options = { only: null, subject: null, compare: null, gradeOnly: null, resume: null, output: null, dryRun: false,
-    firebaseSecrets: false, visualCheck: false, graderModel: rubric.GRADER_MODEL, maxCalls: DEFAULT_MAX_CALLS, help: false };
+    firebaseSecrets: false, visualCheck: false, print: "production", converterUrl: null, graderModel: rubric.GRADER_MODEL, maxCalls: DEFAULT_MAX_CALLS, help: false };
   const takesValue = { "--only": "only", "--subject": "subject", "--compare": "compare", "--grade-only": "gradeOnly", "--resume": "resume",
-    "--output": "output", "--grader-model": "graderModel", "--max-calls": "maxCalls" };
+    "--output": "output", "--grader-model": "graderModel", "--max-calls": "maxCalls", "--print": "print", "--converter-url": "converterUrl" };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--dry-run") options.dryRun = true;
@@ -54,6 +67,8 @@ function parseArgs(argv) {
   if (options.subject && !["maths", "english"].includes(options.subject)) throw new Error("--subject must be maths or english");
   options.maxCalls = Number(options.maxCalls);
   if (!Number.isInteger(options.maxCalls) || options.maxCalls < 1 || options.maxCalls > 300) throw new Error("--max-calls must be 1–300");
+  if (!PRINT_MODES.includes(options.print)) throw new Error(`--print must be ${PRINT_MODES.join(" or ")}`);
+  if (options.visualCheck && options.print !== "libreoffice") throw new Error("--visual-check belongs to --print libreoffice; the production print always runs the page check");
   if (options.gradeOnly && options.output) throw new Error("--grade-only writes into the run it grades; drop --output");
   if (options.resume && (options.output || options.gradeOnly)) throw new Error("--resume continues the run it names; drop --output and --grade-only");
   return options;
@@ -133,9 +148,49 @@ async function docxToPdf(docxPath, outDir, { soffice = findSoffice(), run = prom
   return pdf;
 }
 
-// RES-49. With --visual-check the replays get a DOCX→PDF converter, as
-// production has, so the visual check runs and its fixes reach the graded PDF.
-// LibreOffice stands in for the production converter (also LibreOffice).
+/** The production converter's address: the value the live Functions use. */
+function productionConverterUrl({ env = process.env, envFile = PRODUCTION_ENV_FILE } = {}) {
+  if (env.RESOURCE_PDF_PREVIEW_URL) return env.RESOURCE_PDF_PREVIEW_URL.trim();
+  if (!fs.existsSync(envFile)) return "";
+  const line = fs.readFileSync(envFile, "utf8").split("\n").find((l) => l.startsWith("RESOURCE_PDF_PREVIEW_URL="));
+  return line ? line.slice(line.indexOf("=") + 1).trim() : "";
+}
+
+// The converter is a private Cloud Run service. Off GCP the caller's own
+// gcloud sign-in mints the identity token, renewed before it expires.
+function gcloudAuthHeader({ run = execFileSync, now = Date.now } = {}) {
+  let token = null;
+  let mintedAt = 0;
+  return async () => {
+    if (!token || now() - mintedAt > TOKEN_LIFE_MS) {
+      token = String(run("gcloud", ["auth", "print-identity-token"], { encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"] })).trim();
+      mintedAt = now();
+    }
+    return token ? `Bearer ${token}` : null;
+  };
+}
+
+/**
+ * RES-157. The converter production prints with, for the replays: Chromium
+ * for the booklet, the page check and its repairs behind it. Checked once
+ * before the run, so a machine that cannot reach it stops with the reason
+ * instead of grading twenty booklets nobody printed.
+ */
+async function productionConverter({ url = productionConverterUrl(), getAuthHeader = gcloudAuthHeader(), fetchImpl = fetch } = {}) {
+  if (!url) throw new Error("No production converter address (RESOURCE_PDF_PREVIEW_URL); pass --converter-url or use --print libreoffice");
+  const { createPdfPreviewConverter } = require("../src/resources/pdfPreview");
+  let status = 0;
+  try {
+    const authorization = await getAuthHeader(url);
+    status = (await fetchImpl(`${url.replace(/\/+$/, "")}/health`, { headers: authorization ? { Authorization: authorization } : {} })).status;
+  } catch { /* reported below */ }
+  if (status !== 200) throw new Error(`The production converter did not answer (${status || "no reply"}); sign in with gcloud, or use --print libreoffice`);
+  return createPdfPreviewConverter({ url, getAuthHeader, fetchImpl });
+}
+
+// RES-49. With --print libreoffice --visual-check the replays get a local
+// DOCX→PDF converter, so the visual check runs and its fixes reach the
+// graded PDF. It has no Chromium, so the booklet prints through LibreOffice.
 function localPdfConverter({ soffice } = {}) {
   return {
     async convert({ docxBuffer, fileName }) {
@@ -175,6 +230,12 @@ function createGraderClient(apiKey) {
 const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
 const writeJson = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
 
+/** True when the run in replayDir was made with a converter (RES-157). */
+function replaySummaryPrinted(replayDir) {
+  const file = path.join(replayDir, "summary.json");
+  return fs.existsSync(file) && Boolean(readJson(file).visualCheck);
+}
+
 /** What the replay in replayDir recorded about generating the resource. */
 function generationInfo(replayDir) {
   const file = path.join(replayDir, "summary.json");
@@ -185,6 +246,8 @@ function generationInfo(replayDir) {
     warnings: (replaySummary?.warnings || []).length,
     providerCalls: replaySummary?.providerCalls ?? null,
     elapsedMs: replaySummary?.elapsedMs ?? null,
+    // RES-157: what the page check found and fixed before delivery.
+    ...(replaySummary?.visualCheck ? { pageCheck: { outcome: replaySummary.visualCheck.outcome, faults: replaySummary.visualCheck.faults, fixed: replaySummary.visualCheck.fixed, rounds: replaySummary.visualCheck.rounds, engine: replaySummary.visualCheck.engine } } : {}),
     ...generationUsage(replayDir),
   };
 }
@@ -230,7 +293,7 @@ function acquireLock(runDir) {
 }
 
 /** Generate (unless grade-only), convert and grade one request. Never throws. */
-async function runOne(request, { runDir, gradeOnly, keys, client, graderModel, maxCalls, replay, soffice, visualCheck = false }) {
+async function runOne(request, { runDir, gradeOnly, keys, client, graderModel, maxCalls, replay, soffice, visualCheck = false, converter = null }) {
   const dir = path.join(runDir, request.id);
   const replayDir = path.join(dir, "replay");
   const result = { id: request.id, subject: request.subject, status: "pending" };
@@ -240,7 +303,7 @@ async function runOne(request, { runDir, gradeOnly, keys, client, graderModel, m
       const inputFile = path.join(dir, "input.json");
       writeJson(inputFile, replayInput(request));
       await replay({ input: inputFile, output: replayDir, keys, maxCalls, questionBank: true, pdSourcing: true,
-        ...(visualCheck ? { pdfConverter: localPdfConverter({ soffice }) } : {}) });
+        ...(converter ? { pdfConverter: converter } : visualCheck ? { pdfConverter: localPdfConverter({ soffice }) } : {}) });
     }
     result.generation = generationInfo(replayDir);
     const docx = path.join(replayDir, "resource.docx");
@@ -249,7 +312,19 @@ async function runOne(request, { runDir, gradeOnly, keys, client, graderModel, m
       result.error = result.generation.errorCode || "no resource produced";
       return result;
     }
-    const pdf = await docxToPdf(docx, dir, soffice ? { soffice } : {});
+    // The booklet the job printed is the one to grade. A run made with the
+    // production print never falls back to a LibreOffice conversion: that
+    // would score a file no tutor gets.
+    const printed = path.join(replayDir, "resource.pdf");
+    let pdf;
+    if (fs.existsSync(printed)) {
+      pdf = path.join(dir, "resource.pdf");
+      fs.copyFileSync(printed, pdf);
+    } else if ((converter && !gradeOnly) || replaySummaryPrinted(replayDir)) {
+      result.status = "generation_failed";
+      result.error = "the job printed no PDF";
+      return result;
+    } else pdf = await docxToPdf(docx, dir, soffice ? { soffice } : {});
     const graded = await gradePdf({ request, pdfPath: pdf, client, model: graderModel });
     writeJson(path.join(dir, "grade.json"), { request, graderModel, rubricVersion: rubric.RUBRIC_VERSION, ...graded });
     result.grade = graded.grade;
@@ -286,6 +361,8 @@ async function runBenchmark(options, deps = {}) {
   if (!options.gradeOnly && !keys.OPENAI_API_KEY) throw new Error("Provider credentials are missing; use local keys or --firebase-secrets");
   const client = deps.client || createGraderClient(keys.ANTHROPIC_API_KEY);
   const replay = deps.replay || require("./replayResourceLocally").runReplay;
+  const converter = options.gradeOnly || options.print !== "production" ? null
+    : (deps.converter !== undefined ? deps.converter : await productionConverter(options.converterUrl ? { url: options.converterUrl } : {}));
   const started = Date.now();
   const results = [];
   // The lock comes first: a second process must be turned away before it can
@@ -309,14 +386,14 @@ async function runBenchmark(options, deps = {}) {
       else {
         // A half-finished generation can't be continued: start that request again.
         if (options.resume && action === "generate") fs.rmSync(path.join(runDir, request.id), { recursive: true, force: true });
-        result = await runOne(request, { runDir, gradeOnly: action === "grade", keys, client, graderModel: options.graderModel, maxCalls: options.maxCalls, replay, soffice: deps.soffice, visualCheck: options.visualCheck });
+        result = await runOne(request, { runDir, gradeOnly: action === "grade", keys, client, graderModel: options.graderModel, maxCalls: options.maxCalls, replay, soffice: deps.soffice, visualCheck: options.visualCheck, converter });
       }
       console.log(`  ${result.status}${result.grade ? ` · ${rubric.overallScore(result.grade)}` : ""}${result.error ? ` · ${result.error}` : ""}`);
       results.push(result);
       // Written after every request so an interrupted run still has a summary.
       const summary = rubric.summariseRun(results, {
         previous: options.compare ? readJson(options.compare) : null,
-        meta: { runId: path.basename(runDir), graderModel: options.graderModel, startedAt: new Date(started).toISOString(), elapsedMs: Date.now() - started, gradeOnly: Boolean(options.gradeOnly), resumed: Boolean(options.resume) },
+        meta: { runId: path.basename(runDir), graderModel: options.graderModel, startedAt: new Date(started).toISOString(), elapsedMs: Date.now() - started, gradeOnly: Boolean(options.gradeOnly), resumed: Boolean(options.resume), ...(options.gradeOnly ? {} : { print: options.print }) },
       });
       writeJson(path.join(runDir, "summary.json"), summary);
       fs.writeFileSync(path.join(runDir, "summary.md"), rubric.renderMarkdown(summary), { mode: 0o600 });
@@ -326,7 +403,7 @@ async function runBenchmark(options, deps = {}) {
   return readJson(path.join(runDir, "summary.json"));
 }
 
-const USAGE = `Usage: npm run benchmark:resources -- [--dry-run] [--firebase-secrets] [--visual-check] [--only id,id] [--subject maths|english]
+const USAGE = `Usage: npm run benchmark:resources -- [--dry-run] [--firebase-secrets] [--print production|libreoffice] [--converter-url <url>] [--visual-check] [--only id,id] [--subject maths|english]
          [--compare <summary.json>] [--grade-only <runDir>] [--resume <runDir>] [--output <dir>] [--grader-model <id>] [--max-calls N]`;
 
 if (require.main === module) {
@@ -338,4 +415,4 @@ if (require.main === module) {
   }).catch((err) => { console.error(err.message); process.exitCode = 1; });
 }
 
-module.exports = { acquireLock, docxToPdf, localPdfConverter, generationUsage, resumeAction, loadRequests, parseArgs, replayInput, runBenchmark, runOne, selectRequests };
+module.exports = { acquireLock, docxToPdf, gcloudAuthHeader, localPdfConverter, productionConverter, productionConverterUrl, generationUsage, resumeAction, loadRequests, parseArgs, replayInput, runBenchmark, runOne, selectRequests };
