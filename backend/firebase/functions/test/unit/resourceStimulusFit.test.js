@@ -20,6 +20,14 @@ describe("a second read of a chosen reading text (RES-159)", () => {
     assert.match(long, /\[\.\.\. the text continues\]$/);
   });
 
+  it("hands back what the read cost with its verdict, so the job can count it", async () => {
+    const usage = { inputTokens: 2100, outputTokens: 60 };
+    const counted = await readStimulusFit({ job, slot: { label: "poem" }, stimulus: poem, model: "claude-opus-5-5", callAi: async () => ({ parsed: { fits: true, problems: [], note: "" }, provider: "anthropic", usage }) });
+    assert.deepEqual(counted.aiUsage, { provider: "anthropic", usage });
+    const unnamed = await readStimulusFit({ job, slot: { label: "poem" }, stimulus: poem, model: "claude-opus-5-5", callAi: async () => ({ parsed: { fits: true, problems: [], note: "" }, usage }) });
+    assert.equal(unnamed.aiUsage.provider, "anthropic", "the provider is the reader model's when the call does not name it");
+  });
+
   it("asks as an optional step that runs beside the others, and reads the verdict", async () => {
     let seen;
     const verdict = await readStimulusFit({

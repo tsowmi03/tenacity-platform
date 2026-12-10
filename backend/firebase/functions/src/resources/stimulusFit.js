@@ -16,6 +16,7 @@
 // reads the finished booklet. A text it turns down leaves its slot open, and
 // the slot goes on to the next source as if the bank had nothing suitable.
 
+const { providerForModel } = require("./modelRegistry");
 const FIT_STAGE_ID = "sourcing.bank.second_read.v1";
 const FIT_EFFORT = "low";
 const FIT_MAX_TOKENS = 1500;
@@ -93,7 +94,7 @@ function readFit(out) {
 /** One read of a chosen text against the request. Throws when the call fails; the caller keeps the text. */
 async function readStimulusFit({ job, slot, stimulus, callAi, model, signal, anthropicApiKey, openaiApiKey }) {
   if (!model) throw Object.assign(new Error("No model available for the second read"), { code: "SECOND_READ_UNAVAILABLE" });
-  const { parsed } = await callAi({
+  const result = await callAi({
     anthropicApiKey,
     openaiApiKey,
     model,
@@ -111,7 +112,11 @@ async function readStimulusFit({ job, slot, stimulus, callAi, model, signal, ant
     bestEffort: true,
     concurrent: true,
   });
-  return readFit(parsed);
+  const verdict = readFit(result?.parsed);
+  // The caller of this read is not the one that counts a job's tokens, so
+  // what the read cost travels with its verdict and is counted with the
+  // bank's own pick.
+  return result?.usage ? { ...verdict, aiUsage: { provider: result.provider || providerForModel(model), usage: result.usage } } : verdict;
 }
 
 module.exports = { FIT_PROBLEMS, FIT_SCHEMA, FIT_STAGE_ID, FIT_SYSTEM_PROMPT, fitMessage, readFit, readStimulusFit };
