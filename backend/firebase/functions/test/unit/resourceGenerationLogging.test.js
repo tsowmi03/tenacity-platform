@@ -229,6 +229,13 @@ describe("one job's log read back as a story", () => {
     assert.match(formatTrace(summariseTrace([])), /No events found/);
   });
 
+  it("says when the job was run more than once", () => {
+    const twice = [{ ...base, timestamp: t(0), event: "job.queued", runId: "r1" }, { ...base, timestamp: t(50), event: "job.queued", runId: "r2" }];
+    assert.equal(summariseTrace(twice).runs, 2);
+    assert.match(formatTrace(summariseTrace(twice)), /2 runs of this job \(it was retried\)/);
+    assert.doesNotMatch(formatTrace(summariseTrace(twice.slice(0, 1))), /runs of this job/);
+  });
+
   it("groups a call by its purpose, then by its step without the batch number", () => {
     assert.equal(callName({ purpose: "bank.fit", stageId: "abc" }), "bank.fit");
     assert.equal(callName({ stageId: "questions.12" }), "questions");

@@ -58,6 +58,9 @@ function summariseTrace(entries) {
   const last = events[events.length - 1] || null;
   const workers = new Set(events.filter((event) => /^worker\.(claimed|continued)$/.test(event.event)).map((event) => event.invocationId || event.timestamp)).size;
 
+  // A retry by hand starts a new run of the same job, sometimes hours later.
+  const runs = new Set(events.map((event) => event.runId).filter(Boolean)).size;
+
   // Steps: a named stage is logged again by every worker that replays it.
   // The longest run is the one that did the work.
   const steps = new Map();
@@ -125,6 +128,7 @@ function summariseTrace(entries) {
     } : null,
     last: last ? { at: at(last), event: last.event, stageId: HASH.test(String(last.stageId || "")) ? (last.purpose || null) : (last.stageId || null) } : null,
     workers,
+    runs,
     steps: [...steps.values()],
     calls: [...calls.values()].map((row) => ({ ...row, models: [...row.models] })).sort((a, b) => b.started - a.started || a.name.localeCompare(b.name)),
     unnamedCalls: calls.get("(unnamed)")?.started || 0,
@@ -156,6 +160,7 @@ function formatTrace(summary, { verbose = false } = {}) {
     lines.push(`Time: ${duration(terminal.totalMs)} total · ${duration(terminal.activeMs)} working · ${duration(terminal.queueMs)} queued · ${summary.workers} worker${summary.workers === 1 ? "" : "s"} · ${num(terminal.providerCalls)} model calls · ${num(terminal.retries)} retries · ${num(terminal.fallbacks)} fallbacks`);
     if (terminal.replaced || terminal.dropped || terminal.fromBank) lines.push(`Booklet: ${num(terminal.fromBank)} textbook questions · ${num(terminal.replaced)} questions replaced · ${num(terminal.dropped)} diagrams left out`);
   } else lines.push(`So far: ${summary.workers} worker${summary.workers === 1 ? "" : "s"} · ${num(summary.calls.reduce((total, row) => total + row.started, 0))} model calls`);
+  if (summary.runs > 1) lines.push(`Note: ${summary.runs} runs of this job (it was retried). The left column counts from the first run's first line, so a gap is the wait between runs.`);
   if (summary.unnamedCalls) lines.push(`Note: ${summary.unnamedCalls} model call${summary.unnamedCalls === 1 ? " has" : "s have"} no name (made before RES-162, or a call site without a purpose).`);
 
   lines.push("", "Steps (the longest run of each; a step repeats once for every worker that replays it)");
