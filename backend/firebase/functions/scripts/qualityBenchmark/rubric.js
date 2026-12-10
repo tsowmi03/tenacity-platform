@@ -9,7 +9,10 @@ const GRADER_EFFORT = "high";
 const GRADER_MAX_TOKENS = 32000;
 // v2 (2026-11-18): an English "Marking guide" is for students and leaves
 // the answers out on purpose; v1 marked that down.
-const RUBRIC_VERSION = 2;
+// v3 (2026-12-10, RES-156): an English model answer for a question worth more
+// than 6 marks is a dot-point plan on purpose (the generator's model answer
+// rules 3 and 4); v2 called each one a major fault for not being an essay.
+const RUBRIC_VERSION = 3;
 
 // Score 0 means "not applicable"; it is left out of every average.
 const CRITERIA = Object.freeze([
@@ -56,7 +59,7 @@ const ANSWER_MODE_TEXT = Object.freeze({
   english: {
     none: "No answers (questions only)",
     answers: "Marking guide, for students: guidance on how to answer each question, deliberately without the answers",
-    worked: "Model answers: a full model response for each question",
+    worked: "Model answers. A question or part worth 6 marks or fewer gets a full model response in prose. One worth more than 6 marks (an extended response) deliberately gets a dot-point plan instead of prose: for analytical writing a thesis, each body paragraph's thesis, its evidence lines (quotation, technique, analysis), a link and a conclusion; for a student's own narrative, creative or discursive writing a central idea, then each scene or section, then the ending. Judge such a plan on whether it is specific, accurate and complete for the marks, and never mark it down for not being a written essay. In these essays the introduction is the thesis followed by each paragraph's thesis, and the conclusion is the introduction condensed, so a plan with those lines has modelled both",
   },
 });
 

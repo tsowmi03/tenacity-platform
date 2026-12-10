@@ -1,7 +1,7 @@
 "use strict";
 const { it, describe } = require("node:test");
 const assert = require("node:assert/strict");
-const { asksForSketch, blankSketchDiagrams } = require("../../src/resources/sketchQuestions");
+const { asksForSketch, blankSketchDiagrams, sketchRangeFor } = require("../../src/resources/sketchQuestions");
 
 describe("sketch questions get an empty number plane (RES-115)", () => {
   it("recognises an instruction to sketch, draw or plot, not a mention of a graph", () => {
@@ -33,6 +33,82 @@ describe("sketch questions get an empty number plane (RES-115)", () => {
     assert.equal(resource.questions[0].parts[0].diagram.type, "function-plot");
     assert.equal(resource.questions[0].parts[1].diagram.type, "coordinate-plane");
     assert.equal(resource.answers[0].diagram.type, "function-plot", "an answer may show the finished graph");
+  });
+});
+
+describe("a sketch grid fits the graph (RES-150)", () => {
+  const STANDARD = { minX: -6, maxX: 6, minY: -6, maxY: 6 };
+
+  it("holds the turning points the 10 Dec 2026 benchmark found off the grid (m08 Q14, Q15, Q17)", () => {
+    // Q14: the answer names the intercepts; the turning point (1, −9) between them comes from the equation.
+    assert.deepEqual(
+      sketchRangeFor(["Consider the parabola $y = x^{2} - 2x - 8$. Sketch the parabola.", "x-intercepts (-2, 0) and (4, 0); y-intercept (0, -8)."]),
+      { minX: -6, maxX: 6, minY: -10, maxY: 6 }
+    );
+    // Q15: vertex (2.5, 12.25), with typographic minus signs and a superscript.
+    assert.deepEqual(
+      sketchRangeFor(["Sketch the graph of y = −x² + 5x + 6 on the axes.", "Intercepts (−1, 0), (6, 0) and (0, 6); vertex (2.5, 12.25)."]),
+      { minX: -6, maxX: 7, minY: -6, maxY: 14 }
+    );
+    // Q17: fractions written in LaTeX.
+    assert.deepEqual(
+      sketchRangeFor(["Sketch the graph of $y = 4x^2 - 8x - 5$ on the number plane.", "x-intercepts $\\left(-\\frac{1}{2}, 0\\right)$ and $\\left(\\frac{5}{2}, 0\\right)$, y-intercept (0, -5)."]),
+      { minX: -6, maxX: 6, minY: -10, maxY: 6 }
+    );
+  });
+
+  it("draws a line over its stated domain (m07 Q3: y = 8 + 2x reaches 12)", () => {
+    for (const stem of ["Sketch the graph of y = 8 + 2x on the number plane for −6 ≤ x ≤ 2.", "Sketch the graph of $y = 8 + 2x$ for $-6 \\leq x \\leq 2$."]) {
+      assert.deepEqual(sketchRangeFor([stem]), { minX: -7, maxX: 6, minY: -6, maxY: 14 }, stem);
+    }
+  });
+
+  it("never shrinks the standard grid, and rounds a large one to its tick size", () => {
+    assert.deepEqual(sketchRangeFor(["Sketch y = (x - 1)(x - 5).", "Intercepts (1, 0), (5, 0) and (0, 5)."]), STANDARD);
+    assert.deepEqual(sketchRangeFor(["Plot the points A(1, 2) and B(30, 45)."]), { minX: -6, maxX: 32, minY: -6, maxY: 50 });
+  });
+
+  it("has nothing to say when the texts name no point or domain, or the numbers are not coordinates", () => {
+    assert.equal(sketchRangeFor(["Sketch the graph of y = 2/5x − 3 using the gradient-intercept method."]), null);
+    assert.equal(sketchRangeFor(["Sketch the cost line. A week costs (1500, 20000) dollars."]), null, "far beyond a printed grid");
+    assert.equal(sketchRangeFor([null, undefined]), null);
+  });
+
+  it("only evaluates a polynomial: a curve with an asymptote is sized by its points", () => {
+    assert.deepEqual(sketchRangeFor(["Sketch y = 1/x for -4 ≤ x ≤ 4.", "It passes through (1, 1) and (-1, -1)."]), STANDARD);
+    assert.deepEqual(sketchRangeFor(["Sketch y = 2^x for -2 ≤ x ≤ 5.", "(5, 32)"]), { minX: -6, maxX: 6, minY: -6, maxY: 34 });
+  });
+
+  it("gives a bank crop's blank plane the range saved with it, else what the question says", () => {
+    const crop = (extra) => ({ type: "source-image", image: Buffer.from("png"), width: 300, height: 200, ...extra });
+    const resource = { questions: [
+      { number: 1, stem: "Sketch the parabola y = x^2 - 2x - 8.", diagram: crop({ sketchRange: { minX: -6, maxX: 6, minY: -10, maxY: 6 } }) },
+      { number: 2, stem: "Sketch the graph of y = 8 + 2x for −6 ≤ x ≤ 2.", diagram: crop() },
+      { number: 3, stem: "Sketch the graph of y = x + 1.", diagram: crop({ sketchRange: { minX: 4, maxX: 1, minY: 0, maxY: 0 } }) },
+    ] };
+    blankSketchDiagrams(resource);
+    assert.deepEqual(resource.questions.map((q) => q.diagram), [
+      { type: "coordinate-plane", minX: -6, maxX: 6, minY: -10, maxY: 6, points: [] },
+      { type: "coordinate-plane", minX: -7, maxX: 6, minY: -6, maxY: 14, points: [] },
+      { type: "coordinate-plane", ...STANDARD, points: [] },
+    ]);
+  });
+
+  it("saves the range on the crop when the bank fills a sketch question, where the answer is known", () => {
+    const { applySwap } = require("../../src/resources/questionBankFill");
+    const png = Buffer.alloc(24);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+    png.write("IHDR", 12, "ascii");
+    png.writeUInt32BE(300, 16);
+    png.writeUInt32BE(200, 20);
+    const candidate = { id: "bank1", figures: [{ storagePath: "bank/1.png" }] };
+    const swap = (stem, answer) => {
+      const owner = { type: "short-answer", stem: "old", diagramType: "coordinate-plane", diagramBrief: "Empty axes." };
+      applySwap({ owner, kind: "part", answers: null, answerRows: [] }, { png, stem, answer, workingOut: "", candidate });
+      return owner.diagram;
+    };
+    assert.deepEqual(swap("Sketch the parabola y = x^2 - 2x - 8.", "Intercepts (-2, 0), (4, 0), (0, -8); turning point (1, -9).").sketchRange, { minX: -6, maxX: 6, minY: -10, maxY: 6 });
+    assert.equal("sketchRange" in swap("Use the graph to find the turning point.", "(1, -9)"), false, "only a sketch question is blanked");
   });
 });
 

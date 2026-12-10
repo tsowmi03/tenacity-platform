@@ -1,7 +1,7 @@
 "use strict";
 const { it, describe } = require("node:test");
 const assert = require("node:assert/strict");
-const { stripPipelineNotes, stripNoteSentences, hasNote } = require("../../src/resources/pipelineNotes");
+const { stripMarkAnnotations, stripMarkTags, stripPipelineNotes, stripNoteSentences, hasNote } = require("../../src/resources/pipelineNotes");
 
 describe("pipeline notes (RES-114)", () => {
   it("removes the notes seen in the RES-113 baseline and keeps the rest of the text", () => {
@@ -82,5 +82,45 @@ describe("pipeline notes on the build path (RES-114)", () => {
   it("tells the generator not to write such notes", () => {
     const { AUTHORSHIP_RULES } = require("../../src/resources/humanStyle");
     assert.match(AUTHORSHIP_RULES, /Never put notes about how the resource was made/);
+  });
+});
+
+describe("mark annotations in a resource without marks (RES-151)", () => {
+  it("takes out the marks the 10 Dec 2026 benchmark printed (m03, m07)", () => {
+    const resource = {
+      questions: [{ number: 7, stem: "Two parallel lines are cut by a transversal.", parts: [{ label: "a", stem: "Find x. (1 mark)" }, { label: "b", stem: "Give the reason why the two angles are equal. (1 mark)" }] }],
+      answers: [
+        { questionNumber: 3, answer: "Line through (0, 8)", workingOut: "Plot these points and join them with a straight line (1 mark).\nCompare with y = mx + c: gradient m = 2, y-intercept c = 8 (1 mark)." },
+        { questionNumber: 8, answer: "Gradient 2", workingOut: "Plot (0, 4) and (−6, 0) and draw a straight line through them.\nMarks: 1 gradient, 1 y-intercept, 1 x-intercept, 1 correct straight line sketch." },
+      ],
+    };
+    const removed = stripMarkAnnotations(resource);
+    assert.equal(removed.length, 5);
+    assert.deepEqual(resource.questions[0].parts.map((p) => p.stem), ["Find x.", "Give the reason why the two angles are equal."]);
+    assert.equal(resource.answers[0].workingOut, "Plot these points and join them with a straight line.\nCompare with y = mx + c: gradient m = 2, y-intercept c = 8.");
+    assert.equal(resource.answers[1].workingOut, "Plot (0, 4) and (−6, 0) and draw a straight line through them.");
+  });
+
+  it("keeps the line breaks of a worked solution and handles each, half and bracketed marks", () => {
+    assert.equal(stripMarkTags("Step one.\n\nStep two [2 marks]\nParts (a)–(c) (1.5 marks each).").text, "Step one.\n\nStep two\nParts (a)–(c).");
+  });
+
+  it("leaves marks that are what the sentence is about, and source texts", () => {
+    for (const text of ["A test has 20 marks. Sam scored 15 marks.", "Each part is worth (2 marks).", "She remarked on the marks on the wall.", "Find x (to 1 d.p.)."]) {
+      assert.deepEqual(stripMarkTags(text), { text, removed: [] }, text);
+    }
+    const resource = { stimulus: [{ sourceUrl: "https://example.org", passage: "He lost (2 marks) for lateness." }] };
+    assert.deepEqual(stripMarkAnnotations(resource), []);
+  });
+});
+
+describe("marks that are a question's data (RES-151)", () => {
+  const { stripMarkTags } = require("../../src/resources/pipelineNotes");
+  it("keeps a list of marks to work with, and still removes how the marks are shared out", () => {
+    const data = "Find the median of these test results.\nMarks: 40, 50, 60, 70, 80.";
+    assert.deepEqual(stripMarkTags(data), { text: data, removed: [] });
+    const both = stripMarkTags("Marks: 12, 15 and 19. Find the mean. (2 marks)\nMarks: 1 for the sum, 1 for the mean.");
+    assert.equal(both.text, "Marks: 12, 15 and 19. Find the mean.");
+    assert.equal(both.removed.length, 2);
   });
 });

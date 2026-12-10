@@ -1139,3 +1139,52 @@ describe("question bank fill: the worked solution (RES-137)", () => {
     assert.equal(readWorking({ ok: true, problems: ["incomplete"], note: "" }).ok, false, "a problem listed outweighs an ok");
   });
 });
+
+describe("a swapped part belongs under its question's stem (RES-154)", () => {
+  const { choosePrompt, sharedStemOf } = require("../../src/resources/questionBankFill");
+  const { fitPrompt, readFit, FIT_SCHEMA } = require("../../src/resources/questionBankFit");
+  const job = { year: 10, customPrompt: "" };
+  const candidates = [{ sourcePath: "Maths/Book.pdf", pageNumber: 3, label: "Q1", description: "a tree diagram" }];
+  const parent = { number: 7, stem: "A die is rolled and then a coin is tossed.", parts: [] };
+  const part = { label: "a", stem: "Draw a tree diagram.", marks: 2, type: "short-answer", skill: "two-step tree diagrams" };
+  const partSlot = { kind: "part", owner: part, parent, number: 7, partLabel: "a" };
+  const questionSlot = { kind: "question", owner: { ...part, number: 3 }, number: 3 };
+
+  it("shows the writer the stem a part is printed under, and lets it decline", () => {
+    const prompt = choosePrompt({ job, topic: "Probability", slot: partSlot, candidates, difficulty: "medium" });
+    assert.match(prompt, /It is part \(a\) of a question/);
+    assert.match(prompt, /"A die is rolled and then a coin is tossed\."/);
+    assert.match(prompt, /must not contradict that stem/);
+    assert.match(prompt, /what to find, the units, the rounding/);
+    assert.match(prompt, /If no candidate can carry a part that belongs under that stem, return choice 0/);
+  });
+
+  it("says nothing about a stem for a whole question or a part with no stem above it", () => {
+    assert.doesNotMatch(choosePrompt({ job, topic: "Probability", slot: questionSlot, candidates, difficulty: "medium" }), /It is part \(/);
+    assert.equal(sharedStemOf({ ...partSlot, parent: { number: 7, stem: "  " } }), "");
+    assert.equal(sharedStemOf(questionSlot), "");
+    assert.equal(sharedStemOf({ ...partSlot, parent: { stem: "x".repeat(900) } }).length, 600);
+  });
+
+  it("has the fit check reject a part that contradicts its stem", () => {
+    const prompt = fitPrompt({ stem: "Three coins are tossed. Find P(two heads).", options: [], sharedStem: sharedStemOf(partSlot) });
+    assert.match(prompt, /one part of a larger question, printed under this stem, which all its parts share: "A die is rolled and then a coin is tossed\."/);
+    assert.match(prompt, /what to find, the units, the rounding/);
+    assert.doesNotMatch(fitPrompt({ stem: "Find x.", options: [] }), /larger question/);
+    assert.ok(FIT_SCHEMA.properties.problems.items.enum.includes("stem_conflict"));
+    assert.deepEqual(readFit({ fits: false, problems: ["stem_conflict"], note: "Different experiment." }), { fits: false, problems: ["stem_conflict"], note: "Different experiment." });
+  });
+});
+
+describe("a swapped part is solved under its question's stem (RES-154)", () => {
+  const { questionAsPrinted } = require("../../src/resources/questionBankFill");
+  const parent = { number: 4, stem: "Find each length in centimetres, correct to one decimal place.", parts: [] };
+  it("puts the shared stem above the part for every independent solve", () => {
+    const slot = { kind: "part", owner: { label: "b", stem: "Find x." }, parent, number: 4, partLabel: "b" };
+    assert.equal(questionAsPrinted("Find x.", slot), "Find each length in centimetres, correct to one decimal place.\nFind x.");
+  });
+  it("leaves a whole question, and a part with no stem above it, as written", () => {
+    assert.equal(questionAsPrinted("Find x.", { kind: "question", owner: { stem: "Find x." }, number: 3 }), "Find x.");
+    assert.equal(questionAsPrinted("Find x.", { kind: "part", owner: {}, parent: { number: 4, stem: "  " }, number: 4, partLabel: "a" }), "Find x.");
+  });
+});

@@ -39,6 +39,9 @@ const FIT_PROBLEMS = Object.freeze([
   // RES-138: a question printed with its writer's second thoughts in it
   // ("Find ∠BCA and ∠ACD' is not needed. Find ∠BCA, and then...", live test).
   "question_unfinished",
+  // RES-154: a part swapped for a textbook question, printed under a stem it
+  // contradicts (a die-and-coin stem over a part about three coins, m09 Q7).
+  "stem_conflict",
 ]);
 
 const FIT_SCHEMA = Object.freeze({
@@ -52,7 +55,11 @@ const FIT_SCHEMA = Object.freeze({
   },
 });
 
-function fitPrompt({ stem, options }) {
+function fitPrompt({ stem, options, sharedStem }) {
+  const shared = String(sharedStem || "").trim();
+  const sharedRule = shared
+    ? `\n- The question is one part of a larger question, printed under this stem, which all its parts share: "${shared}". It must read correctly there. It does not contradict the stem's scenario or numbers (a stem about a die and a coin over a part about three coins does), and it follows what the stem tells every part to do: what to find, the units, the rounding. A stem that only introduces the parts ("Answer each part.") conflicts with nothing.`
+    : "";
   return `This diagram will be printed beside the question below in a student's worksheet. Check whether they belong together. Don't solve the question.
 
 Question: ${stem}${options?.length ? `\nOptions: ${options.join(" | ")}` : ""}
@@ -65,7 +72,7 @@ It fits only if all of these hold:
 - The diagram is not cluttered with markings for another question: several lines, shapes or labels the question never uses, enough to leave a student unsure what to look at (for example an angle θ and a 38° on a question that only uses side lengths). Other labelled parts of the same figure are fine: the other angles of the triangle, a second line on the same graph, the scale on the axes.
 - The diagram has nothing else from the page: no other questions, answer options, instructions, empty answer boxes or stray text.
 - It is a diagram, not a fragment of text.
-- The question reads as finished: no notes to self, corrections, abandoned or repeated instructions, or other leftover drafting.
+- The question reads as finished: no notes to self, corrections, abandoned or repeated instructions, or other leftover drafting.${sharedRule}
 
 List each problem found (none if it fits) and give a one-sentence note.`;
 }

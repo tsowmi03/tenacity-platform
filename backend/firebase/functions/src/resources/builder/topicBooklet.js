@@ -25,7 +25,7 @@ const {
   renderStimulusItems,
 } = require("./common");
 const { BRAND } = require("./branding");
-const { cleanText, makeDefinitionTable, makeWorkedExampleTable, paragraph } = require("./shared");
+const { cleanText, formatSubject, makeDefinitionTable, makeWorkedExampleTable, paragraph } = require("./shared");
 const {
   assertArray,
   assertObject,
@@ -252,6 +252,17 @@ function topicForAnswer(resource, answer) {
   return "Answers";
 }
 
+// RES-153. A quiz section is usually named after the sub-topic it tests, so
+// its answers were filed under that sub-topic's practice answers and the
+// numbering ran 1–8 then 1–3 again (10 Dec 2026 benchmark, m04 and m08). Quiz
+// answers get a heading of their own.
+const QUIZ_HEADING = "End of Topic Quiz";
+function quizAnswerHeading(section) {
+  const name = cleanText(section || "");
+  if (!name) return QUIZ_HEADING;
+  return /\bquiz\b/i.test(name) ? name : `${QUIZ_HEADING}: ${name}`;
+}
+
 function topicAnswers(resource) {
   const answers = resource.answers;
   if (Array.isArray(answers)) return answers;
@@ -264,7 +275,7 @@ function topicAnswers(resource) {
     })));
     rows.push(...asArray(answers.endQuizAnswers).map((answer) => ({
       ...answer,
-      section: answer.section || "End of Topic Quiz",
+      section: quizAnswerHeading(answer.section),
     })));
   }
   rows.push(...asArray(resource.endQuizAnswers));
@@ -320,7 +331,8 @@ async function buildTopicBookletDocx(resource, options = {}) {
     alignment: AlignmentType.CENTER,
     spacing: { after: 180 },
   }));
-  children.push(paragraph(`Year ${year || "-"} ${subject || ""}`, {
+  // RES-155. The cover names the subject as a reader would: "Year 8 English".
+  children.push(paragraph(`Year ${year || "-"} ${formatSubject(subject) || ""}`, {
     alignment: AlignmentType.CENTER,
     color: BRAND.LIGHT_BLUE,
     size: BRAND.FONT_SIZE_H2,

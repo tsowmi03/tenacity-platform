@@ -42,6 +42,7 @@ const { FIT_EFFORT, FIT_SCHEMA, fitPrompt, readFit } = require("./questionBankFi
 const { WORKING_EFFORT, WORKING_SCHEMA, answerRefersElsewhere, readWorking, workingLooksUnsettled, workingPrompt } = require("./questionBankWorking");
 const { searchQuestions, createEmbedder } = require("../questionBank/search");
 const { pngSize, SOURCE_IMAGE } = require("./sourceImages");
+const { asksForSketch, sketchRangeFor } = require("./sketchQuestions");
 const { sameAnswer } = require("../questionBank/answerKeys");
 const { systemFlag } = require("../questionBank/review");
 const { noteProgress } = require("./progressModel");
@@ -397,6 +398,24 @@ function slotMarks(slot) {
   return Number(slot.owner.marks) || parts || 1;
 }
 
+// RES-154. The stem a part is printed under, which a swap leaves as written.
+// The 10 Dec 2026 benchmark printed "A die is rolled and a coin is tossed"
+// over a swapped-in part about three coins (m09 Q7), and "Find each
+// hypotenuse" over a part asking for an angle (m06 Q4): the part's writer and
+// the fit check were never shown the stem.
+const SHARED_STEM_LIMIT = 600;
+function sharedStemOf(slot) {
+  if (slot?.kind !== "part" || typeof slot.parent?.stem !== "string") return "";
+  return slot.parent.stem.trim().slice(0, SHARED_STEM_LIMIT);
+}
+
+// A part is solved and read as the student meets it: under the stem its
+// parts share, which can carry what to find, the units or the rounding.
+function questionAsPrinted(stem, slot) {
+  const shared = sharedStemOf(slot);
+  return shared ? `${shared}\n${stem}` : stem;
+}
+
 function slotQuestionText(slot) {
   if (slot.kind === "part") return `${slot.parent?.stem ? `${slot.parent.stem}\n` : ""}(${slot.partLabel}) ${slot.owner.stem}`;
   if (slot.kind === "whole") return [slot.owner.stem, ...(slot.owner.parts || []).map((part) => `(${part.label}) ${part.stem}`)].join("\n");
@@ -458,6 +477,10 @@ function choosePrompt({ job, topic, slot, candidates, difficulty, relaxSkill = f
   // the only statement of what the slot tests.
   const wanted = skill ? `testing ${skill}` : "testing the same skill as the question below";
   const replaced = skill ? "" : `\n\nThe question it replaces:\n${slotQuestionText(slot)}`;
+  const sharedStem = sharedStemOf(slot);
+  const shared = sharedStem
+    ? `\n\nIt is part (${slot.partLabel}) of a question. It is printed under the stem that question's parts share, which stays as written:\n"${sharedStem}"\nThe part must read correctly there. It works on its own diagram, but it must not contradict that stem: where the stem sets a scenario, the part is about that scenario, and what the stem tells every part to do (what to find, the units, the rounding) holds for this part too. Do not repeat the stem. If no candidate can carry a part that belongs under that stem, return choice 0.`
+    : "";
   const exact = tutorNamesExactDiagram(job.customPrompt)
     ? `The one exception is an exact function or measurement that the tutor's request above names for a diagram (for example "graph y = x² + 2x + 3"): if this question is the one that must show it, a candidate suits only if it shows exactly that, and if none does, return choice 0 with tutorSpecified true. A topic or a kind of diagram is not this. Otherwise tutorSpecified is false.`
     : "Set tutorSpecified to false.";
@@ -470,7 +493,7 @@ function choosePrompt({ job, topic, slot, candidates, difficulty, relaxSkill = f
   const format = multipleChoice
     ? " It is multiple choice: give exactly four options as plain text without letters, one of them correct and the others plausible mistakes, and give the correct option's text as the answer."
     : " Leave options empty.";
-  return `A Year ${job.year} maths resource on "${topic}" needs a question ${wanted}, ${level}, worth ${marks} mark(s).${brief}${replaced}
+  return `A Year ${job.year} maths resource on "${topic}" needs a question ${wanted}, ${level}, worth ${marks} mark(s).${brief}${replaced}${shared}
 
 Write it on one of these original textbook diagrams. The images follow in candidate order.
 
@@ -573,6 +596,13 @@ function applySwap(slot, out) {
   owner.diagram = out.png
     ? { type: SOURCE_IMAGE, image: out.png, width, height, storagePath: out.candidate.figures[0].storagePath, questionBankId: out.candidate.id }
     : null;
+  // RES-150. A sketch question's crop is printed as a blank number plane
+  // (sketchQuestions). The answer is known here and not on the question, so
+  // the grid that holds its intercepts and turning point is worked out now.
+  if (owner.diagram && asksForSketch(out.stem)) {
+    const sketchRange = sketchRangeFor([out.stem, out.answer, out.workingOut, ...(out.altWorking || [])]);
+    if (sketchRange) owner.diagram.sketchRange = sketchRange;
+  }
   delete owner.diagramType;
   // RES-117. The brief described the drawn diagram this crop replaces.
   delete owner.diagramBrief;
@@ -830,6 +860,9 @@ async function applyQuestionBank({
   }
 
   async function fillSlot(plan) {
+    // RES-154. Every independent solve and reading of a part sees the stem
+    // above it, as the writer did. The part's own text is what is printed.
+    const asked = (stem) => questionAsPrinted(stem, plan.slot);
     if (!plan.candidates.length) return { skip: "no_candidates" };
     const run = async () => {
       const crops = [];
@@ -861,7 +894,7 @@ async function applyQuestionBank({
       // printed; an adapted question has no book answer and is checked below.
       const book = chosenOut.approach !== "adapted" ? tidy(candidate.bookAnswer?.answer) : null;
       if (book) return settleWithBook({ candidate, png, stem, options, book, first: { answer, workingOut: tidy(chosenOut.workingOut) }, label });
-      const check = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem, options, answer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Checking the textbook question for ${label}`);
+      const check = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem: asked(stem), options, answer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Checking the textbook question for ${label}`);
       const approach = chosenOut.approach === "adapted" ? "adapted" : "original";
       // RES-137: the check's own solution stands by, in case the writer's
       // working is not fit to print.
@@ -875,10 +908,10 @@ async function applyQuestionBank({
       const disagreed = (reason) => ({ skip: "check_disagreed", reason, rejectedFamilies: [questionFamily(candidate)] });
       const solution = tidy(check?.answer);
       if (!solution) return disagreed(check?.note);
-      const final = await call([{ type: "text", text: finalAnswerPrompt({ stem, options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Reading the check's answer for ${label}`);
+      const final = await call([{ type: "text", text: finalAnswerPrompt({ stem: asked(stem), options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Reading the check's answer for ${label}`);
       const checkAnswer = tidy(final?.answer);
       if (final?.answered !== true || !checkAnswer) return disagreed(check?.note);
-      const recheck = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem, options, answer: checkAnswer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Re-checking the textbook question for ${label}`);
+      const recheck = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem: asked(stem), options, answer: checkAnswer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Re-checking the textbook question for ${label}`);
       if (!recheck?.agrees) return disagreed(recheck?.note || check?.note);
       return { candidate: plan.candidates[pick - 1], png, stem, options, answer: checkAnswer, approach, workingOut: solution };
     };
@@ -892,13 +925,13 @@ async function applyQuestionBank({
     const agree = async (a, b, stem) => {
       const quick = sameAnswer(a, b);
       if (quick !== null) return quick;
-      const out = await call([{ type: "text", text: `Question: ${stem}\n\nAnswer A: ${a}\nAnswer B: ${b}\n\nDo A and B give the same answer (allowing for equivalent forms and the rounding the question asks for)?` }], SAME_SCHEMA, CHECK_EFFORT, "Comparing with the book's answer");
+      const out = await call([{ type: "text", text: `Question: ${asked(stem)}\n\nAnswer A: ${a}\nAnswer B: ${b}\n\nDo A and B give the same answer (allowing for equivalent forms and the rounding the question asks for)?` }], SAME_SCHEMA, CHECK_EFFORT, "Comparing with the book's answer");
       return Boolean(out?.same);
     };
     const settleWithBook = async ({ candidate, png, stem, options, book, first, label }) => {
       const base = { candidate, png, stem, options, approach: "original" };
       if (await agree(first.answer, book, stem)) return { ...base, answer: book, workingOut: first.workingOut, answerSource: "book" };
-      const second = await call([imageBlock(png), { type: "text", text: resolvePrompt({ stem, options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Re-solving the textbook question for ${label}`);
+      const second = await call([imageBlock(png), { type: "text", text: resolvePrompt({ stem: asked(stem), options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Re-solving the textbook question for ${label}`);
       const secondAnswer = tidy(second?.answer);
       const secondWorking = tidy(second?.workingOut);
       if (secondAnswer && await agree(secondAnswer, book, stem)) return { ...base, answer: book, workingOut: secondWorking, answerSource: "book" };
@@ -924,7 +957,7 @@ async function applyQuestionBank({
         // answer the checks confirmed (review on #420).
         const restate = async (solution) => {
           if (!solution) return null;
-          const final = await call([{ type: "text", text: finalAnswerPrompt({ stem, options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Writing out the answer for ${label}`);
+          const final = await call([{ type: "text", text: finalAnswerPrompt({ stem: asked(stem), options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Writing out the answer for ${label}`);
           const restated = tidy(final?.answer);
           return final?.answered === true && restated && !answerRefersElsewhere(restated) ? restated : null;
         };
@@ -944,7 +977,7 @@ async function applyQuestionBank({
         if (workingLooksUnsettled(working)) { problems.push("self_correcting"); return false; }
         let verdict;
         try {
-          verdict = readWorking(await call([{ type: "text", text: workingPrompt({ stem, options, answer, working }) }], WORKING_SCHEMA, WORKING_EFFORT, `Reading the working for ${label}`));
+          verdict = readWorking(await call([{ type: "text", text: workingPrompt({ stem: asked(stem), options, answer, working }) }], WORKING_SCHEMA, WORKING_EFFORT, `Reading the working for ${label}`));
         } catch (err) {
           if (err?.name === "AbortError" || err?.resourceControl) throw err;
           verdict = readWorking(null);
@@ -956,7 +989,7 @@ async function applyQuestionBank({
         if (await fitToPrint(working)) return { ...out, answer, workingOut: working, ...(working === out.workingOut ? {} : { workingSource: "second_solve" }) };
       }
       // One fresh solve, used only if it reaches the confirmed answer.
-      const fresh = await call([imageBlock(out.png), { type: "text", text: resolvePrompt({ stem, options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Writing the working for ${label}`);
+      const fresh = await call([imageBlock(out.png), { type: "text", text: resolvePrompt({ stem: asked(stem), options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Writing the working for ${label}`);
       const freshWorking = tidy(fresh?.workingOut);
       if (tidy(fresh?.answer) && await agree(tidy(fresh.answer), answer, stem) && await fitToPrint(freshWorking)) {
         return { ...out, answer, workingOut: freshWorking, workingSource: "fresh_solve" };
@@ -984,7 +1017,7 @@ async function applyQuestionBank({
       if (out.skip) return out;
       let fit;
       try {
-        fit = readFit(await call([imageBlock(out.png), { type: "text", text: fitPrompt({ stem: out.stem, options: out.options }) }], FIT_SCHEMA, FIT_EFFORT, `Checking the textbook diagram fits ${label}`));
+        fit = readFit(await call([imageBlock(out.png), { type: "text", text: fitPrompt({ stem: out.stem, options: out.options, sharedStem: sharedStemOf(plan.slot) }) }], FIT_SCHEMA, FIT_EFFORT, `Checking the textbook diagram fits ${label}`));
       } catch (err) {
         if (err?.name === "AbortError" || err?.resourceControl) throw err;
         fit = readFit(null);
@@ -1060,6 +1093,8 @@ module.exports = {
   applyQuestionBank,
   applySwap,
   bankSlots,
+  choosePrompt,
+  questionAsPrinted, sharedStemOf,
   slotMarks,
   slotQuestionText,
   slotSkill,
