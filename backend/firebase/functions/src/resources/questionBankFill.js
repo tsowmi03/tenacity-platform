@@ -409,6 +409,13 @@ function sharedStemOf(slot) {
   return slot.parent.stem.trim().slice(0, SHARED_STEM_LIMIT);
 }
 
+// A part is solved and read as the student meets it: under the stem its
+// parts share, which can carry what to find, the units or the rounding.
+function questionAsPrinted(stem, slot) {
+  const shared = sharedStemOf(slot);
+  return shared ? `${shared}\n${stem}` : stem;
+}
+
 function slotQuestionText(slot) {
   if (slot.kind === "part") return `${slot.parent?.stem ? `${slot.parent.stem}\n` : ""}(${slot.partLabel}) ${slot.owner.stem}`;
   if (slot.kind === "whole") return [slot.owner.stem, ...(slot.owner.parts || []).map((part) => `(${part.label}) ${part.stem}`)].join("\n");
@@ -853,6 +860,9 @@ async function applyQuestionBank({
   }
 
   async function fillSlot(plan) {
+    // RES-154. Every independent solve and reading of a part sees the stem
+    // above it, as the writer did. The part's own text is what is printed.
+    const asked = (stem) => questionAsPrinted(stem, plan.slot);
     if (!plan.candidates.length) return { skip: "no_candidates" };
     const run = async () => {
       const crops = [];
@@ -884,7 +894,7 @@ async function applyQuestionBank({
       // printed; an adapted question has no book answer and is checked below.
       const book = chosenOut.approach !== "adapted" ? tidy(candidate.bookAnswer?.answer) : null;
       if (book) return settleWithBook({ candidate, png, stem, options, book, first: { answer, workingOut: tidy(chosenOut.workingOut) }, label });
-      const check = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem, options, answer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Checking the textbook question for ${label}`);
+      const check = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem: asked(stem), options, answer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Checking the textbook question for ${label}`);
       const approach = chosenOut.approach === "adapted" ? "adapted" : "original";
       // RES-137: the check's own solution stands by, in case the writer's
       // working is not fit to print.
@@ -898,10 +908,10 @@ async function applyQuestionBank({
       const disagreed = (reason) => ({ skip: "check_disagreed", reason, rejectedFamilies: [questionFamily(candidate)] });
       const solution = tidy(check?.answer);
       if (!solution) return disagreed(check?.note);
-      const final = await call([{ type: "text", text: finalAnswerPrompt({ stem, options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Reading the check's answer for ${label}`);
+      const final = await call([{ type: "text", text: finalAnswerPrompt({ stem: asked(stem), options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Reading the check's answer for ${label}`);
       const checkAnswer = tidy(final?.answer);
       if (final?.answered !== true || !checkAnswer) return disagreed(check?.note);
-      const recheck = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem, options, answer: checkAnswer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Re-checking the textbook question for ${label}`);
+      const recheck = await call([imageBlock(png), { type: "text", text: checkPrompt({ stem: asked(stem), options, answer: checkAnswer }) }], CHECK_SCHEMA, CHECK_EFFORT, `Re-checking the textbook question for ${label}`);
       if (!recheck?.agrees) return disagreed(recheck?.note || check?.note);
       return { candidate: plan.candidates[pick - 1], png, stem, options, answer: checkAnswer, approach, workingOut: solution };
     };
@@ -915,13 +925,13 @@ async function applyQuestionBank({
     const agree = async (a, b, stem) => {
       const quick = sameAnswer(a, b);
       if (quick !== null) return quick;
-      const out = await call([{ type: "text", text: `Question: ${stem}\n\nAnswer A: ${a}\nAnswer B: ${b}\n\nDo A and B give the same answer (allowing for equivalent forms and the rounding the question asks for)?` }], SAME_SCHEMA, CHECK_EFFORT, "Comparing with the book's answer");
+      const out = await call([{ type: "text", text: `Question: ${asked(stem)}\n\nAnswer A: ${a}\nAnswer B: ${b}\n\nDo A and B give the same answer (allowing for equivalent forms and the rounding the question asks for)?` }], SAME_SCHEMA, CHECK_EFFORT, "Comparing with the book's answer");
       return Boolean(out?.same);
     };
     const settleWithBook = async ({ candidate, png, stem, options, book, first, label }) => {
       const base = { candidate, png, stem, options, approach: "original" };
       if (await agree(first.answer, book, stem)) return { ...base, answer: book, workingOut: first.workingOut, answerSource: "book" };
-      const second = await call([imageBlock(png), { type: "text", text: resolvePrompt({ stem, options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Re-solving the textbook question for ${label}`);
+      const second = await call([imageBlock(png), { type: "text", text: resolvePrompt({ stem: asked(stem), options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Re-solving the textbook question for ${label}`);
       const secondAnswer = tidy(second?.answer);
       const secondWorking = tidy(second?.workingOut);
       if (secondAnswer && await agree(secondAnswer, book, stem)) return { ...base, answer: book, workingOut: secondWorking, answerSource: "book" };
@@ -947,7 +957,7 @@ async function applyQuestionBank({
         // answer the checks confirmed (review on #420).
         const restate = async (solution) => {
           if (!solution) return null;
-          const final = await call([{ type: "text", text: finalAnswerPrompt({ stem, options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Writing out the answer for ${label}`);
+          const final = await call([{ type: "text", text: finalAnswerPrompt({ stem: asked(stem), options, solution }) }], FINAL_ANSWER_SCHEMA, FINAL_ANSWER_EFFORT, `Writing out the answer for ${label}`);
           const restated = tidy(final?.answer);
           return final?.answered === true && restated && !answerRefersElsewhere(restated) ? restated : null;
         };
@@ -967,7 +977,7 @@ async function applyQuestionBank({
         if (workingLooksUnsettled(working)) { problems.push("self_correcting"); return false; }
         let verdict;
         try {
-          verdict = readWorking(await call([{ type: "text", text: workingPrompt({ stem, options, answer, working }) }], WORKING_SCHEMA, WORKING_EFFORT, `Reading the working for ${label}`));
+          verdict = readWorking(await call([{ type: "text", text: workingPrompt({ stem: asked(stem), options, answer, working }) }], WORKING_SCHEMA, WORKING_EFFORT, `Reading the working for ${label}`));
         } catch (err) {
           if (err?.name === "AbortError" || err?.resourceControl) throw err;
           verdict = readWorking(null);
@@ -979,7 +989,7 @@ async function applyQuestionBank({
         if (await fitToPrint(working)) return { ...out, answer, workingOut: working, ...(working === out.workingOut ? {} : { workingSource: "second_solve" }) };
       }
       // One fresh solve, used only if it reaches the confirmed answer.
-      const fresh = await call([imageBlock(out.png), { type: "text", text: resolvePrompt({ stem, options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Writing the working for ${label}`);
+      const fresh = await call([imageBlock(out.png), { type: "text", text: resolvePrompt({ stem: asked(stem), options }) }], RESOLVE_SCHEMA, RESOLVE_EFFORT, `Writing the working for ${label}`);
       const freshWorking = tidy(fresh?.workingOut);
       if (tidy(fresh?.answer) && await agree(tidy(fresh.answer), answer, stem) && await fitToPrint(freshWorking)) {
         return { ...out, answer, workingOut: freshWorking, workingSource: "fresh_solve" };
@@ -1084,7 +1094,7 @@ module.exports = {
   applySwap,
   bankSlots,
   choosePrompt,
-  sharedStemOf,
+  questionAsPrinted, sharedStemOf,
   slotMarks,
   slotQuestionText,
   slotSkill,

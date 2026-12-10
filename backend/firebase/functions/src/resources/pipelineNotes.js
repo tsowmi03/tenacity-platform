@@ -107,6 +107,9 @@ function stripPipelineNotes(resource) {
 // marks out of the wording.
 const MARK_TAG = /[ \t]*[([]\s*\d+(?:\.5)?\s*marks?(?:\s+each)?\s*[)\]]/gi;
 const MARKS_LINE = /^\s*marks?\s*:/i;
+// "Marks: 40, 50, 60, 70, 80." is the data of a statistics question, not a
+// note on how a question is marked: a run of three or more numbers.
+const NUMBER_LIST = /\d+(?:\.\d+)?(?:\s*(?:,|;|\band\b)\s*\d+(?:\.\d+)?){2,}/i;
 
 // "Each part is worth (2 marks)" is a sentence about marks, not a tag on one.
 const MARK_TAG_IS_OBJECT = /\b(?:worth|of|for|is|are|total|totals|totalling)\s*$/i;
@@ -120,7 +123,7 @@ function stripMarkTags(text) {
   for (const line of source.split("\n")) {
     // A line or closing sentence that only lists how the marks are shared out.
     const sentences = splitSentences(line).filter((sentence) => {
-      if (!MARKS_LINE.test(sentence)) return true;
+      if (!MARKS_LINE.test(sentence) || NUMBER_LIST.test(sentence)) return true;
       removed.push(sentence.trim());
       return false;
     });

@@ -113,3 +113,14 @@ describe("mark annotations in a resource without marks (RES-151)", () => {
     assert.deepEqual(stripMarkAnnotations(resource), []);
   });
 });
+
+describe("marks that are a question's data (RES-151)", () => {
+  const { stripMarkTags } = require("../../src/resources/pipelineNotes");
+  it("keeps a list of marks to work with, and still removes how the marks are shared out", () => {
+    const data = "Find the median of these test results.\nMarks: 40, 50, 60, 70, 80.";
+    assert.deepEqual(stripMarkTags(data), { text: data, removed: [] });
+    const both = stripMarkTags("Marks: 12, 15 and 19. Find the mean. (2 marks)\nMarks: 1 for the sum, 1 for the mean.");
+    assert.equal(both.text, "Marks: 12, 15 and 19. Find the mean.");
+    assert.equal(both.removed.length, 2);
+  });
+});

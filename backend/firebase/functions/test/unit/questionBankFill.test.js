@@ -1175,3 +1175,16 @@ describe("a swapped part belongs under its question's stem (RES-154)", () => {
     assert.deepEqual(readFit({ fits: false, problems: ["stem_conflict"], note: "Different experiment." }), { fits: false, problems: ["stem_conflict"], note: "Different experiment." });
   });
 });
+
+describe("a swapped part is solved under its question's stem (RES-154)", () => {
+  const { questionAsPrinted } = require("../../src/resources/questionBankFill");
+  const parent = { number: 4, stem: "Find each length in centimetres, correct to one decimal place.", parts: [] };
+  it("puts the shared stem above the part for every independent solve", () => {
+    const slot = { kind: "part", owner: { label: "b", stem: "Find x." }, parent, number: 4, partLabel: "b" };
+    assert.equal(questionAsPrinted("Find x.", slot), "Find each length in centimetres, correct to one decimal place.\nFind x.");
+  });
+  it("leaves a whole question, and a part with no stem above it, as written", () => {
+    assert.equal(questionAsPrinted("Find x.", { kind: "question", owner: { stem: "Find x." }, number: 3 }), "Find x.");
+    assert.equal(questionAsPrinted("Find x.", { kind: "part", owner: {}, parent: { number: 4, stem: "  " }, number: 4, partLabel: "a" }), "Find x.");
+  });
+});
