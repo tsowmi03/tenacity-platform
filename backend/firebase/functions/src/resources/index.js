@@ -6132,6 +6132,9 @@ const recoverStuckResourceJobs = onSchedule(
 );
 
 module.exports = {
+  logBankFill,
+  logStimulusBank,
+  jobShape,
   answerModeForJob,
   canRepairJob,
   saveGeneratedResource,

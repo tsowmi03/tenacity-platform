@@ -4,6 +4,7 @@ const { checkpointFor } = require("./resourceCheckpoints");
 const { withTransientRetries } = require("./providerBudget");
 const { providerForModel } = require("./modelRegistry");
 const { resourceEvent, resourceStage } = require("./resourceLog");
+const { failureReason, isProgrammingError } = require("./failureName");
 const { fromDate } = require("../shared/timestamps");
 const { countedWorkDone, estimateProgress, loadTimingStats, noteProgress, phaseForStage, phaseIndex, trackWait } = require("./progressModel");
 
@@ -257,7 +258,8 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
       failure = err;
       // A capacity deferral before a retry is logged as provider.deferred, not a failure.
       if (providerStarted !== undefined && !providerFinished && !err?.queueNotBeforeMs) resourceEvent(job, "provider.failed", { model: activeModel, provider: providerForModel(activeModel),
-        responseId: err?.responseId, errorCode: err?.code || "PROVIDER_FAILURE", httpStatus: err?.status, durationMs: Date.now() - providerStarted, ...err?.usage }, signal?.aborted ? "info" : "error");
+        // RES-162. A request our own code got wrong is not the provider's failure.
+        responseId: err?.responseId, errorCode: err?.code || (isProgrammingError(err) ? "INTERNAL_ERROR" : "PROVIDER_FAILURE"), reason: failureReason(err), httpStatus: err?.status, durationMs: Date.now() - providerStarted, ...err?.usage }, signal?.aborted ? "info" : "error");
       if (providerResult?.usage) { err.usage = providerResult.usage; err.provider = providerResult.provider; }
       const recoverable = ["RESOURCE_STAGE_TIMEOUT", "RESOURCE_BATCH_INVALID", "RESOURCE_PLAN_INVALID"].includes(err?.code) ||
         (!err?.resourceControl && !err?.refusal && !signal?.aborted && (err?.modelFailure || [429, 503, 529].includes(err?.status)));

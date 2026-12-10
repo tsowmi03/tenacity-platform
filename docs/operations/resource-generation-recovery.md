@@ -712,6 +712,84 @@ booklet and Mixed review for a longer booklet.
 
 The failed job can be retried: Retry runs it in sections.
 
+## RES-162: finding where a job went wrong
+
+Start here when a booklet failed, came out wrong or took too long.
+
+```sh
+cd backend/firebase/functions
+npm run resources:trace -- JOB_ID            # one job's story, from Cloud Logging
+npm run resources:trace -- --failures        # failed jobs of the last 7 days, and what they share
+npm run resources:trace -- --file path/to/events.jsonl   # a local replay or a benchmark booklet
+```
+
+`--staging` reads staging, `--days N` sets how far back to read (Cloud Logging
+keeps 30 days), `--verbose` adds every free-form line and `--json` prints the
+summary as data. It only reads, and needs `gcloud` signed in. The job id is the
+`resourceJobs` document id: it is in the portal's address bar when a resource's
+details are open.
+
+The trace prints, in order:
+
+- **The request and the outcome.** Subject, year, resource type and answer
+  mode (never a name or the prompt). A failure names the step, the code, the
+  reason and the question: `FAILED at document.build · SCHEMA_INVALID ·
+  (must_not_be_empty) · Question 4 · worksheet.questions[3].stem`.
+- **Steps**, with the longest run of each. A long job is carried by many
+  workers and each one logs the steps it replays, so the raw log of one job
+  can run past 4,000 lines; the trace folds the repeats into `×19`.
+- **Model calls by purpose**: how many, how many failed or were retried, the
+  time and the tokens. Every call has a name: its `stageId` (`plan.v2`,
+  `questions.3`) or its `purpose` (`bank.fit`, `bank.solve`, `diagram.fill`,
+  `diagram.repair`, `diagram.judge`, `math.repair`, `editor.fix`,
+  `question.replace_write`, `sourcing.text_plan`, and so on). A call logged as
+  `(unnamed)` was made by a version from before 11 December 2026.
+- **Problems**: every warning and error.
+- **Decisions and repairs**: what the bank gave each diagram question and why
+  the others were drawn (`bank.fill_resolved`, `bank.slot_drawn`), what the
+  English bank gave each reading text (`sourcing.bank_resolved`,
+  `sourcing.bank_fallback`), each diagram repair attempt and how it ended
+  (`diagrams.repair_attempt`, `diagrams.repair_resolved`), a diagram look that
+  disagreed (`diagrams.look_disagreed`), what the build tidied
+  (`document.notes_removed`, `document.marks_removed`), page repairs, the
+  editor's rounds, replaced questions and the email (`delivery.resolved`).
+
+Rules the log now keeps, each held by a test in
+`test/unit/resourceGenerationLogging.test.js`:
+
+- **A field is never dropped silently.** `resourceEvent` logs only the fields
+  listed in `FIELDS` (`src/resources/resourceLog.js`), so that a prompt, a
+  booklet's words or a student's name can never reach the log. Twenty fields
+  that callers passed were not on the list and vanished. `npm test` now runs
+  with `RESOURCE_LOG_STRICT=1`, where an unlisted field throws; production
+  still leaves it out and carries on. A new field is added to `FIELDS`.
+- **Every model call has a name.** A new call site passes `stageId` (when its
+  result is a step of its own) or `purpose` (a label for the log only). The
+  purpose is no part of the request, so adding one never changes where a
+  result is saved or repeats a call already paid for.
+- **A fault in our own code is named as one.** A `TypeError` thrown while
+  building a request used to be logged as `PROVIDER_FAILURE`. It is now
+  `INTERNAL_ERROR` with `reason: TypeError at apiClient.js:242`. This is how
+  the diagram look (RES-159) was found to have failed on every booklet: the
+  request had no system prompt, the client refused it before sending, and an
+  optional step that fails says nothing to the tutor.
+- **An optional step that fails is a warning, not an error** (`optional:
+  true` on its events), so an error in the log is a failed booklet.
+- **A warning or error says so in the event** (`level`), so a local replay's
+  `events.jsonl` reads the same as Cloud Logging.
+- Code that is not handed the job (the document build) logs with
+  `resourceNote`, against the job whose step it runs in. These lines used to
+  carry no job id at all.
+
+The job's last event (`job.completed`, `job.failed`) also carries the kind of
+request, the warning codes, and how many questions were replaced, diagrams
+left out and textbook questions used, so a search of final events finds the
+jobs that lost something without opening each one:
+
+```text
+jsonPayload.message="resource_lifecycle" AND jsonPayload.event="job.completed" AND jsonPayload.droppedCount>0
+```
+
 ## Weekly health check of the live generator
 
 In a quiet week (school holidays) no tutor generates anything, so a deploy,

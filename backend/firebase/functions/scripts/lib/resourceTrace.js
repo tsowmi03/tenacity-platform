@@ -8,7 +8,7 @@
 //
 // Pure functions only: scripts/traceResourceJob.js fetches the entries.
 
-const NOISE = /^(stage\.(started|completed|yielded|stopped)|provider\.(started|completed)|checkpoint\.|progress\.reported|worker\.(claimed|continued))/;
+const NOISE = /^(job\.queued$|stage\.(started|completed|yielded|stopped)|provider\.(started|completed)|checkpoint\.|progress\.reported|worker\.(claimed|continued))/;
 const TERMINAL = /^job\.(completed|failed|cancelled|superseded)$/;
 const IDENTITY = new Set(["timestamp", "schemaVersion", "invocationId", "stageExecutionId", "attemptId", "runId", "jobId", "durationMs", "level", "severity", "message", "completedStages"]);
 const HASH = /^[0-9a-f]{32,}$/;
