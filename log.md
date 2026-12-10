@@ -327,6 +327,19 @@ omitted, and open follow-ups are tracked at the bottom.
 - Tenacity's deliberate choices (placeholder name, black and white printing, plans in place of prose for long English answers, no mark allocations when marks are off) are written once, in `houseRules.js`, and given to both the editor and the benchmark's grader.
 - Setting: `RESOURCE_BOOKLET_EDITOR` is `repair` (the default), `read` (warnings only) or `off`.
 
+- Measured on the 20-booklet benchmark, against the same print without the editor or the early checks (RES-159):
+
+  | | Before | After |
+  |---|---|---|
+  | Overall (out of 5) | 4.11 | 4.36 |
+  | Maths | 3.99 | 4.38 |
+  | English | 4.24 | 4.35 |
+  | Major faults per booklet | 0.6 | 0.3 |
+  | Booklets scoring under 4 | 6 | 3 |
+
+  Accuracy rose from 4.25 to 4.75 and answers from 3.88 to 4.35. Ten booklets scored higher, seven the same, and three fell by about a third of a point or less. The result is saved in `scripts/qualityBenchmark/baselines/2026-12-11-editor.json`.
+- The ticket's target of under 0.2 major faults per booklet was not reached. The six that remain are three diagrams left out of a parallel-lines worksheet, two missing graphs in a statistics study guide, and one marking guide that gives two answers away (backlog item 27).
+
 **Why:** Seven fixes in one week (RES-150 to RES-156) each patched a single fault the benchmark had found. A reader of the finished pages catches faults nobody has written a rule for.
 
 **Status:** Live. Deployed with Cloud Functions.
@@ -366,7 +379,7 @@ omitted, and open follow-ups are tracked at the bottom.
 - When marks are off, a marking criterion no longer starts with its marks: "1 mark: a thesis that…" prints as "A thesis that…". RES-151 had taken marks out of questions and worked solutions but not out of criteria.
 - The editor (RES-158) knows both rules and reports a booklet that breaks them.
 
-**Why:** Tom's decision of 10 December 2026: Years 5 and 6 are not taught the terms. A Year 5 worksheet with marks off printed "2 marks: an ETA that…" on every line of its marking guide.
+**Why:** Tom's decision of 10 December 2026: Years 5 and 6 are not taught the terms, which closes the backlog item on "ETA" in marking guides (11 December 2026). A Year 5 worksheet with marks off printed "2 marks: an ETA that…" on every line of its marking guide.
 
 **Status:** Live. Deployed with Cloud Functions.
 
@@ -10695,18 +10708,16 @@ three original repositories.
     with working out" cannot add working there (RES-36 left it alone). Adding
     `workingOut` grows the largest schema sent (~4.4KB), so it needs a live
     check against the API's grammar-size limit first. About an hour.
-27. **Resource faults left from the 10 December 2026 benchmark** — found by
-    the RES-156 baseline run and not yet ticketed: drawn parallel-line and
-    Venn diagrams that contradict their question (right angles for a 70°
-    angle, no shading on a "shaded region" question); study guides that
-    describe a box plot or histogram without drawing one; answer lines that
-    spill onto a near-blank page; a quiz question that repeats a worked
-    example; a stray "·" after an equation at the end of a sentence; a long
-    18th-century poem chosen for a Year 5 worksheet that asked for a short
-    one. Each is a few hours.
-28. **"ETA" in marking guides for students** — English marking guides for
-    Years 5 to 9 use "ETA" without explaining it. Needs Tom's decision on
-    whether younger years should see the term at all.
+27. **Resource faults left from the 11 December 2026 benchmark** — what the
+    booklet editor (RES-158) and the early checks (RES-159) did not put
+    right. (a) A drawn diagram that fails its look and cannot be redrawn is
+    left out, so a worksheet asked for "a diagram for each question" loses
+    some: the parallel-lines redraw needs to succeed more often. (b) The
+    editor cannot add a diagram that was never there, so a study guide still
+    describes a box plot or histogram without drawing one. (c) One repair of
+    a weak student marking guide wrote two answers into it, and the second
+    read did not catch that. (d) Answer lines still spill onto a near-blank
+    page in some booklets. Each is a few hours.
 
 
 
