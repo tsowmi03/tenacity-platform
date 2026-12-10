@@ -148,9 +148,9 @@ describe("failure events carry the name (RES-134)", () => {
     }
   });
 
-  it("the new fields pass the log's allow-list, and content does not", () => {
+  it("the new fields pass the log's allow-list, and content does not", async () => {
     const { events, job } = collect();
-    resourceEvent(job, "job.failed", { errorCode: "SCHEMA_INVALID", reason: "must_not_be_empty", failedStage: "document.build", questionLabel: "Question 4", fieldPath: "worksheet.questions[3].stem", stem: SECRET, errorMessage: SECRET });
+    await require("./lenientLog").lenientLog(() => resourceEvent(job, "job.failed", { errorCode: "SCHEMA_INVALID", reason: "must_not_be_empty", failedStage: "document.build", questionLabel: "Question 4", fieldPath: "worksheet.questions[3].stem", stem: SECRET, errorMessage: SECRET }));
     assert.deepEqual(Object.keys(events[0]).sort(), ["errorCode", "event", "failedStage", "fieldPath", "jobId", "questionLabel", "reason", "runId", "schemaVersion", "timestamp"]);
   });
 

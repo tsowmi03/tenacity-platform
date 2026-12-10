@@ -143,6 +143,7 @@ async function settleOmittedDiagrams({ job, parsed, omissions, callAi, model, ef
   let items = [];
   try {
     const { parsed: answer } = await callAi({
+      purpose: "diagram.omission_check",
       progressPhase: "diagrams",
       apiKey: null,
       model,

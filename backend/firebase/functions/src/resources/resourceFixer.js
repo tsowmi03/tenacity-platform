@@ -491,6 +491,7 @@ async function fixResource({
   const canReplace = typeof replaceQuestion === "function";
 
   const { parsed } = await callAi({
+    purpose: fromEditor ? "editor.fix" : "document.fix",
     model,
     maxTokens: FIXER_MAX_TOKENS,
     effort: FIXER_EFFORT,

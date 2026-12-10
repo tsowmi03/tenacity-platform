@@ -147,7 +147,20 @@ function failureReason(err) {
     const name = String(err?.name || "Error").replace(/[^\w]/g, "").slice(0, 40) || "Error";
     return at ? `${name} at ${at}`.slice(0, MAX_REASON_LENGTH) : name;
   }
+  // RES-162. A fault in our own code that surfaces inside a model call (a
+  // request built without a field the client requires) is filed as a model
+  // or provider failure, which hides it: the diagram look failed that way on
+  // every booklet. Say what was thrown and where.
+  if (isProgrammingError(err)) {
+    const at = thrownAt(err);
+    return at ? `${err.name} at ${at}`.slice(0, MAX_REASON_LENGTH) : err.name;
+  }
   return undefined;
+}
+
+/** A TypeError and its kin, thrown by code and not answered by a provider. */
+function isProgrammingError(err) {
+  return ["TypeError", "RangeError", "ReferenceError", "SyntaxError"].includes(String(err?.name || "")) && !statusOf(err) && !err?.resourceControl;
 }
 
 /**
@@ -166,4 +179,4 @@ function failureFields(err) {
   return fields;
 }
 
-module.exports = { failureCode, failureFields, failureReason, slug, thrownAt };
+module.exports = { failureCode, failureFields, failureReason, isProgrammingError, slug, thrownAt };

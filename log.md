@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-11 | [One command shows where a resource job went wrong (RES-162)](#2026-12-11--one-command-shows-where-a-resource-job-went-wrong-res-162) |
 | 2026-12-11 | [An editor reads every finished booklet and has its faults put right (RES-158)](#2026-12-11--an-editor-reads-every-finished-booklet-and-has-its-faults-put-right-res-158) |
 | 2026-12-11 | [Reading texts and drawn diagrams are checked before the booklet depends on them (RES-159)](#2026-12-11--reading-texts-and-drawn-diagrams-are-checked-before-the-booklet-depends-on-them-res-159) |
 | 2026-12-11 | [Page repairs reach the tutor (RES-161)](#2026-12-11--page-repairs-reach-the-tutor-res-161) |
@@ -312,6 +313,26 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-11 — One command shows where a resource job went wrong (RES-162)
+
+**What changed**
+- New command: `npm run resources:trace -- JOB_ID` (in `backend/firebase/functions`) reads one job's log from Cloud Logging and prints its story: the kind of request, how it ended and where, each step and how long it took, every model call grouped by what it was for, every warning and error, and each decision and repair. `--failures` lists the failed jobs of the last week and what they have in common. `--file` reads a local replay or a benchmark booklet. It only reads.
+- Every model call is now named in the log. Before, 117 of the 126 calls in one trigonometry paper were logged under a hash, so nobody could tell a textbook-question check from a diagram repair. Each call now says what it is for (`bank.fit`, `diagram.repair`, `editor.fix`, `math.repair` and so on). The name is for the log only: it does not change the request, or where its result is saved.
+- The log no longer loses fields silently. It keeps only an approved list of fields, so that a prompt, a booklet's words or a student's name can never reach it. About twenty fields that the code passed were not on the list and vanished. They are added, and the tests now fail when code passes a field the log would drop.
+- Decisions that were recorded only on the job, or not at all, are logged: which questions took a textbook diagram and why each of the others was drawn; what the English bank gave each reading text; each diagram repair attempt and how it ended; a diagram look that disagreed; what the document build tidied; diagrams left out; a preview that failed to upload; and the email.
+- About sixty free-form log lines, some with no job id, are now events that carry the job, the step and the reason.
+- A fault in our own code that surfaces inside a model call is named as one (`INTERNAL_ERROR`, with the file and line), not as a provider failure.
+- A step the booklet can do without logs a warning when it fails, so an error in the log means a failed booklet.
+- A job's last log line carries the kind of request, the warning codes, and how many questions were replaced, diagrams left out and textbook questions used.
+- The operations guide has a section on finding where a job went wrong.
+- The three settings added with the editor and the early checks (RES-158, RES-159) now have values in both projects' settings files. Without them the first production deploy of the editor stopped at its dry run and changed nothing; the editor went live with this deploy. A test now fails when a declared setting has no value.
+
+**Why:** When a booklet came out wrong, finding the step that caused it meant reading thousands of raw log lines, most of them repeats. The first trace run on a real booklet found a fault at once: the diagram look added in RES-159 had failed on every booklet, in one millisecond, because its request was missing a field. It was fixed before RES-159 shipped.
+
+**Status:** Live. Deployed to production Cloud Functions.
 
 ---
 
