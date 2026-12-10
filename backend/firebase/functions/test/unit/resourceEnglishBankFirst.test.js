@@ -438,6 +438,30 @@ describe("a second reader for the text the pick chose (RES-159)", () => {
     assert.deepEqual(usage.fallbacks, []);
   });
 
+  // Codex review of #468: the reads were paid for and missing from the job's tokens.
+  it("keeps what the reads cost on the record, beside the pick's own tokens", async () => {
+    const reads = [{ fits: true, problems: [], note: "", aiUsage: { provider: "anthropic", usage: { inputTokens: 2000, outputTokens: 50, cachedInputTokens: 0 } } },
+      { fits: false, problems: ["too_hard"], note: "", aiUsage: { provider: "anthropic", usage: { inputTokens: 3000, outputTokens: 70 } } }];
+    const { usage } = await run({
+      plannedTexts: [planned(), planned({ type: "poem", themes: ["ships"] })],
+      stimuli: [prose("a"), prose("p", { type: "poem", wordCount: 120 })],
+      callAi: async () => ({ parsed: { picks: [{ slot: 1, choice: 1, reason: "fits" }, { slot: 2, choice: 2, reason: "fits" }] }, provider: "openai", usage: { inputTokens: 900, outputTokens: 40 } }),
+      secondReader: async () => reads.shift(),
+    });
+    assert.deepEqual(usage.aiUsage, { provider: "openai", usage: { inputTokens: 900, outputTokens: 40 } });
+    assert.deepEqual(usage.readerUsage, { provider: "anthropic", usage: { inputTokens: 5000, outputTokens: 120, cachedInputTokens: 0 } });
+    const totals = {};
+    require("../../src/resources").addBankUsage(totals, usage);
+    assert.equal(totals.openai.inputTokens, 900);
+    assert.equal(totals.anthropic.inputTokens, 5000);
+    assert.equal(totals.anthropic.outputTokens, 120);
+  });
+
+  it("records no reader tokens when no read reported any", async () => {
+    const { usage } = await run({ secondReader: async () => ({ fits: true, problems: [], note: "" }) });
+    assert.equal("readerUsage" in usage, false);
+  });
+
   it("leaves the slot open for a text the reader turns down", async () => {
     const { texts, usage } = await run({ secondReader: async () => ({ fits: false, problems: ["too_hard", "wrong_length"], note: "Archaic and long." }) });
     assert.equal(texts.size, 0);

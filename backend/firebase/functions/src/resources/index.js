@@ -729,6 +729,17 @@ function addUsage(target, provider, usage) {
   };
 }
 
+/**
+ * The English bank's own model calls: its pick of the texts (RES-78) and the
+ * second read of each text it chose (RES-159). Neither goes through the
+ * caller that counts a job's tokens, so both are kept on the bank's record
+ * and added here.
+ */
+function addBankUsage(target, bankUsage) {
+  addUsage(target, bankUsage?.aiUsage?.provider, bankUsage?.aiUsage?.usage);
+  addUsage(target, bankUsage?.readerUsage?.provider, bankUsage?.readerUsage?.usage);
+}
+
 // Who and what a job's AI calls belong to in PostHog LLM analytics (RES-42):
 // the tutor, the generation attempt (one trace) and the job (one session).
 function posthogFieldsForJob(job) {
@@ -3758,7 +3769,7 @@ async function runGenerationPipelineLogged(job, deps) {
   if (!stimulusSourcing.used) resourceEvent(job, "stage.skipped", { stageId: "sourcing.stimulus", reason: stimulusSourcing.warning ? "source_unavailable" : "not_required" });
   const sourceState = sourceStateFromSourcing({ passageSourcing, stimulusSourcing });
   // RES-78. The bank's text pick isn't part of the planner's usage.
-  addUsage(usageByProvider, sourceState.stimulusBankUsage?.aiUsage?.provider, sourceState.stimulusBankUsage?.aiUsage?.usage);
+  addBankUsage(usageByProvider, sourceState.stimulusBankUsage);
   if (sourceState.sourcePlanner?.usageByProvider) {
     for (const [provider, usage] of Object.entries(
       sourceState.sourcePlanner.usageByProvider
@@ -4899,7 +4910,7 @@ async function queueResourceFallback({ db, storage, job, err, clock }) {
     };
     // RES-78. These tokens are in the failed attempt's usage merged below, so
     // the next attempt must not count them again.
-    const { aiUsage: _countedBankUsage, ...bankUsage } = current.stimulusBankUsage || {};
+    const { aiUsage: _countedBankUsage, readerUsage: _countedReaderUsage, ...bankUsage } = current.stimulusBankUsage || {};
     tx.update(jobRef, {
       ...(current.stimulusBankUsage ? { stimulusBankUsage: bankUsage } : {}),
       status: "fallback_pending",
@@ -6132,6 +6143,7 @@ const recoverStuckResourceJobs = onSchedule(
 );
 
 module.exports = {
+  addBankUsage,
   logBankFill,
   logStimulusBank,
   jobShape,

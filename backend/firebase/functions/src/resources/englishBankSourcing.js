@@ -716,6 +716,17 @@ async function sourceSetFromBank({
             return null;
           }
         }));
+        // What the reads cost, kept beside the pick's own tokens. The reader
+        // is a different model from the pick, so it has its own entry.
+        for (const verdict of verdicts) {
+          const read = verdict?.aiUsage;
+          if (!read?.usage) continue;
+          const total = usage.readerUsage || { provider: read.provider, usage: {} };
+          for (const [key, value] of Object.entries(read.usage)) {
+            if (Number.isFinite(Number(value))) total.usage[key] = (Number(total.usage[key]) || 0) + Number(value);
+          }
+          usage.readerUsage = total;
+        }
         for (let index = chosen.length - 1; index >= 0; index -= 1) {
           if (verdicts[index]?.fits !== false) continue;
           const [{ slot }] = chosen.splice(index, 1);
