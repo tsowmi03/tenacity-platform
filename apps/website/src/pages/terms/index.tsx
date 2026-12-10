@@ -103,7 +103,8 @@ export default function Terms() {
         If a student is unable to attend a scheduled lesson, Tenacity may, at its
         discretion, offer a make-up lesson based on availability. However, refunds
         or partial credits will not be issued for missed lessons unless otherwise
-        agreed in writing.
+        agreed in writing. Unused lesson tokens expire at midnight Sydney time
+        at the start of 1 January each year, beginning 1 January 2027.
       </p>
       <p>
         Tenacity may, at its discretion, offer discounts based on specific
