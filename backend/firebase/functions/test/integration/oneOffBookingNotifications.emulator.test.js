@@ -18,6 +18,7 @@ const {
 } = require("../../lib/notifications/attendance");
 const { resetAdminTokensCache } = require("../../lib/notifications/shared");
 const { enrolOneOffStudentsImpl } = require("../../src/attendance/enrolOneOffStudents");
+const { lessonTokenYear } = require("../../src/users/lessonTokenBalance");
 const { getAdmin, clearCollection, clearCollectionGroup } = require("../helpers/emulator");
 const { installMessagingSpy } = require("../helpers/messagingSpy");
 
@@ -59,7 +60,9 @@ describe("one-off booking notifications (emulator)", () => {
   // A parent books with lesson tokens: the callable takes one per child
   // added, with the seat (MOB-64).
   async function seed({ capacity = 6, attendance = ["other-1"], lessonTokens = 5 } = {}) {
-    await db.collection("users").doc(PARENT_ID).set({ role: "parent", lessonTokens });
+    await db.collection("users").doc(PARENT_ID).set({
+      role: "parent", lessonTokens, lessonTokensYear: lessonTokenYear(new Date()),
+    });
     await db.collection("users").doc("admin-1").set({ role: "admin" });
     await db
       .collection("userTokens")

@@ -4,6 +4,7 @@ const { FieldValue } = require("firebase-admin/firestore");
 
 const { sessionIsCancelled } = require("./cancelledSession");
 const { planOneOffEnrolment } = require("./oneOffEnrolmentPlan");
+const { availableLessonTokens, lessonTokenYear } = require("../users/lessonTokenBalance");
 const { HOLD_COLLECTION, capacityAfterHolds } = require("./oneOffSeatHolds");
 
 /**
@@ -52,7 +53,7 @@ async function enrolOneOffStudentsImpl({
   respectHolds = false,
   notifyAdminsViaTrigger = false,
   paymentIntentId = null,
-  now = new Date(),
+  now,
 }) {
   if (!db) throw new TypeError("enrolOneOffStudentsImpl requires db");
   if (!classId) throw new TypeError("enrolOneOffStudentsImpl requires classId");
@@ -107,6 +108,7 @@ async function enrolOneOffStudentsImpl({
       }
     }
 
+    const transactionTime = now ?? new Date();
     let capacity = typeof classData.capacity === "number" ? classData.capacity : 0;
     if (respectHolds) {
       // Seats reserved for payments still at the card sheet. Off unless the
@@ -120,7 +122,7 @@ async function enrolOneOffStudentsImpl({
       capacity = capacityAfterHolds({
         capacity,
         holds: heldSnap.docs.map((doc) => doc.data()),
-        now,
+        now: transactionTime,
         excludePaymentIntentId: paymentIntentId,
       });
     }
@@ -139,8 +141,8 @@ async function enrolOneOffStudentsImpl({
         return { ok: false, reason: "payer_not_found" };
       }
       const payerData = payerSnap.data() || {};
-      const before =
-        typeof payerData.lessonTokens === "number" ? payerData.lessonTokens : 0;
+      const year = lessonTokenYear(transactionTime);
+      const before = availableLessonTokens(payerData, year);
       const cost = plan.toEnrol.length;
       if (cost > before) {
         return {
@@ -152,7 +154,7 @@ async function enrolOneOffStudentsImpl({
       }
       tokens = { charged: cost, before, after: before - cost };
       if (cost > 0) {
-        transaction.update(payerRef, { lessonTokens: tokens.after });
+        transaction.update(payerRef, { lessonTokens: tokens.after, lessonTokensYear: year });
       }
     }
 

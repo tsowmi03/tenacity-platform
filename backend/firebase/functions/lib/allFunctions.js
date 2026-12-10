@@ -49,6 +49,7 @@ const {
 const {
   adminAdjustLessonTokens,
 } = require("../src/users/adjustLessonTokens");
+const { resetAnnualLessonTokens } = require("../src/users/resetAnnualLessonTokens");
 const { adminCreateStudent } = require("../src/students/createStudent");
 const { adminUpdateStudent } = require("../src/students/updateStudent");
 const { adminDeleteStudent } = require("../src/students/deleteStudent");
@@ -196,6 +197,7 @@ module.exports = Object.assign(
     previewParentEmailBlast,
     syncGoogleCalendar,
     reconcileOneOffPayments,
+    resetAnnualLessonTokens,
     getReferralLink,
     createGroupChat,
     getGroupChatAccess,

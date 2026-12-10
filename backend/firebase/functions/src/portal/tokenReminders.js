@@ -1,5 +1,6 @@
 "use strict";
 
+const { availableLessonTokens, lessonTokenYear } = require("../users/lessonTokenBalance");
 const { writeAuditLog } = require("../shared/auditLog");
 const { assertArray, assertString, validateShape } = require("../shared/validation");
 const { portalCallable } = require("./callable");
@@ -28,11 +29,13 @@ async function remindTokenHoldersImpl({ payload, actor, deps }) {
   if (!db) throw new TypeError("remindTokenHoldersImpl requires db");
   if (!actor?.uid) throw new TypeError("remindTokenHoldersImpl requires actor.uid");
   const parents = await readDocs(db, "users", payload.parentIds);
-  const stamp = (clock ? clock() : new Date()).toISOString();
+  const at = clock ? clock() : new Date();
+  const year = lessonTokenYear(at);
+  const stamp = at.toISOString();
   const results = [];
   for (const uid of payload.parentIds) {
     const parent = parents[uid];
-    const tokens = parent && parent.role === "parent" && typeof parent.lessonTokens === "number" ? parent.lessonTokens : 0;
+    const tokens = parent?.role === "parent" ? availableLessonTokens(parent, year) : 0;
     if (tokens <= 0) {
       results.push({ uid, reminded: false, skipped: "no-tokens" });
       continue;
@@ -44,7 +47,7 @@ async function remindTokenHoldersImpl({ payload, actor, deps }) {
         uid,
         role: "parent",
         title: tokens === 1 ? "You have a lesson token" : `You have ${tokens} lesson tokens`,
-        body: `Use ${tokens === 1 ? "it" : "them"} to book an extra class in the app whenever it suits you.`,
+        body: `Use ${tokens === 1 ? "it" : "them"} to book an extra class in the app before 1 January (Sydney time).`,
         data: { type: "lesson_reminder" },
         source: "callable:adminRemindTokenHolders",
         eventId: `tokenReminder:${uid}:${stamp}`,

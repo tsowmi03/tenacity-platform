@@ -15,6 +15,7 @@ const cancelledSession_1 = require("../../src/attendance/cancelledSession");
 const send_1 = require("../../src/notifications/send");
 const params_1 = require("firebase-functions/params");
 const auditLog_1 = require("../../src/shared/auditLog");
+const { availableLessonTokens, lessonTokenYear, recordLessonTokenExpiry } = require("../../src/users/lessonTokenBalance");
 const NO_LESSON_TOKENS_MESSAGE = "You don't have a lesson token for this booking. Pay for the class instead.";
 function requiredString(data, key) {
     const value = data[key];
@@ -612,7 +613,8 @@ exports.notifyStudentAbsence = (0, https_1.onCall)(async (request) => {
         if (!attendanceDate) {
             throw new https_1.HttpsError("failed-precondition", "Attendance date is missing or invalid.");
         }
-        const tokenAwarded = (0, absence_1.shouldAwardAbsenceLessonToken)(attendanceDate);
+        const now = new Date();
+        const tokenAwarded = (0, absence_1.shouldAwardAbsenceLessonToken)(attendanceDate, now);
         const classDay = classData.day || "Unknown day";
         const classTime = classData.startTime
             ? (0, shared_1.to12Hour)(classData.startTime)
@@ -630,8 +632,12 @@ exports.notifyStudentAbsence = (0, https_1.onCall)(async (request) => {
             },
         });
         if (tokenAwarded) {
+            const parent = parentSnap.data() || {};
+            const year = lessonTokenYear(now);
+            recordLessonTokenExpiry({ db, transaction, uid: parentId, user: parent, year, at: now });
             transaction.update(parentRef, {
-                lessonTokens: firestore_2.FieldValue.increment(1),
+                lessonTokens: availableLessonTokens(parent, year) + 1,
+                lessonTokensYear: year,
             });
         }
         return {

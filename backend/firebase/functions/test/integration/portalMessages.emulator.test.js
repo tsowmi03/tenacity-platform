@@ -319,16 +319,19 @@ describe("portal messages and records (firestore emulator)", () => {
 
   describe("token reminders", () => {
     it("reminds only parents who still hold a token and have a device", async () => {
-      await user("pia", { role: "parent", lessonTokens: 2 });
+      await user("pia", { role: "parent", lessonTokens: 2, lessonTokensYear: 2030 });
       await user("quin", { role: "parent", lessonTokens: 0 });
-      await user("rae", { role: "parent", lessonTokens: 1 });
+      await user("rae", { role: "parent", lessonTokens: 1, lessonTokensYear: 2030 });
+      await user("expired", { role: "parent", lessonTokens: 3, lessonTokensYear: 2029 });
+      await device("expired");
       await device("pia");
       await device("quin");
-      const out = await remindTokenHoldersImpl({ payload: { parentIds: ["pia", "quin", "rae"] }, actor, deps: deps() });
+      const out = await remindTokenHoldersImpl({ payload: { parentIds: ["pia", "quin", "rae", "expired"] }, actor, deps: deps() });
       assert.deepEqual(out.results, [
         { uid: "pia", reminded: true },
         { uid: "quin", reminded: false, skipped: "no-tokens" },
         { uid: "rae", reminded: false },
+        { uid: "expired", reminded: false, skipped: "no-tokens" },
       ]);
       assert.equal(out.reminded, 1);
       assert.equal(messaging.sent[0].notification.title, "You have 2 lesson tokens");

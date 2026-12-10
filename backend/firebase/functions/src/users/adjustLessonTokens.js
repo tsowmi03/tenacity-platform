@@ -7,6 +7,7 @@ const admin = require("firebase-admin");
 const { requireAdminCallable } = require("../auth/requireAdmin");
 const { toHttpsError } = require("../shared/errors");
 const { displayName, writeAuditLog } = require("../shared/auditLog");
+const { availableLessonTokens, lessonTokenYear, recordLessonTokenExpiry } = require("./lessonTokenBalance");
 const { updatedMeta } = require("../shared/timestamps");
 const {
   assertString,
@@ -70,7 +71,9 @@ async function adjustLessonTokensImpl({ payload, actor, deps }) {
         "lessonTokens can only be adjusted on parent users"
       );
     }
-    before = typeof userData.lessonTokens === "number" ? userData.lessonTokens : 0;
+    const at = clock ? clock() : new Date();
+    const year = lessonTokenYear(at);
+    before = availableLessonTokens(userData, year);
     after = mode === "set" ? value : before + value;
     if (after < 0) {
       throw new HttpsError(
@@ -78,9 +81,11 @@ async function adjustLessonTokensImpl({ payload, actor, deps }) {
         `lessonTokens would go negative (current=${before}, delta=${value})`
       );
     }
+    recordLessonTokenExpiry({ db, transaction: txn, uid, user: userData, year, at });
     txn.update(ref, {
       lessonTokens: after,
-      ...updatedMeta(actor.uid, clock),
+      lessonTokensYear: year,
+      ...updatedMeta(actor.uid, () => at),
     });
   });
 

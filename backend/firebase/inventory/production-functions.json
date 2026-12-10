@@ -54,6 +54,7 @@
         "invoiceReminderScheduler",
         "reconcileOneOffPayments",
         "recoverStuckResourceJobs",
+        "resetAnnualLessonTokens",
         "rolloverTermData",
         "sweepResourceDeliveries",
         "syncGoogleCalendar"
@@ -161,6 +162,7 @@
       "recordAuditEvent",
       "recoverStuckResourceJobs",
       "rescheduleStudentToDifferentClass",
+      "resetAnnualLessonTokens",
       "retryResourceJob",
       "rolloverTermData",
       "sendAdminEnrolmentEmail",
