@@ -58,13 +58,15 @@ const FIX_SCHEMA = obj({
   leaveOutQuestions: arrayOf(int),
 });
 
-const SYSTEM_PROMPT = `You repair a teaching resource for a tutoring company. The resource is held as JSON and turned into a printed booklet by a document builder. The builder, or the check of the printed pages, has refused it. You are given the failure, the fields of the resource it concerns, and what earlier repair attempts changed. Work out what is wrong and return the smallest change that lets the booklet be built and printed correctly.
-
-How the resource's text is written:
+const HOW_TEXT_IS_WRITTEN = `How the resource's text is written:
 - Maths is LaTeX, either inline with no delimiters or between $...$. Keep whichever the field already uses.
 - The builder typesets a LaTeX subset: ^ and _ with braces for anything longer than one character (x^{12}, a_{n+1}), \\frac{a}{b}, \\sqrt{x}, \\sqrt[3]{x}, |x| for absolute value, \\begin{cases}...\\end{cases}, \\begin{pmatrix}...\\end{pmatrix}, \\text{words}, Greek letters and common symbols (\\times, \\div, \\leq, \\pi, \\theta, \\mid). Put a space between a command and the letters that follow it. Notation outside the subset may not typeset: rewrite it inside the subset, or in plain words.
 - A $ on its own is money, written before the amount ($15).
-- Bold is **two asterisks tight around the words**. There is no other Markdown, and no HTML tags or entities.
+- Bold is **two asterisks tight around the words**. There is no other Markdown, and no HTML tags or entities.`;
+
+const SYSTEM_PROMPT = `You repair a teaching resource for a tutoring company. The resource is held as JSON and turned into a printed booklet by a document builder. The builder, or the check of the printed pages, has refused it. You are given the failure, the fields of the resource it concerns, and what earlier repair attempts changed. Work out what is wrong and return the smallest change that lets the booklet be built and printed correctly.
+
+${HOW_TEXT_IS_WRITTEN}
 
 What you may do:
 - edits: set a listed field to a new value. "path" is exactly as listed. "kind" says what the value is: "text" (the new text goes in "text"), "number" (the number goes in "text"), "list" (a list of texts, such as answer options, goes in "list"), or "null", "true", "false". Leave "text" empty and "list" empty when they are not used. You may also set a field that is missing from a listed object, by giving the path it would have.
@@ -81,6 +83,36 @@ Rules:
 - If you cannot tell what to change, return no actions.
 
 Return only JSON: {"diagnosis": string, "edits": [{"path": string, "kind": string, "text": string, "list": [string]}], "replaceQuestions": [number], "removeDiagrams": [number], "leaveOutQuestions": [number]}. "diagnosis" is one sentence saying what was wrong. No markdown fences.`;
+
+// RES-158. The same actions, asked for by the booklet editor instead of a
+// failure. A failure wants the smallest change that lets the booklet print;
+// a note wants the fault put right, which can mean a new answer, a reworded
+// question or a guide entry written again.
+const NOTES_SYSTEM_PROMPT = `You revise a teaching resource for a tutoring company. The resource is held as JSON and turned into a printed booklet by a document builder. An editor has read the printed booklet and listed what is wrong with it. You are given the editor's notes and the fields of the resource they concern. Make the changes that put each note right.
+
+${HOW_TEXT_IS_WRITTEN}
+
+What you may do:
+- edits: set a listed field to a new value. "path" is exactly as listed. "kind" says what the value is: "text" (the new text goes in "text"), "number" (the number goes in "text"), "list" (a list of texts, such as answer options, goes in "list"), or "null", "true", "false". Leave "text" empty and "list" empty when they are not used. You may also set a field that is missing from a listed object, by giving the path it would have.
+- replaceQuestions: the numbers of questions to have written afresh on the same skill and marks. Use it when a question cannot be put right by editing its fields: it is unanswerable, it repeats another question, or its diagram is wrong and it needs one.
+- removeDiagrams: the numbers of questions whose diagram should be left out. Use it when the diagram is the fault and the question, reworded by an edit if need be, is complete without it.
+- leaveOutQuestions is not available: leave it empty.
+An action marked "not available" in the request must be left empty.
+
+Rules:
+- Put right what each note names, and nothing else. Do not improve anything no note mentions.
+- A question, its answer, its working and its marking guide entry must agree when you have finished. When you change one, change the others that depend on it. Work out any number you write; do not copy the editor's value without checking it.
+- You cannot see or change a diagram. When a note says a diagram contradicts its question, do not edit the question to describe a diagram you cannot see: leave the diagram out if the question stands without it, or have the question written afresh.
+- A text quoted from a source is not listed and cannot be changed.
+- Keep the resource's year level, style and length. Do not add questions or sections, and do not clear a text.
+- A note you cannot put right with these actions is left alone. If nothing can be put right, return no actions.
+- An earlier attempt that is listed did not work. Do something different.
+
+Return only JSON: {"diagnosis": string, "edits": [{"path": string, "kind": string, "text": string, "list": [string]}], "replaceQuestions": [number], "removeDiagrams": [number], "leaveOutQuestions": [number]}. "diagnosis" is one sentence saying what you changed. No markdown fences.`;
+
+const NOTES_MAX_EDITS = 24;
+const NOTES_MAX_QUESTIONS_REPLACED = 4;
+const NOTES_CODE = "RESOURCE_EDITOR_NOTE";
 
 // --- which failures --------------------------------------------------------
 
@@ -271,14 +303,25 @@ function describeFailure({ err, faults, scope }) {
   return lines;
 }
 
-function buildRequest({ job, err, faults, scope, round, attempt, history, canReplace, canLeaveOut }) {
+function describeNotes(notes) {
+  const lines = ["Where: the editor's read of the printed booklet."];
+  notes.forEach((note, index) => {
+    const place = [note.question ? `Question ${note.question}` : null, note.page ? `page ${note.page}` : null].filter(Boolean).join(", ") || "the booklet";
+    lines.push(`${index + 1}. ${place} (${note.severity === "major" ? "major" : "minor"}, ${note.kind}): ${note.problem}`);
+    if (note.quote) lines.push(`   Printed: ${JSON.stringify(note.quote)}`);
+    if (note.fix) lines.push(`   The editor suggests: ${note.fix}`);
+  });
+  return lines;
+}
+
+function buildRequest({ job, err, faults, notes = null, scope, round, attempt, history, canReplace, canLeaveOut }) {
   const what = [job?.year ? `Year ${job.year}` : null, job?.subject || null, RESOURCE_TYPE_NAMES[job?.resourceType] || "resource"].filter(Boolean).join(" ");
   const lines = [
-    `Repair round ${round} of ${FIXER_ROUNDS}, attempt ${attempt}.`,
+    notes ? `Revision round ${round}, attempt ${attempt}.` : `Repair round ${round} of ${FIXER_ROUNDS}, attempt ${attempt}.`,
     `Resource: ${what}.`,
     "",
-    "The failure:",
-    ...describeFailure({ err, faults, scope }),
+    notes ? "The editor's notes:" : "The failure:",
+    ...(notes ? describeNotes(notes) : describeFailure({ err, faults, scope })),
     "",
     `replaceQuestions: ${canReplace ? "available" : "not available"}. leaveOutQuestions: ${canLeaveOut ? "available" : "not available"}.`,
   ];
@@ -291,10 +334,10 @@ function buildRequest({ job, err, faults, scope, round, attempt, history, canRep
   lines.push(
     "",
     scope.placed
-      ? "The fields the failure concerns (path = value):"
+      ? `The fields the ${notes ? "notes concern" : "failure concerns"} (path = value):`
       : scope.partial
-        ? "The failure does not say where it is. Part of the resource follows, with the likeliest fields first (path = value):"
-        : "The failure does not say where it is. Every field of the resource follows (path = value):",
+        ? `The ${notes ? "notes do" : "failure does"} not say where ${notes ? "they are" : "it is"}. Part of the resource follows, with the likeliest fields first (path = value):`
+        : `The ${notes ? "notes do" : "failure does"} not say where ${notes ? "they are" : "it is"}. Every field of the resource follows (path = value):`,
     ...scope.fields.map(fieldLine)
   );
   return lines.join("\n");
@@ -325,9 +368,12 @@ function keepsTheText(before, after) {
  * or a set of options simply gone, so text is never cleared or turned into
  * another kind of value, and a list keeps at least half of its items.
  */
-function keepsWhatWasThere(current, next) {
+function keepsWhatWasThere(current, next, { rewrite = false } = {}) {
   if (typeof current === "string" && current.trim()) {
-    if (typeof next === "string") return keepsTheText(current, next);
+    // RES-158. An editor's note can ask for a text to be written again (a
+    // generic guide entry, a wrong worked solution). It is still never
+    // emptied or swollen.
+    if (typeof next === "string") return rewrite ? Boolean(next.trim()) && next.length <= current.length * 4 + 600 : keepsTheText(current, next);
     // "two" written where a number belongs; a sentence is not a number.
     return typeof next === "number" && proseWords(current).length < 8 && current.trim().length <= 40;
   }
@@ -362,7 +408,7 @@ function editValue(edit) {
  * list of listed values, or a field missing beside listed ones. Returns the
  * field's path and question, or null when the edit is refused.
  */
-function applyEdit(resource, edit, { listed, listedParents, sources }) {
+function applyEdit(resource, edit, { listed, listedParents, sources, rewrite = false }) {
   const segments = parsePath(edit?.path);
   if (!segments.length || segments.some((segment) => UNLISTED_KEYS.has(segment))) return null;
   if (segments.length === 1 && FIXED_TOP_LEVEL.has(segments[0])) return null;
@@ -383,7 +429,7 @@ function applyEdit(resource, edit, { listed, listedParents, sources }) {
   const next = editValue(edit);
   if (next === INVALID || JSON.stringify(next) === JSON.stringify(current ?? null)) return null;
   if (JSON.stringify(next).length > MAX_VALUE_CHARS) return null;
-  if (!keepsWhatWasThere(current, next)) return null;
+  if (!keepsWhatWasThere(current, next, { rewrite })) return null;
   parent[key] = next;
   return { path, question: listed.get(path)?.question ?? listedParents.get(parentPath) ?? null };
 }
@@ -422,25 +468,32 @@ function removeDiagrams(question) {
  * build, and is added to here.
  */
 async function fixResource({
-  resource, err = null, faults = [], job, callAi, model, signal, round = 1, attempt = 1, history = [],
+  resource, err = null, faults = [], notes = null, job, callAi, model, signal, round = 1, attempt = 1, history = [],
   replaceQuestion = null, allowLeaveOut = false, parseQuestionRef = null,
 }) {
-  const result = { changed: 0, warnings: [], replaced: [], diagnosis: "", did: [], counts: { fixes: 0, replacedCount: 0, droppedCount: 0, diagramCount: 0 } };
+  const result = { changed: 0, warnings: [], replaced: [], revised: [], diagnosis: "", did: [], counts: { fixes: 0, replacedCount: 0, droppedCount: 0, diagramCount: 0 } };
+  // RES-158. The booklet editor's notes take the place of a failure. Each
+  // note places itself as a print fault does: by its question and its quote.
+  const fromEditor = Array.isArray(notes) && notes.length > 0;
+  if (fromEditor) { err = null; faults = notes.map((note) => ({ question: note.question, excerpt: note.quote })); allowLeaveOut = false; }
   const scope = fixScope({ resource, err, faults, parseQuestionRef });
   if (!scope.fields.length) return result;
-  const errorCode = err ? failureFields(err).errorCode : "RESOURCE_PRINT_CHECK_FAILED";
+  const errorCode = fromEditor ? NOTES_CODE : err ? failureFields(err).errorCode : "RESOURCE_PRINT_CHECK_FAILED";
   const canReplace = typeof replaceQuestion === "function";
 
   const { parsed } = await callAi({
     model,
     maxTokens: FIXER_MAX_TOKENS,
     effort: FIXER_EFFORT,
-    systemPrompt: SYSTEM_PROMPT,
-    userMessage: buildRequest({ job, err, faults, scope, round, attempt, history, canReplace, canLeaveOut: allowLeaveOut }),
+    systemPrompt: fromEditor ? NOTES_SYSTEM_PROMPT : SYSTEM_PROMPT,
+    userMessage: buildRequest({ job, err, faults, notes: fromEditor ? notes : null, scope, round, attempt, history, canReplace, canLeaveOut: allowLeaveOut }),
     signal,
     responseSchema: FIX_SCHEMA,
-    stageLabel: "Repairing a fault in the booklet",
+    stageLabel: fromEditor ? "Putting right what the final read found" : "Repairing a fault in the booklet",
     progressPhase: "finish",
+    // The editor is an improvement, never a condition of delivery: a call
+    // that fails is given up, and the booklet goes out as it was read.
+    ...(fromEditor ? { bestEffort: true } : {}),
   });
   result.diagnosis = String(parsed?.diagnosis || "").trim().slice(0, 300);
 
@@ -449,7 +502,7 @@ async function fixResource({
     const matches = questionEntries(resource).filter((entry) => entry.number === number);
     return matches.length === 1 ? matches[0] : null;
   };
-  const toReplace = canReplace ? numbersOf(parsed?.replaceQuestions, MAX_QUESTIONS_REPLACED) : [];
+  const toReplace = canReplace ? numbersOf(parsed?.replaceQuestions, fromEditor ? NOTES_MAX_QUESTIONS_REPLACED : MAX_QUESTIONS_REPLACED) : [];
   const toLeaveOut = allowLeaveOut ? numbersOf(parsed?.leaveOutQuestions, MAX_QUESTIONS_LEFT_OUT).filter((n) => !toReplace.includes(n)) : [];
   const going = new Set([...toReplace, ...toLeaveOut]);
 
@@ -458,10 +511,10 @@ async function fixResource({
   const listedParents = new Map(scope.fields.map((field) => [pathString(field.segments.slice(0, -1)), field.question]));
   const sources = sourceTextPaths(resource);
   const byOwner = new Map();
-  for (const edit of (Array.isArray(parsed?.edits) ? parsed.edits : []).slice(0, MAX_EDITS)) {
+  for (const edit of (Array.isArray(parsed?.edits) ? parsed.edits : []).slice(0, fromEditor ? NOTES_MAX_EDITS : MAX_EDITS)) {
     const owner = listed.get(String(edit?.path || ""))?.question ?? null;
     if (owner !== null && going.has(owner)) continue;
-    const applied = applyEdit(resource, edit, { listed, listedParents, sources });
+    const applied = applyEdit(resource, edit, { listed, listedParents, sources, rewrite: fromEditor });
     if (!applied) continue;
     const key = applied.question === null ? `top:${parsePath(applied.path)[0]}` : `q:${applied.question}`;
     if (!byOwner.has(key)) byOwner.set(key, { question: applied.question, top: parsePath(applied.path)[0], paths: [] });
@@ -471,7 +524,9 @@ async function fixResource({
   }
   for (const group of byOwner.values()) {
     const questionLabel = group.question === null ? null : `Question ${group.question}`;
-    result.warnings.push(changedWarning({
+    result.revised.push(questionLabel || "text outside the questions");
+    // The editor's changes are told to the tutor in one line, by its caller.
+    if (!fromEditor) result.warnings.push(changedWarning({
       label: questionLabel || `Text outside the questions (${group.top})`,
       questionLabel, paths: group.paths, errorCode,
     }));
@@ -483,6 +538,7 @@ async function fixResource({
     const kinds = entry ? removeDiagrams(entry.node) : [];
     if (!kinds.length) continue;
     result.warnings.push(optionalDiagramOmittedWarning({ label: `Question ${number}`, diagramType: kinds[0], detail: `${errorCode}: left out by the automatic repair` }));
+    result.revised.push(`Question ${number}`);
     result.did.push(`left the diagram out of Question ${number}`);
     result.counts.diagramCount += kinds.length;
   }
@@ -495,6 +551,7 @@ async function fixResource({
     const replaced = await replaceQuestion({ resource, question: entry.node, label, fields: { errorCode, reason: "automatic_repair" } });
     if (!replaced) { result.did.push(`could not replace ${label}`); continue; }
     result.replaced.push(replaced);
+    result.revised.push(label);
     result.did.push(`replaced ${label}`);
     result.counts.replacedCount += 1;
   }
@@ -518,6 +575,8 @@ module.exports = {
   AUTO_REPAIRED,
   FIXER_ROUNDS,
   FIX_SCHEMA,
+  NOTES_CODE,
+  NOTES_SYSTEM_PROMPT,
   SYSTEM_PROMPT,
   applyEdit,
   buildRequest,

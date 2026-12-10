@@ -22,8 +22,8 @@ function parseArgs(argv) {
     if (argv[i] === "--firebase-secrets") options.firebaseSecrets = true;
     else if (argv[i] === "--pd-sourcing") options.pdSourcing = true;
     else if (argv[i] === "--question-bank") options.questionBank = true;
-    else if (["--input", "--reference", "--output", "--max-calls", "--max-minutes"].includes(argv[i])) {
-      const key = { "--input": "input", "--reference": "reference", "--output": "output", "--max-calls": "maxCalls", "--max-minutes": "maxMinutes" }[argv[i]];
+    else if (["--input", "--reference", "--output", "--max-calls", "--max-minutes", "--editor"].includes(argv[i])) {
+      const key = { "--input": "input", "--reference": "reference", "--output": "output", "--max-calls": "maxCalls", "--max-minutes": "maxMinutes", "--editor": "editor" }[argv[i]];
       options[key] = argv[++i];
     } else throw new Error(`Unknown option: ${argv[i]}`);
   }
@@ -102,6 +102,8 @@ async function runReplay(options) {
     anthropicApiKey: keys.ANTHROPIC_API_KEY, openaiApiKey: keys.OPENAI_API_KEY, resourceLogSink: sink,
     // RES-49: the benchmark's --visual-check passes a local converter.
     ...(options.pdfConverter ? { pdfConverter: options.pdfConverter } : {}),
+    // RES-158: the booklet editor, as production runs it ("repair"), or "read" or "off".
+    ...(options.editor ? { bookletEditor: options.editor } : {}),
     callAi: async (request) => {
       if (calls >= options.maxCalls || Date.now() - started > (options.maxMinutes || 45) * 60_000) throw Object.assign(new Error("Local replay budget reached"), { code: "RESOURCE_LOCAL_BUDGET", resourceControl: true });
       calls++;

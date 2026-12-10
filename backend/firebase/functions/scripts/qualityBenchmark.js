@@ -48,9 +48,9 @@ const ESTIMATE_PER_REQUEST = Object.freeze({ minutes: 5, graderUsd: 0.2 });
 
 function parseArgs(argv) {
   const options = { only: null, subject: null, compare: null, gradeOnly: null, resume: null, output: null, dryRun: false,
-    firebaseSecrets: false, visualCheck: false, print: "production", converterUrl: null, graderModel: rubric.GRADER_MODEL, maxCalls: DEFAULT_MAX_CALLS, help: false };
+    firebaseSecrets: false, visualCheck: false, print: "production", converterUrl: null, editor: "repair", graderModel: rubric.GRADER_MODEL, maxCalls: DEFAULT_MAX_CALLS, help: false };
   const takesValue = { "--only": "only", "--subject": "subject", "--compare": "compare", "--grade-only": "gradeOnly", "--resume": "resume",
-    "--output": "output", "--grader-model": "graderModel", "--max-calls": "maxCalls", "--print": "print", "--converter-url": "converterUrl" };
+    "--output": "output", "--grader-model": "graderModel", "--max-calls": "maxCalls", "--print": "print", "--converter-url": "converterUrl", "--editor": "editor" };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--dry-run") options.dryRun = true;
@@ -68,6 +68,7 @@ function parseArgs(argv) {
   options.maxCalls = Number(options.maxCalls);
   if (!Number.isInteger(options.maxCalls) || options.maxCalls < 1 || options.maxCalls > 300) throw new Error("--max-calls must be 1–300");
   if (!PRINT_MODES.includes(options.print)) throw new Error(`--print must be ${PRINT_MODES.join(" or ")}`);
+  if (!["off", "read", "repair"].includes(options.editor)) throw new Error("--editor must be off, read or repair");
   if (options.visualCheck && options.print !== "libreoffice") throw new Error("--visual-check belongs to --print libreoffice; the production print always runs the page check");
   if (options.gradeOnly && options.output) throw new Error("--grade-only writes into the run it grades; drop --output");
   if (options.resume && (options.output || options.gradeOnly)) throw new Error("--resume continues the run it names; drop --output and --grade-only");
@@ -248,6 +249,8 @@ function generationInfo(replayDir) {
     elapsedMs: replaySummary?.elapsedMs ?? null,
     // RES-157: what the page check found and fixed before delivery.
     ...(replaySummary?.visualCheck ? { pageCheck: { outcome: replaySummary.visualCheck.outcome, faults: replaySummary.visualCheck.faults, fixed: replaySummary.visualCheck.fixed, rounds: replaySummary.visualCheck.rounds, engine: replaySummary.visualCheck.engine } } : {}),
+    // RES-158: what the booklet editor found and put right before delivery.
+    ...(replaySummary?.visualCheck?.editor ? { editor: (({ outcome, found, left, rounds, kept, discarded, reason }) => ({ outcome, found, left, rounds, kept, discarded, ...(reason ? { reason } : {}) }))(replaySummary.visualCheck.editor) } : {}),
     ...generationUsage(replayDir),
   };
 }
@@ -293,7 +296,7 @@ function acquireLock(runDir) {
 }
 
 /** Generate (unless grade-only), convert and grade one request. Never throws. */
-async function runOne(request, { runDir, gradeOnly, keys, client, graderModel, maxCalls, replay, soffice, visualCheck = false, converter = null }) {
+async function runOne(request, { runDir, gradeOnly, keys, client, graderModel, maxCalls, replay, soffice, visualCheck = false, converter = null, editor = "off" }) {
   const dir = path.join(runDir, request.id);
   const replayDir = path.join(dir, "replay");
   const result = { id: request.id, subject: request.subject, status: "pending" };
@@ -302,7 +305,7 @@ async function runOne(request, { runDir, gradeOnly, keys, client, graderModel, m
     if (!gradeOnly) {
       const inputFile = path.join(dir, "input.json");
       writeJson(inputFile, replayInput(request));
-      await replay({ input: inputFile, output: replayDir, keys, maxCalls, questionBank: true, pdSourcing: true,
+      await replay({ input: inputFile, output: replayDir, keys, maxCalls, questionBank: true, pdSourcing: true, editor,
         ...(converter ? { pdfConverter: converter } : visualCheck ? { pdfConverter: localPdfConverter({ soffice }) } : {}) });
     }
     result.generation = generationInfo(replayDir);
@@ -386,14 +389,14 @@ async function runBenchmark(options, deps = {}) {
       else {
         // A half-finished generation can't be continued: start that request again.
         if (options.resume && action === "generate") fs.rmSync(path.join(runDir, request.id), { recursive: true, force: true });
-        result = await runOne(request, { runDir, gradeOnly: action === "grade", keys, client, graderModel: options.graderModel, maxCalls: options.maxCalls, replay, soffice: deps.soffice, visualCheck: options.visualCheck, converter });
+        result = await runOne(request, { runDir, gradeOnly: action === "grade", keys, client, graderModel: options.graderModel, maxCalls: options.maxCalls, replay, soffice: deps.soffice, visualCheck: options.visualCheck, converter, editor: options.editor });
       }
       console.log(`  ${result.status}${result.grade ? ` · ${rubric.overallScore(result.grade)}` : ""}${result.error ? ` · ${result.error}` : ""}`);
       results.push(result);
       // Written after every request so an interrupted run still has a summary.
       const summary = rubric.summariseRun(results, {
         previous: options.compare ? readJson(options.compare) : null,
-        meta: { runId: path.basename(runDir), graderModel: options.graderModel, startedAt: new Date(started).toISOString(), elapsedMs: Date.now() - started, gradeOnly: Boolean(options.gradeOnly), resumed: Boolean(options.resume), ...(options.gradeOnly ? {} : { print: options.print }) },
+        meta: { runId: path.basename(runDir), graderModel: options.graderModel, startedAt: new Date(started).toISOString(), elapsedMs: Date.now() - started, gradeOnly: Boolean(options.gradeOnly), editor: options.editor, resumed: Boolean(options.resume), ...(options.gradeOnly ? {} : { print: options.print }) },
       });
       writeJson(path.join(runDir, "summary.json"), summary);
       fs.writeFileSync(path.join(runDir, "summary.md"), rubric.renderMarkdown(summary), { mode: 0o600 });
@@ -403,7 +406,7 @@ async function runBenchmark(options, deps = {}) {
   return readJson(path.join(runDir, "summary.json"));
 }
 
-const USAGE = `Usage: npm run benchmark:resources -- [--dry-run] [--firebase-secrets] [--print production|libreoffice] [--converter-url <url>] [--visual-check] [--only id,id] [--subject maths|english]
+const USAGE = `Usage: npm run benchmark:resources -- [--dry-run] [--firebase-secrets] [--print production|libreoffice] [--converter-url <url>] [--editor repair|read|off] [--visual-check] [--only id,id] [--subject maths|english]
          [--compare <summary.json>] [--grade-only <runDir>] [--resume <runDir>] [--output <dir>] [--grader-model <id>] [--max-calls N]`;
 
 if (require.main === module) {

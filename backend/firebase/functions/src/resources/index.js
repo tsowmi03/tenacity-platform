@@ -45,7 +45,7 @@ const { DIAGRAM_REGISTRY } = require("./diagramRegistry");
 const { settleOmittedDiagrams } = require("./omittedDiagrams");
 const { replaceQuestions } = require("./questionReplacement");
 const { isolateFailedQuestion, isolationState } = require("./questionIsolation");
-const { FIXER_ROUNDS, canFix, fixResource } = require("./resourceFixer");
+const { FIXER_ROUNDS, NOTES_CODE, canFix, fixResource } = require("./resourceFixer");
 const { failureCode, failureFields } = require("./failureName");
 const {
   ResourceCancelledError,
@@ -72,6 +72,8 @@ const {
   sourceVisualStimulus,
 } = require("./sourcedText");
 const { createPdfPreviewConverter } = require("./pdfPreview");
+const { EDITOR_MODES, MAX_EDITOR_STARTS, bookletEditorModel, contentKey, editBooklet, editorStore, editorSummary, editorWarnings, readBooklet } = require("./bookletEditor");
+const { stablePdf } = require("./print/stablePdf");
 const { blockingFaults, faultKey, findLayoutFaults, layoutWarnings, mergeFaults, parseQuestionRef, planLayoutFixes, resolveQuestion, visualCheckModel } = require("./visualCheck");
 const { ENGINES: PRINT_ENGINES, printResourcePdf } = require("./print/printPdf");
 const { scanRawMarkup } = require("./print/rawScan");
@@ -152,6 +154,10 @@ const plannedGenerationEnabled = defineBoolean("RESOURCE_PLANNED_GENERATION_ENAB
 const llmFailoverEnabled = defineBoolean("RESOURCE_LLM_FAILOVER_ENABLED", { default: true });
 // RES-144. The general repair behind the document build and the print check.
 const aiFixerEnabled = defineBoolean("RESOURCE_AI_FIXER_ENABLED", { default: true });
+// RES-158. The booklet editor's read of the printed PDF before delivery:
+// "repair" (read, put right what it finds, read again), "read" (findings
+// become tutor warnings and nothing is changed) or "off".
+const bookletEditorMode = defineString("RESOURCE_BOOKLET_EDITOR", { default: "repair" });
 // Feature flag (default ON): source a verified public-domain passage for English
 // passage-based resources instead of letting the model invent the text. See
 // sourcedText.js. The default lives in code so it survives every deploy; set
@@ -741,7 +747,7 @@ function createAnalyticsAiCaller({ job, callAi }) {
 
 function createTrackedAiCaller({ job, deps, callAi, usageByProvider }) {
   const { posthogProperties, posthogTraceId, posthogDistinctId } = posthogFieldsForJob(job);
-  return async (request) => {
+  const tracked = async (request) => {
     try {
       const result = await callAi({
         ...request,
@@ -764,6 +770,7 @@ function createTrackedAiCaller({ job, deps, callAi, usageByProvider }) {
       throw err;
     }
   };
+  return tracked;
 }
 
 // RES-114. A text the tutor named in their instructions is the text they
@@ -1800,7 +1807,7 @@ async function saveGeneratedResource(args) {
   return resourceStage(args.job, "document.build_upload", () => saveGeneratedResourceLogged(args));
 }
 
-async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, clock, model, callAi, signal, pdfConverter = null, reviewWarnings = [], reviewStatus = "passed", contentReview = null, leaveOutQuestions = usesPlannedGeneration(job), enableFixer = true }) {
+async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, clock, model, callAi, signal, pdfConverter = null, reviewWarnings = [], reviewStatus = "passed", contentReview = null, leaveOutQuestions = usesPlannedGeneration(job), enableFixer = true, editorMode = "off" }) {
   const answerMode = answerModeForJob(job);
   // The tutor's selection is the subject. A model's "English Advanced" read as
   // not-English here and failed the finished paper at the last step.
@@ -1867,10 +1874,10 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
   const fixWith = (stageId, args) => resourceStage(job, stageId, async () => {
     const outcome = await fixResource({ ...args, job, callAi, model, signal, attempt: Number(job.attemptCount) || 1, replaceQuestion, parseQuestionRef });
     resourceEvent(job, "document.auto_fix", {
-      repairRound: args.round, errorCode: args.err ? failureFields(args.err).errorCode : "RESOURCE_PRINT_CHECK_FAILED",
+      repairRound: args.round, errorCode: args.notes ? NOTES_CODE : args.err ? failureFields(args.err).errorCode : "RESOURCE_PRINT_CHECK_FAILED",
       fixes: outcome.counts.fixes, replacedCount: outcome.counts.replacedCount, droppedCount: outcome.counts.droppedCount, diagramCount: outcome.counts.diagramCount,
-      outcome: outcome.changed ? "changed" : "unchanged", recoveryDecision: "auto_fix",
-    }, "warn");
+      outcome: outcome.changed ? "changed" : "unchanged", recoveryDecision: args.notes ? "editor_fix" : "auto_fix",
+    }, args.notes ? "info" : "warn");
     return outcome;
   });
   const fixerOn = Boolean(callAi) && enableFixer !== false;
@@ -1944,6 +1951,24 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
       parseQuestionRef,
     }))
     : null;
+  // RES-158. The booklet editor reads the PDF that passed the page check and
+  // has what it finds put right. A tutor's own revision is read but not
+  // repaired: they asked for one change, and nothing else may move.
+  const editorModel = bookletEditorModel();
+  const editor = callAi && storage && editorModel && EDITOR_MODES.includes(editorMode) && editorMode !== "off"
+    ? {
+      repair: editorMode === "repair" && !String(job.revisionInstruction || "").trim(),
+      store: editorStore({ bucket: storage.bucket(), jobId: job.jobId }),
+      read: (pdf) => readBooklet({ pdfBuffer: pdf, job, callAi, model: editorModel, signal }),
+      fix: (args) => fixWith("editor.fix", args),
+      // What a rebuild told the tutor is forgotten when its booklet is discarded.
+      mark: () => {
+        const replaced = isolated.replaced.length;
+        const warned = isolated.warnings.length;
+        return () => { isolated.replaced.length = replaced; isolated.warnings.length = warned; };
+      },
+    }
+    : null;
   const visual = await runVisualCheck({
     job,
     built,
@@ -1955,6 +1980,7 @@ async function saveGeneratedResourceLogged({ job, parsed, storage, buildDocx, cl
     repairPrint,
     fixPrint,
     onFixed,
+    editor,
     printEngine: pdfConverter?.printEngine || PRINT_ENGINES.CHROMIUM,
     // A retained draft makes no further model call and is delivered marked
     // as a draft, with its faults listed.
@@ -2043,6 +2069,84 @@ function mergeWarnings(earlier = [], later = []) {
   });
 }
 
+/** When the job was made, as a Date; null when it does not say. */
+function jobCreatedDate(job) {
+  const at = job?.createdAt;
+  if (at instanceof Date) return at;
+  if (typeof at?.toDate === "function") return at.toDate();
+  if (typeof at === "string" || typeof at === "number") { const date = new Date(at); return Number.isNaN(date.getTime()) ? null : date; }
+  return null;
+}
+
+/**
+ * RES-158. The booklet editor's turn, on the booklet that passed the page
+ * check. Returns that booklet or a repaired one that read better, with the
+ * tutor's warnings and the record for the job. Nothing here can fail a
+ * booklet: a read that does not come back delivers it as it was.
+ */
+async function runBookletEditor({ job, editor, start, rebuild, convert, check, mustPropagate, onFixed }) {
+  const started = Date.now();
+  const unchanged = (outcome, reason) => {
+    resourceEvent(job, "editor.completed", { outcome, reason, durationMs: Date.now() - started }, outcome === "unavailable" ? "warn" : "info");
+    return { ...start, warnings: [], summary: editorSummary({ outcome, reason, durationMs: Date.now() - started }) };
+  };
+  // A job is carried across workers and each one comes through here again.
+  const starts = (Number((await editor.store.load("starts"))?.count) || 0) + 1;
+  if (starts > MAX_EDITOR_STARTS) return unchanged("skipped", "too_many_starts");
+  await editor.store.save("starts", { count: starts });
+  // Filed under the booklet's content, so a step is done once however many
+  // workers reach it.
+  const remembered = async (kind, resource, make) => {
+    const name = `${kind}-${contentKey(resource, job)}`;
+    const saved = await editor.store.load(name);
+    if (Array.isArray(saved?.value)) return saved.value;
+    const value = await make();
+    await editor.store.save(name, { value });
+    return value;
+  };
+  // An optional stage that ran out its time is a failed read, not a failed job.
+  const stops = (err) => mustPropagate(err) && err?.code !== "RESOURCE_STAGE_TIMEOUT";
+  let edited;
+  try {
+    edited = await editBooklet({
+      start,
+      repair: editor.repair,
+      read: (document, resource) => remembered("read", resource, () => resourceStage(job, "editor.read", () => editor.read(document))),
+      fix: editor.fix,
+      rebuild: (resource) => resourceStage(job, "editor.rebuild", () => rebuild(resource)),
+      print: convert,
+      checkPages: async (document, resource) => {
+        const faults = await remembered("pages", resource, () => check(document, resource));
+        return { faults, blocking: blockingFaults(faults).length > 0 };
+      },
+      clone: cloneGeneratedResource,
+      // As the page check's repairs do: only a warning the rebuild cannot
+      // raise again is carried over.
+      carry: (before, after) => ({ ...after, warnings: mergeWarnings((before.warnings || []).filter((warning) => warning?.code === "OPTIONAL_DIAGRAM_OMITTED"), after.warnings) }),
+      mark: editor.mark,
+      mustPropagate: stops,
+      onEvent: (name, fields) => resourceEvent(job, name, fields),
+    });
+  } catch (err) {
+    if (stops(err)) throw err;
+    return unchanged("unavailable", String(err?.code || "EDITOR_READ_FAILED").slice(0, 60));
+  }
+  // The repaired booklet is the one delivered, so what the repairs replaced
+  // or left out is now the tutor's to know.
+  for (const fixed of edited.fixes) onFixed?.(fixed);
+  const majorsLeft = edited.findings.filter((finding) => finding.severity === "major").length;
+  const outcome = edited.kept ? (edited.findings.length ? "revised_with_notes" : "revised") : !edited.first.length ? "clean" : majorsLeft ? "notes" : "minor_notes";
+  const summary = editorSummary({
+    outcome, first: edited.first, last: edited.findings, rounds: edited.rounds, kept: edited.kept, discarded: edited.discarded,
+    reason: edited.reason, durationMs: Date.now() - started,
+  });
+  resourceEvent(job, "editor.completed", {
+    outcome, issueCount: edited.first.length, warningCount: edited.findings.length, fixedCount: edited.kept, repairRound: edited.rounds,
+    reason: edited.reason || undefined, durationMs: summary.durationMs,
+  });
+  return { built: edited.built, pdf: edited.pdf, faults: edited.faults, warnings: editorWarnings({ findings: edited.findings, revised: edited.revised }), summary };
+}
+
 async function runVisualCheck(args) {
   return resourceStage(args.job, "visual.check", () => runVisualCheckLogged(args), {}, (result) => result.summary?.outcome || "skipped");
 }
@@ -2050,7 +2154,7 @@ async function runVisualCheck(args) {
 // How many times the pages are repaired, rebuilt and checked again.
 const PRINT_REPAIR_ROUNDS = 3;
 
-async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConverter, callAi, signal, rebuild, repairPrint = null, fixPrint = null, onFixed = null, readPages = pdfPageTexts, printEngine = PRINT_ENGINES.CHROMIUM, draft = false }) {
+async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConverter, callAi, signal, rebuild, repairPrint = null, fixPrint = null, onFixed = null, readPages = pdfPageTexts, printEngine = PRINT_ENGINES.CHROMIUM, draft = false, editor = null }) {
   // Replaced by the layout pass's rebuild when that saves a page (RES-40).
   let built = firstBuilt;
   const unchanged = (pdf = null, summary = null) => ({ built, pdf, warnings: [], summary });
@@ -2078,7 +2182,9 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
       });
       print.engine = printed.engine;
       print.fallbackReason = printed.fallbackReason;
-      return printed.pdf;
+      // RES-161. One booklet, one file: a later worker that prints it again
+      // finds the page check it was already given.
+      return stablePdf(printed.pdf, { date: jobCreatedDate(job) });
     } catch (err) {
       if (mustPropagate(err)) throw err;
       resourceEvent(job, "visual.convert_failed", { errorCode: err?.code || "PREVIEW_CONVERSION" }, "warn");
@@ -2243,6 +2349,12 @@ async function runVisualCheckLogged({ job, built: firstBuilt, fileName, pdfConve
     const err = printCheckError(blocking);
     err.printSummary = summary;
     throw err;
+  }
+  if (editor && !draft) {
+    const edited = await runBookletEditor({ job, editor, start: { built: delivered, pdf, faults }, rebuild, convert, check, mustPropagate, onFixed });
+    summary.editor = edited.summary;
+    summary.durationMs = Date.now() - started;
+    return { built: edited.built, pdf: edited.pdf, warnings: [...layoutWarnings(edited.faults), ...edited.warnings], summary };
   }
   return { built: delivered, pdf, warnings: layoutWarnings(faults), summary };
 }
@@ -3947,6 +4059,7 @@ async function runGenerationPipelineLogged(job, deps) {
       callAi: trackedCallAi,
       signal: deps.signal,
       enableFixer: deps.enableAiFixer !== false,
+      editorMode: deps.bookletEditor || "off",
       pdfConverter: deps.pdfConverter || null,
     });
     const sourceWarnings = [passageSourcing.warning, stimulusSourcing.warning]
@@ -4239,6 +4352,7 @@ async function runRepairPipelineLogged(job, deps) {
       callAi: trackedCallAi,
       signal: deps.signal,
       enableFixer: deps.enableAiFixer !== false,
+      editorMode: deps.bookletEditor || "off",
       pdfConverter: deps.pdfConverter || null,
     });
     return {
@@ -4556,6 +4670,7 @@ async function runRevisionPipelineLogged(job, deps) {
       callAi: trackedCallAi,
       signal: deps.signal,
       enableFixer: deps.enableAiFixer !== false,
+      editorMode: deps.bookletEditor || "off",
       pdfConverter: deps.pdfConverter || null,
     });
     return {
@@ -5672,6 +5787,7 @@ const processResourceJob = onDocumentCreated(
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
           enableAiFixer: aiFixerEnabled.value(),
+          bookletEditor: bookletEditorMode.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
@@ -5704,6 +5820,7 @@ const processResourceFallback = onDocumentUpdated(
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
           enableAiFixer: aiFixerEnabled.value(),
+          bookletEditor: bookletEditorMode.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
@@ -5799,6 +5916,7 @@ const retryResourceJob = onCall(
           enablePdTextSourcing: pdTextSourcing.value(),
           enableFailover: llmFailoverEnabled.value(),
           enableAiFixer: aiFixerEnabled.value(),
+          bookletEditor: bookletEditorMode.value(),
           durableStages: true,
           pdfConverter: createPdfPreviewConverter({ url: pdfPreviewUrl.value(), printEngine: printEngineParam.value() }),
         },
