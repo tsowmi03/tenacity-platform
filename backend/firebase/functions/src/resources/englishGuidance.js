@@ -11,6 +11,8 @@
 // The content was agreed with Tenacity on 2026-10-07 and is recorded on RES-37.
 // Change the agreed version first, then this file.
 
+const { NO_ETA_UP_TO_YEAR } = require("./houseRules");
+
 const ENGLISH_GUIDANCE = `HOW TENACITY TEACHES ENGLISH. Everything English in this resource (explanations, model analysis, exemplar paragraphs, scaffolds, marks, marking criteria and model answers) must teach and assess this approach. Use its terms (thesis, ETA, TETAL) wherever the resource teaches analysis. Thesis, ETAs and TETAL belong to analytical tasks only (essays, comprehension, analysis of a text or image). A student's own narrative, creative or discursive writing is never planned or marked with them.
 
 QUESTIONS STATE THE TASK ONLY
@@ -148,8 +150,24 @@ function stripStructureGuidance(parsed, job = {}) {
   return result;
 }
 
+// RES-160. Years 5 and 6 are taught the structure, not its names: a Year 5
+// marking guide that says "give two ETAs" tells the student nothing. Decided
+// 10 Dec 2026; from Year 7 the terms are used as they are in class.
+const PLAIN_WORDS_RIDER = `YEARS 5 AND 6: PLAIN WORDS
+This resource is for a Year 5 or Year 6 student, who has not been taught the terms "ETA" or "TETAL". Keep the structure above in what you write, but never print either term, nor "Evidence, Technique, Analysis" as a label, anywhere in the resource: not in marking criteria, a marking guide, model answers, scaffolds, explanations or notes. Say the same thing in plain words. For an ETA: "a quotation, the technique in it, and what the technique does". For a TETAL paragraph: "your point, your examples from the text, and a sentence linking back to your point".
+
+This rule comes before any other in this prompt that words something with those terms. Where the rules for marking criteria say to give one criterion per ETA, give the same criterion in plain words: "2 marks: quotes the text, names the technique in the quotation and explains what it does", never "2 marks: an ETA that…".`;
+
+/** The English guidance for one year level: the shared text, and the plain-words rule for Years 5 and 6. */
+function englishGuidanceFor(year) {
+  const level = Number(year);
+  return Number.isFinite(level) && level > 0 && level <= NO_ETA_UP_TO_YEAR ? `${ENGLISH_GUIDANCE}\n\n${PLAIN_WORDS_RIDER}` : ENGLISH_GUIDANCE;
+}
+
 module.exports = {
   ENGLISH_CRITERIA_RULE,
   ENGLISH_GUIDANCE,
+  PLAIN_WORDS_RIDER,
+  englishGuidanceFor,
   stripStructureGuidance,
 };

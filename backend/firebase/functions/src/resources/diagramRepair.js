@@ -40,7 +40,9 @@ const {
   attachDiagramContext,
   optionalDiagramOmittedWarning,
   renderDiagramBlock,
+  renderDiagramImage,
 } = require("./builder/diagrams");
+const { MAX_LOOKS } = require("./diagramLook");
 const {
   ResourceValidationError,
   validateDiagram,
@@ -55,6 +57,12 @@ const { normaliseDiagramSpec } = require("./diagramNormalise");
  * each get two.
  */
 const MAX_DIAGRAM_REPAIR_ATTEMPTS = 4;
+
+// RES-159. A drawn diagram the look found at odds with its question.
+const DIAGRAM_DISAGREES = "DIAGRAM_DISAGREES";
+// Not drawn by the renderer: a textbook crop has its own check (RES-115), and
+// a two-way table is set as a Word table, with no picture to look at.
+const UNLOOKED_TYPES = new Set(["source-image", "two-way-table"]);
 
 /** Earlier attempts shown to a repair call, most recent last. */
 const MAX_REPAIR_HISTORY = 3;
@@ -214,6 +222,35 @@ async function verifyDiagram(spec, { label, required }) {
     throw err;
   }
   await renderDiagramBlock(spec, { label, required });
+}
+
+/** The PNG a diagram prints as, or null when it is not drawn as a picture. */
+async function pictureOf(spec, context = {}, render = renderDiagramImage) {
+  const copy = JSON.parse(JSON.stringify(spec));
+  normaliseDiagramSpec(copy);
+  const rendered = await render(copy, context);
+  return Buffer.isBuffer(rendered?.image?.data) ? rendered.image.data : null;
+}
+
+/**
+ * RES-159. The written check, followed by a look at the picture: a
+ * replacement must pass the same look as the diagram it replaces. A look
+ * that fails gives no verdict, and the written check's stands.
+ */
+function judgeWithLook({ judge, look, render = renderDiagramImage }) {
+  if (!look) return judge;
+  return async (args) => {
+    const verdict = await judge(args);
+    if (!verdict.faithful) return verdict;
+    try {
+      const png = await pictureOf(args.spec, {}, render);
+      const seen = png ? await look({ png, question: args.question, marks: args.marks }) : null;
+      return seen && seen.agrees === false ? { faithful: false, reason: `As drawn, ${seen.note || "it does not agree with the question"}` } : verdict;
+    } catch (err) {
+      if (stopsJob(err)) throw err;
+      return verdict;
+    }
+  };
 }
 
 /** A shared allowance of repair calls for one resource. */
@@ -525,6 +562,10 @@ async function repairDiagrams({
   // Injectable for tests; production always uses the real render and check.
   verify = verifyDiagram,
   judge = judgeDiagram,
+  // RES-159. ({ png, question, marks }) → { agrees, note }: a look at the
+  // rendered picture beside its question. Null leaves diagrams unlooked at.
+  look = null,
+  render = renderDiagramImage,
 } = {}) {
   const owners = collectDiagramOwners(parsed);
   const summary = {
@@ -569,6 +610,31 @@ async function repairDiagrams({
 
   const budget = createCallBudget(maxRepairCalls);
 
+  // RES-159. Each drawn diagram is looked at beside its question, all at
+  // once. One that can be drawn but disagrees with its question is repaired
+  // as one that cannot be drawn is, with what the look saw as the reason.
+  // A look that fails gives no verdict, and the diagram stands.
+  const picture = (spec, context) => pictureOf(spec, context, render);
+  const disagreed = new Map();
+  if (look) {
+    const drawn = owners.filter((entry) => !UNLOOKED_TYPES.has(String(entry.owner.diagram?.type))).slice(0, MAX_LOOKS);
+    summary.looked = 0;
+    await Promise.all(drawn.map(async (entry) => {
+      try {
+        const png = await picture(entry.owner.diagram, { label: entry.label, required: entry.required });
+        if (!png) return;
+        const seen = await look({ png, question: entry.question, marks: entry.marks });
+        summary.looked += 1;
+        if (seen && seen.agrees === false) disagreed.set(entry, seen);
+      } catch (err) {
+        if (stopsJob(err)) throw err;
+      }
+    }));
+    summary.disagreed = disagreed.size;
+  }
+  // A replacement must pass the same look as the diagram it replaces.
+  const judged = judgeWithLook({ judge, look, render });
+
   for (const entry of owners) {
     throwIfCancelled({ signal, isCancelled });
 
@@ -589,6 +655,10 @@ async function repairDiagrams({
 
     try {
       await verify(spec, { label: entry.label, required: entry.required });
+      const seen = disagreed.get(entry);
+      if (seen) {
+        throw Object.assign(new Error(`The diagram as drawn does not agree with its question: ${seen.note || (seen.problems || []).join(", ")}`), { code: DIAGRAM_DISAGREES });
+      }
       continue;
     } catch (err) {
       if (isCancellationError(err) || err?.resourceControl) throw err;
@@ -626,7 +696,7 @@ async function repairDiagrams({
         maxAttempts,
         budget,
         verify,
-        judge,
+        judge: judged,
         record,
       });
 
@@ -693,6 +763,84 @@ async function repairDiagrams({
  * question lost it. RES-129: a required diagram takes the same path instead of
  * taking the resource down, and is marked so the caller can say so.
  */
+// Attempts at redrawing one diagram the booklet editor faulted.
+const REDRAW_ATTEMPTS = 2;
+// Diagrams redrawn for one read of a booklet.
+const MAX_REDRAWS = 6;
+
+/** "9", "Q9", "Question 9(b)" → { number: 9, part: "b" }; null when no number. */
+function questionRefOf(value) {
+  const match = String(value ?? "").match(/(\d+)\s*\(?([a-z](?![a-z]))?/i);
+  return match ? { number: Number(match[1]), part: match[2] ? match[2].toLowerCase() : null } : null;
+}
+
+/**
+ * RES-158. Draws again the diagrams a reader of the finished booklet found at
+ * odds with their questions.
+ *
+ * `notes` are that reader's findings, each with the question it concerns and
+ * what is wrong. A note is taken up when its question has exactly one drawn
+ * diagram (a textbook crop cannot be redrawn). The replacement goes through
+ * the same gates as any repaired diagram: it validates, renders, passes the
+ * written check and, when a look is given, the look. A diagram that cannot be
+ * bettered is left as it was, and its note is handed back in `left` for the
+ * caller to deal with another way. Nothing is ever left out here.
+ *
+ * Returns { changed, redrawn: [labels], left: [notes] }.
+ */
+async function redrawDiagrams({
+  job, parsed, notes, callAi, model, backupModel = null, signal, isCancelled,
+  look = null, maxAttempts = REDRAW_ATTEMPTS, maxRedraws = MAX_REDRAWS,
+  verify = verifyDiagram, judge = judgeDiagram, render = renderDiagramImage,
+} = {}) {
+  const owners = collectDiagramOwners(parsed).filter((entry) => !UNLOOKED_TYPES.has(String(entry.owner.diagram?.type)));
+  const labelOf = (ref) => (ref.part ? `Question ${ref.number} part ${ref.part}` : `Question ${ref.number}`);
+  const ownerFor = (note) => {
+    const ref = questionRefOf(note?.question);
+    if (!ref) return null;
+    const exact = owners.filter((entry) => entry.label === labelOf(ref));
+    if (exact.length === 1) return exact[0];
+    const within = owners.filter((entry) => entry.label === `Question ${ref.number}` || entry.label.startsWith(`Question ${ref.number} part `));
+    return within.length === 1 ? within[0] : null;
+  };
+  // Several notes on one diagram are one redraw, given all of them.
+  const wanted = new Map();
+  const left = [];
+  for (const note of notes || []) {
+    const entry = ownerFor(note);
+    if (!entry || (!wanted.has(entry) && wanted.size >= maxRedraws)) { left.push(note); continue; }
+    wanted.set(entry, [...(wanted.get(entry) || []), note]);
+  }
+  const judged = judgeWithLook({ judge, look, render });
+  const budget = createCallBudget(wanted.size * maxAttempts * 2);
+  const redrawn = [];
+  await Promise.all([...wanted].map(async ([entry, about]) => {
+    const said = about.map((note) => [note.problem, note.fix].filter(Boolean).join(" ")).join(" ");
+    const result = await repairOneDiagram({
+      job,
+      entry,
+      initialError: Object.assign(new Error(`The printed diagram does not agree with its question. ${said}`.slice(0, 900)), { code: DIAGRAM_DISAGREES }),
+      callAi,
+      model,
+      backupModel,
+      signal,
+      isCancelled,
+      maxAttempts,
+      budget,
+      verify,
+      judge: judged,
+      record: (row) => logger.info("[resource] diagram redraw attempt", { jobId: job?.jobId, diagramLabel: entry.label, diagramType: String(entry.owner.diagram?.type || "unknown"), ...row }),
+    });
+    if (result.spec) {
+      entry.owner.diagram = result.spec;
+      redrawn.push(entry.label);
+    } else {
+      left.push(...about);
+    }
+  }));
+  return { changed: redrawn.length > 0, redrawn, left };
+}
+
 function applyRepairOutcome({ entry, diagramType, result, warnings, omissions, summary }) {
   const { owner, label, required } = entry;
 
@@ -747,6 +895,7 @@ function releaseMissingRequiredDiagrams(parsed) {
 }
 
 module.exports = {
+  DIAGRAM_DISAGREES,
   DIAGRAM_REPAIR_EFFORT,
   DIAGRAM_REPAIR_MAX_TOKENS,
   MAX_DIAGRAM_REPAIR_ATTEMPTS,
@@ -758,6 +907,8 @@ module.exports = {
   questionTextFor,
   withDiagramBrief,
   judgeDiagram,
+  questionRefOf,
+  redrawDiagrams,
   releaseMissingRequiredDiagrams,
   repairDiagrams,
   verifyDiagram,

@@ -74,7 +74,7 @@ const planned = (extra = {}) => ({ title: "Moby Dick", author: "Herman Melville"
 
 function run({ stimuli = [prose("a")], callAi = picksAll(), plannedTexts = [planned()], ...rest } = {}) {
   const db = fakeDb({ stimuli, ...rest.records });
-  const bank = { db, bucket: rest.bucket || fakeBucket(), embed };
+  const bank = { db, bucket: rest.bucket || fakeBucket(), embed, ...(rest.secondReader ? { secondReader: rest.secondReader } : {}) };
   return sourceSetFromBank({ job: job(rest.job), plannedTexts, plannedVisuals: rest.plannedVisuals || [], persisted: rest.persisted, maxWords: rest.maxWords, bank, callAi, judge: rest.judge })
     .then((result) => ({ ...result, db, bank }));
 }
@@ -426,5 +426,53 @@ describe("annotation tasks (RES-78)", () => {
     const { sourced } = await sourcePassageFromBank({ job: annotation({ sourceSelections: [{ title: "Ozymandias", type: "poem" }] }), bank: { db, bucket: fakeBucket(), embed }, callAi: picksAll() });
     assert.equal(sourced, null);
     assert.equal(db.calls.nearest, 0);
+  });
+});
+
+describe("a second reader for the text the pick chose (RES-159)", () => {
+  it("keeps a text the reader accepts", async () => {
+    const read = [];
+    const { texts, usage } = await run({ secondReader: async ({ slot, stimulus }) => { read.push([slot.number, stimulus.id]); return { fits: true, problems: [], note: "" }; } });
+    assert.deepEqual(read, [[1, "a"]]);
+    assert.equal(texts.size, 1);
+    assert.deepEqual(usage.fallbacks, []);
+  });
+
+  // Codex review of #468: the reads were paid for and missing from the job's tokens.
+  it("keeps what the reads cost on the record, beside the pick's own tokens", async () => {
+    const reads = [{ fits: true, problems: [], note: "", aiUsage: { provider: "anthropic", usage: { inputTokens: 2000, outputTokens: 50, cachedInputTokens: 0 } } },
+      { fits: false, problems: ["too_hard"], note: "", aiUsage: { provider: "anthropic", usage: { inputTokens: 3000, outputTokens: 70 } } }];
+    const { usage } = await run({
+      plannedTexts: [planned(), planned({ type: "poem", themes: ["ships"] })],
+      stimuli: [prose("a"), prose("p", { type: "poem", wordCount: 120 })],
+      callAi: async () => ({ parsed: { picks: [{ slot: 1, choice: 1, reason: "fits" }, { slot: 2, choice: 2, reason: "fits" }] }, provider: "openai", usage: { inputTokens: 900, outputTokens: 40 } }),
+      secondReader: async () => reads.shift(),
+    });
+    assert.deepEqual(usage.aiUsage, { provider: "openai", usage: { inputTokens: 900, outputTokens: 40 } });
+    assert.deepEqual(usage.readerUsage, { provider: "anthropic", usage: { inputTokens: 5000, outputTokens: 120, cachedInputTokens: 0 } });
+    const totals = {};
+    require("../../src/resources").addBankUsage(totals, usage);
+    assert.equal(totals.openai.inputTokens, 900);
+    assert.equal(totals.anthropic.inputTokens, 5000);
+    assert.equal(totals.anthropic.outputTokens, 120);
+  });
+
+  it("records no reader tokens when no read reported any", async () => {
+    const { usage } = await run({ secondReader: async () => ({ fits: true, problems: [], note: "" }) });
+    assert.equal("readerUsage" in usage, false);
+  });
+
+  it("leaves the slot open for a text the reader turns down", async () => {
+    const { texts, usage } = await run({ secondReader: async () => ({ fits: false, problems: ["too_hard", "wrong_length"], note: "Archaic and long." }) });
+    assert.equal(texts.size, 0);
+    assert.deepEqual(usage.used, []);
+    assert.deepEqual(usage.fallbacks, [{ kind: "text", slot: 1, reason: "second_reader", problems: ["too_hard", "wrong_length"] }]);
+  });
+
+  it("keeps the text when the read fails, and passes on a signal that stops the job", async () => {
+    const kept = await run({ secondReader: async () => { throw new Error("overloaded"); } });
+    assert.equal(kept.texts.size, 1);
+    const stop = Object.assign(new Error("Continuing from saved progress"), { resourceControl: true, code: "RESOURCE_STAGE_YIELD" });
+    await assert.rejects(run({ secondReader: async () => { throw stop; } }), { code: "RESOURCE_STAGE_YIELD" });
   });
 });

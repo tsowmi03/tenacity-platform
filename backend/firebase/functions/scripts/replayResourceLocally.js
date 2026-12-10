@@ -22,8 +22,9 @@ function parseArgs(argv) {
     if (argv[i] === "--firebase-secrets") options.firebaseSecrets = true;
     else if (argv[i] === "--pd-sourcing") options.pdSourcing = true;
     else if (argv[i] === "--question-bank") options.questionBank = true;
-    else if (["--input", "--reference", "--output", "--max-calls", "--max-minutes"].includes(argv[i])) {
-      const key = { "--input": "input", "--reference": "reference", "--output": "output", "--max-calls": "maxCalls", "--max-minutes": "maxMinutes" }[argv[i]];
+    else if (argv[i] === "--early-checks") options.earlyChecks = true;
+    else if (["--input", "--reference", "--output", "--max-calls", "--max-minutes", "--editor"].includes(argv[i])) {
+      const key = { "--input": "input", "--reference": "reference", "--output": "output", "--max-calls": "maxCalls", "--max-minutes": "maxMinutes", "--editor": "editor" }[argv[i]];
       options[key] = argv[++i];
     } else throw new Error(`Unknown option: ${argv[i]}`);
   }
@@ -102,6 +103,11 @@ async function runReplay(options) {
     anthropicApiKey: keys.ANTHROPIC_API_KEY, openaiApiKey: keys.OPENAI_API_KEY, resourceLogSink: sink,
     // RES-49: the benchmark's --visual-check passes a local converter.
     ...(options.pdfConverter ? { pdfConverter: options.pdfConverter } : {}),
+    // RES-158: the booklet editor, as production runs it ("repair"), or "read" or "off".
+    ...(options.editor ? { bookletEditor: options.editor } : {}),
+    // RES-159: the look at each drawn diagram and the second read of a
+    // chosen reading text, as production runs them.
+    ...(options.earlyChecks ? { diagramLook: true, stimulusCheck: true } : {}),
     callAi: async (request) => {
       if (calls >= options.maxCalls || Date.now() - started > (options.maxMinutes || 45) * 60_000) throw Object.assign(new Error("Local replay budget reached"), { code: "RESOURCE_LOCAL_BUDGET", resourceControl: true });
       calls++;
@@ -121,6 +127,12 @@ async function runReplay(options) {
     const [bytes] = await storage.bucket().file(final.outputPath).download();
     fs.writeFileSync(path.join(output, "resource.docx"), bytes, { mode: 0o600 });
   }
+  // RES-157. With a converter the job prints its own PDF, after the page
+  // check and its repairs: the file a tutor downloads.
+  if (final.previewPath) {
+    const [bytes] = await storage.bucket().file(final.previewPath).download();
+    fs.writeFileSync(path.join(output, "resource.pdf"), bytes, { mode: 0o600 });
+  }
   const summary = { status: final.status, errorCode: final.errorCode || null, error: final.error || null,
     warnings: final.warnings || [], sourceSelections: (final.sourceSelections || []).map((s) => s.title),
     questionBankUsage: final.questionBankUsage || null,
@@ -128,7 +140,9 @@ async function runReplay(options) {
     jobId, providerCalls: calls, elapsedMs: Date.now() - started, progress: final.progress,
     contentVerification: events.filter((e) => e.event === "content.verified"),
     terminal: events.filter((e) => ["job.completed", "job.failed", "job.cancelled"].includes(e.event)),
-    outputFile: final.outputPath ? path.join(output, "resource.docx") : null };
+    visualCheck: final.visualCheck || null,
+    outputFile: final.outputPath ? path.join(output, "resource.docx") : null,
+    printedFile: final.previewPath ? path.join(output, "resource.pdf") : null };
   fs.writeFileSync(path.join(output, "summary.json"), JSON.stringify(summary, null, 2), { mode: 0o600 });
   console.log(JSON.stringify(summary, null, 2));
   return summary;

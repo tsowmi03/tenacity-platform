@@ -49,19 +49,10 @@ const CRITERIA = Object.freeze([
 ]);
 const CRITERION_IDS = Object.freeze(CRITERIA.map((c) => c.id));
 
-// What each answer mode means, as the portal labels it per subject.
-const ANSWER_MODE_TEXT = Object.freeze({
-  maths: {
-    none: "No answers (questions only)",
-    answers: "Answers only (final answers)",
-    worked: "Answers with working out",
-  },
-  english: {
-    none: "No answers (questions only)",
-    answers: "Marking guide, for students: guidance on how to answer each question, deliberately without the answers",
-    worked: "Model answers. A question or part worth 6 marks or fewer gets a full model response in prose. One worth more than 6 marks (an extended response) deliberately gets a dot-point plan instead of prose: for analytical writing a thesis, each body paragraph's thesis, its evidence lines (quotation, technique, analysis), a link and a conclusion; for a student's own narrative, creative or discursive writing a central idea, then each scene or section, then the ending. Judge such a plan on whether it is specific, accurate and complete for the marks, and never mark it down for not being a written essay. In these essays the introduction is the thesis followed by each paragraph's thesis, and the conclusion is the introduction condensed, so a plan with those lines has modelled both",
-  },
-});
+// What each answer mode means, as the portal labels it per subject. RES-158:
+// the words are shared with the booklet editor (src/resources/houseRules.js),
+// so the grader and the editor hold a booklet to the same rules.
+const { ANSWER_MODE_TEXT } = require("../../src/resources/houseRules");
 
 function answerModeText(request) {
   return ANSWER_MODE_TEXT[request.subject]?.[request.answerMode] || request.answerMode;
@@ -269,6 +260,8 @@ function summariseRun(results, { previous = null, meta = {} } = {}) {
     const then = aggregate(both.map((r) => ({ ...prevRows.get(r.id), subject: r.subject })));
     comparison = {
       previousRunId: previous.meta?.runId || null,
+      // RES-157: runs before it graded a LibreOffice conversion of the Word file.
+      previousPrint: previous.meta?.print || "libreoffice",
       matchedRequests: both.length,
       overall: delta(now.overall, then.overall),
       bySubject: Object.fromEntries(Object.keys(bySubject).map((s) => [s, delta(now.bySubject[s], then.bySubject[s])])),
@@ -304,8 +297,9 @@ function renderMarkdown(summary) {
   const lines = [
     `# Resource quality benchmark — ${summary.meta.runId || "run"}`,
     "",
-    `Rubric v${summary.meta.rubricVersion} · grader ${summary.meta.graderModel || GRADER_MODEL} · ${summary.counts.graded}/${summary.counts.requests} graded`,
+    `Rubric v${summary.meta.rubricVersion} · grader ${summary.meta.graderModel || GRADER_MODEL} · ${summary.counts.graded}/${summary.counts.requests} graded${summary.meta.print ? ` · ${summary.meta.print} print` : ""}`,
     c ? `Compared with ${c.previousRunId || "previous run"} over the ${c.matchedRequests} request${c.matchedRequests === 1 ? "" : "s"} graded in both (bracketed figures).` : "",
+    c && summary.meta.print && c.previousPrint !== summary.meta.print ? `The earlier run graded a ${c.previousPrint} print and this one a ${summary.meta.print} print, so the layout and diagram figures are not like for like.` : "",
     "",
     "| | Score |",
     "|---|---|",

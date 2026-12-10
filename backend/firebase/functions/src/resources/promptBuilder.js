@@ -10,7 +10,7 @@ const {
 } = require("./answerMode");
 const { canonicalTopicList } = require("./topicTaxonomy");
 const { HUMAN_WRITING_RULES, AUTHORSHIP_RULES } = require("./humanStyle");
-const { ENGLISH_CRITERIA_RULE, ENGLISH_GUIDANCE } = require("./englishGuidance");
+const { ENGLISH_CRITERIA_RULE, englishGuidanceFor } = require("./englishGuidance");
 const { numberedStimulusBody } = require("./stimulusUnits");
 
 const GLOBAL_RULES = `You are generating educational resources for Tenacity Tutoring, a Sydney-based tutoring centre.
@@ -846,7 +846,7 @@ function buildSystemPrompt(resourceType, {
     hasStimulus,
     stimulusImages,
   });
-  const guidance = usesEnglishGuidance(resourceType, subject) ? `\n\n${ENGLISH_GUIDANCE}` : "";
+  const guidance = usesEnglishGuidance(resourceType, subject) ? `\n\n${englishGuidanceFor(year)}` : "";
   return `${prompt}${guidance}\n\n${SCOPE_DISCIPLINE}`;
 }
 

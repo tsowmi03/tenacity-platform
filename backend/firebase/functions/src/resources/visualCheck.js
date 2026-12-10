@@ -115,7 +115,7 @@ function cleanFault(raw) {
  * fault list. Throws when no model is available or the call fails; the
  * caller delivers without the check.
  */
-async function findLayoutFaults({ pdfBuffer, job, callAi, signal, model = visualCheckModel() }) {
+async function findLayoutFaults({ pdfBuffer, job, callAi, signal, model = visualCheckModel(), sameAs = null }) {
   if (!model) throw Object.assign(new Error("No Anthropic model available for the visual check"), { code: "VISUAL_CHECK_UNAVAILABLE" });
   if (typeof callAi !== "function") throw new TypeError("findLayoutFaults requires callAi");
   if (!Buffer.isBuffer(pdfBuffer) || !pdfBuffer.length) throw new TypeError("findLayoutFaults requires a PDF");
@@ -138,6 +138,9 @@ async function findLayoutFaults({ pdfBuffer, job, callAi, signal, model = visual
     stageLabel: "Checking the printed layout",
     progressPhase: "finish",
     bestEffort: true,
+    // RES-161. What the pages were printed from. A later worker that prints
+    // the same booklet is given this look again, whatever the file's bytes.
+    ...(sameAs ? { checkpointKey: sameAs } : {}),
   });
   const faults = Array.isArray(result?.parsed?.faults) ? result.parsed.faults : [];
   const seen = new Set();

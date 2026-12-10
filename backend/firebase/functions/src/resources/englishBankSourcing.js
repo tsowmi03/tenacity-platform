@@ -704,6 +704,35 @@ async function sourceSetFromBank({
         taken.add(sameTextKey(stimulus));
         chosen.push({ slot, stimulus, reason: pick.reason });
       }
+      // RES-159. Each chosen text is read in full against the request before
+      // anything is written on it. One the reader turns down leaves its slot
+      // open for the next source; a read that fails keeps the text.
+      if (typeof bank.secondReader === "function" && chosen.length) {
+        const verdicts = await Promise.all(chosen.map(async ({ slot, stimulus }) => {
+          try {
+            return await bank.secondReader({ slot, stimulus });
+          } catch (err) {
+            if (isFatal(err)) throw err;
+            return null;
+          }
+        }));
+        // What the reads cost, kept beside the pick's own tokens. The reader
+        // is a different model from the pick, so it has its own entry.
+        for (const verdict of verdicts) {
+          const read = verdict?.aiUsage;
+          if (!read?.usage) continue;
+          const total = usage.readerUsage || { provider: read.provider, usage: {} };
+          for (const [key, value] of Object.entries(read.usage)) {
+            if (Number.isFinite(Number(value))) total.usage[key] = (Number(total.usage[key]) || 0) + Number(value);
+          }
+          usage.readerUsage = total;
+        }
+        for (let index = chosen.length - 1; index >= 0; index -= 1) {
+          if (verdicts[index]?.fits !== false) continue;
+          const [{ slot }] = chosen.splice(index, 1);
+          usage.fallbacks.push({ kind: slot.kind, slot: slot.number, reason: "second_reader", problems: (verdicts[index].problems || []).slice(0, 4) });
+        }
+      }
       const ids = chosen.map(({ stimulus }) => stimulus.id);
       const missing = ids.filter((id) => !picked.examples[id]);
       Object.assign(picked.examples, await examplesFor(bank.db, missing));

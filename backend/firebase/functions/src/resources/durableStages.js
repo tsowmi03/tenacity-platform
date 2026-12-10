@@ -128,7 +128,12 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
     return result;
   };
   const durableCall = async (request) => {
-    const { signal, apiKey, anthropicApiKey, openaiApiKey, stageLabel, stageId, splitAllowed, optionalReview, bestEffort, concurrent, validateStageResult, progressPhase, checkpointContract, ...publicRequest } = request;
+    const { signal, apiKey, anthropicApiKey, openaiApiKey, stageLabel, stageId, splitAllowed, optionalReview, bestEffort, concurrent, validateStageResult, progressPhase, checkpointContract, stageTimeoutMs: _stageTimeoutMs, checkpointKey, ...sentRequest } = request;
+    // RES-161. A step that reads a printed PDF is saved under the booklet it
+    // read, not the file: the same booklet printed again differs in its bytes
+    // (Chromium numbers its images in a different order each time), and a
+    // step saved under those is never found by the next worker.
+    const publicRequest = checkpointKey ? { model: sentRequest.model, systemPrompt: sentRequest.systemPrompt, checkpointKey: String(checkpointKey), keyedStageId: stageId || null } : sentRequest;
     // RES-84. Work before the first named step (English passage and stimulus
     // sourcing, reference reading) is preparation: it counts as planning, so
     // the bar moves and its time is not mistaken for slow progress.
@@ -209,14 +214,14 @@ function createDurableCaller({ job, db, storage, callAi, providerBudget = null, 
     try {
       await progress(stageLabel || `Generating · ${completed} steps saved`, true, recovery);
       providerStarted = Date.now();
-      const budget = Math.max(1, Math.min(timeoutMs, request.optionalReview || request.bestEffort ? optionalTimeoutMs : timeoutMs, INVOCATION_BUDGET_MS - (Date.now() - invocationStarted)));
+      const budget = Math.max(1, Math.min(timeoutMs, request.optionalReview || request.bestEffort ? Math.max(optionalTimeoutMs, Math.min(Number(request.stageTimeoutMs) || 0, timeoutMs)) : timeoutMs, INVOCATION_BUDGET_MS - (Date.now() - invocationStarted)));
       const deadline = new Promise((_, reject) => {
         timer = setTimeout(() => {
           reject(controlError("RESOURCE_STAGE_TIMEOUT", `A generation stage exceeded its time limit. ${completed ? `${completed} completed stages are saved.` : "No stages have been saved yet."} Retry or split the request into smaller resources.`));
           controller.abort();
         }, budget);
       });
-      const { stageLabel: _label, stageId: _stageId, splitAllowed: _split, optionalReview: _optional, bestEffort: _bestEffort, concurrent: _concurrent, validateStageResult: validate, progressPhase: _phase, checkpointContract: _contract, ...providerRequest } = request;
+      const { stageLabel: _label, stageId: _stageId, splitAllowed: _split, optionalReview: _optional, bestEffort: _bestEffort, concurrent: _concurrent, validateStageResult: validate, progressPhase: _phase, checkpointContract: _contract, stageTimeoutMs: _stageTimeout, checkpointKey: _checkpointKey, ...providerRequest } = request;
       if (recovery.fallback && fallbackModel) providerRequest.model = fallbackModel;
       if (recovery.lastReason) providerRequest.userMessage += `\n\nThe prior response failed validation (${recovery.lastReason}). Correct that issue while preserving the original scope and requested limits.`;
       resourceEvent(job, "provider.started", { model: providerRequest.model, provider: providerForModel(providerRequest.model), timeoutMs: budget, remainingMs: INVOCATION_BUDGET_MS - (Date.now() - invocationStarted), retryCount: recovery.failures || 0 });
