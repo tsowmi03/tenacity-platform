@@ -42,6 +42,10 @@ const LOOK_SCHEMA = Object.freeze({
   },
 });
 
+// The provider client refuses a request with no system prompt. Without this
+// every look failed before it was sent, and (being optional) failed quietly.
+const LOOK_SYSTEM_PROMPT = "You check diagrams drawn for school maths and English resources. You are shown one diagram as a picture, with the question it will be printed beside, and you say whether the picture agrees with the question. Judge only what you can see in the picture.";
+
 function lookPrompt({ job, question, marks }) {
   return `This diagram was drawn for the question below and will be printed beside it in a Year ${job?.year || "?"} ${job?.subject || ""} resource. Look at the picture and decide whether a student reading the two together would find them in agreement. Don't solve the question.
 
@@ -82,13 +86,12 @@ async function lookAtDiagram({ job, png, question, marks, callAi, model, signal 
     model,
     maxTokens: LOOK_MAX_TOKENS,
     effort: LOOK_EFFORT,
-    messages: [{
-      role: "user",
-      content: [
-        { type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } },
-        { type: "text", text: lookPrompt({ job, question, marks }) },
-      ],
-    }],
+    systemPrompt: LOOK_SYSTEM_PROMPT,
+    // Sent the way the question bank sends a textbook diagram.
+    userMessage: [
+      { type: "image", source: { type: "base64", media_type: "image/png", data: png.toString("base64") } },
+      { type: "text", text: lookPrompt({ job, question, marks }) },
+    ],
     responseSchema: LOOK_SCHEMA,
     signal,
     stageId: LOOK_STAGE_ID,

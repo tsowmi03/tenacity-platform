@@ -45,6 +45,26 @@ const faithful = { faithful: true, reason: "matches" };
 const run = (parsed, { callAi }, look) => repairDiagrams({ job, parsed, callAi, model: "m", look });
 
 describe("a look at a drawn diagram beside its question (RES-159)", () => {
+  // Found on 11 December 2026 by tracing a real booklet: with no system
+  // prompt the provider client refused every look before sending it, and an
+  // optional step that fails says nothing. A fake callAi cannot see that.
+  it("is a request the provider client accepts and sends", async () => {
+    const { callAiForResource } = require("../../src/resources/aiClient");
+    const sent = [];
+    const client = () => ({ messages: { create: async (body) => {
+      sent.push(body);
+      return { id: "r1", model: body.model, stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: "text", text: JSON.stringify({ agrees: false, problems: ["contradicts"], note: "The angle is drawn as 90°." }) }] };
+    } } });
+    const verdict = await lookAtDiagram({
+      job, png: PNG, question: "Find x.", marks: 1, model: "claude-opus-5-5",
+      callAi: ({ stageId: _id, stageLabel: _label, bestEffort: _b, concurrent: _c, progressPhase: _p, ...request }) => callAiForResource({ ...request, anthropicApiKey: "test-key", createAnthropicClient: client }),
+    });
+    assert.deepEqual(verdict, { agrees: false, problems: ["contradicts"], note: "The angle is drawn as 90°." });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].messages[0].content[0].type, "image");
+    assert.ok(JSON.stringify(sent[0].system).includes("diagram"));
+  });
+
   it("shows the model the picture and the question, as an optional step run beside the others", async () => {
     let seen;
     const verdict = await lookAtDiagram({
@@ -55,10 +75,10 @@ describe("a look at a drawn diagram beside its question (RES-159)", () => {
     assert.equal(seen.stageId, LOOK_STAGE_ID);
     assert.equal(seen.bestEffort, true);
     assert.equal(seen.concurrent, true);
-    assert.equal(seen.messages[0].content[0].type, "image");
-    assert.equal(seen.messages[0].content[0].source.data, PNG.toString("base64"));
-    assert.match(seen.messages[0].content[1].text, /Year 7 maths/);
-    assert.match(seen.messages[0].content[1].text, /Question \(2 marks\): Find x\./);
+    assert.equal(seen.userMessage[0].type, "image");
+    assert.equal(seen.userMessage[0].source.data, PNG.toString("base64"));
+    assert.match(seen.userMessage[1].text, /Year 7 maths/);
+    assert.match(seen.userMessage[1].text, /Question \(2 marks\): Find x\./);
     await assert.rejects(lookAtDiagram({ job, png: null, question: "q", callAi: async () => ({}) }), TypeError);
   });
 
