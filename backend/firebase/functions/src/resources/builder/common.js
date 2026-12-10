@@ -573,11 +573,16 @@ async function renderQuestionChecked(question, opts = {}) {
   // space. Rendering them is an independent tutor-controlled option.
   const showMarks = opts.showMarks === true;
 
-  if (opts.preLabel) {
-    elements.push(paragraph(opts.preLabel(question), {
+  // RES-152. The label stays on the page of the question it names: a
+  // diagnostic's "Sub-topic: …" was left alone at the foot of a page five
+  // times in the 10 Dec 2026 benchmark (m02, e02).
+  const preLabel = opts.preLabel ? opts.preLabel(question) : "";
+  if (preLabel) {
+    elements.push(paragraph(preLabel, {
       italics: true,
       color: "666666",
       size: BRAND.FONT_SIZE_SMALL,
+      keepNext: true,
       spacing: { before: 160, after: 20 },
     }));
   }

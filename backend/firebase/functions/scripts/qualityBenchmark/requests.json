@@ -100,7 +100,7 @@
     },
     {
       "id": "e07-y10-ozymandias-essay-scaffold",
-      "subject": "english", "year": 10, "resourceType": "essay-scaffold", "answerMode": "worked", "showMarks": false,
+      "subject": "english", "year": 10, "resourceType": "essay-scaffold", "answerMode": "none", "showMarks": false,
       "customPrompt": "Essay scaffold for an analytical essay on how Shelley's \"Ozymandias\" presents power and time. Thesis, body paragraph plans with evidence, and a conclusion.",
       "checks": ["Quotations match the poem's actual text.", "The scaffold guides an analytical essay, with a clear thesis."]
     },

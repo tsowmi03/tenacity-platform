@@ -27,7 +27,7 @@ const {
   includesWorking,
 } = require("./answerMode");
 const { buildResourceDocx, buildOutputFileName } = require("./builder");
-const { stripPipelineNotes } = require("./pipelineNotes");
+const { stripMarkAnnotations, stripPipelineNotes } = require("./pipelineNotes");
 const { blankSketchDiagrams } = require("./sketchQuestions");
 const { normaliseQuestionShape } = require("./builder/questionShape");
 const { isDiagramRenderError, optionalDiagramOmittedWarning } = require("./builder/diagrams");
@@ -1653,6 +1653,11 @@ async function buildDocxWithDiagramReliability({
   const notesRemoved = stripPipelineNotes(resource);
   if (notesRemoved.length) {
     logger.info("Removed pipeline notes before build", { count: notesRemoved.length, notes: notesRemoved.slice(0, 5) });
+  }
+  // RES-151: a resource without marks doesn't print them in its wording either.
+  if (options?.showMarks === false) {
+    const marksRemoved = stripMarkAnnotations(resource);
+    if (marksRemoved.length) logger.info("Removed mark annotations from a resource without marks", { count: marksRemoved.length });
   }
   // RES-115: a sketch question gets an empty number plane, never the answer.
   const sketchBlanked = blankSketchDiagrams(resource);

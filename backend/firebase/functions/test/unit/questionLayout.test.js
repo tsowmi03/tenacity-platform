@@ -204,4 +204,25 @@ describe("question layout with diagrams (RES-81)", () => {
     assert.ok(keepsNext(heading));
     assert.match(heading, /<w:shd w:fill="1B3A6B"/);
   });
+  it("keeps a diagnostic's sub-topic label with its question (RES-152)", async () => {
+    const resource = {
+      title: "Area and perimeter",
+      subject: "Maths",
+      year: 6,
+      topics: ["Area", "Perimeter"],
+      totalMarks: 2,
+      instructions: "Answer all questions.",
+      questions: [
+        { number: 1, subTopic: "Area of triangles", stem: "Find the area.", type: "calculation", options: null, marks: 1 },
+        { number: 2, subTopic: "Perimeter of triangles", stem: "Find the perimeter.", type: "calculation", options: null, marks: 1 },
+      ],
+      answers: [{ questionNumber: 1, subTopic: "Area of triangles", answer: "24 cm²" }, { questionNumber: 2, subTopic: "Perimeter of triangles", answer: "20 cm" }],
+    };
+    const zip = await JSZip.loadAsync(await buildResourceDocx("diagnostic-test", resource, { answerMode: "none" }));
+    const ps = paragraphs(body(await zip.file("word/document.xml").async("string")));
+    const labels = ps.filter((p) => /Sub-topic:/.test(p));
+    assert.equal(labels.length, 2);
+    assert.match(labels[0], /Area of triangles/);
+    assert.ok(labels.every(keepsNext));
+  });
 });

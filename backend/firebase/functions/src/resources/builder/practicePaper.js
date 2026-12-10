@@ -17,7 +17,7 @@ const {
   renderStimulusBooklet,
 } = require("./common");
 const { BRAND } = require("./branding");
-const { cleanText, paragraph } = require("./shared");
+const { cleanText, formatSubject, paragraph } = require("./shared");
 const {
   assertArray,
   assertNumber,
@@ -89,7 +89,8 @@ async function buildPracticePaperDocx(resource, options = {}) {
     alignment: AlignmentType.CENTER,
     spacing: { after: 220 },
   }));
-  children.push(paragraph(`Year ${year || "-"} ${subject || ""}`, {
+  // RES-155. The cover names the subject as a reader would: "Year 8 English".
+  children.push(paragraph(`Year ${year || "-"} ${formatSubject(subject) || ""}`, {
     alignment: AlignmentType.CENTER,
     color: BRAND.LIGHT_BLUE,
     size: BRAND.FONT_SIZE_H2,

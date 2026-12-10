@@ -900,3 +900,41 @@ describe("stimulus booklet renders across all English resource types", () => {
     assert.match(text, /Refer to Text 1 \(A Sourced Poem\) in the Stimulus booklet/);
   });
 });
+
+describe("topic booklet quiz answers (RES-153)", () => {
+  it("files quiz answers under their own heading when a quiz section shares a sub-topic's name", async () => {
+    const sample = clone(samples["topic-booklet"]);
+    // As in the 10 Dec 2026 benchmark (m08): the quiz section is named after the sub-topic it tests.
+    sample.endQuiz.sections[0].title = "One-step equations";
+    sample.endQuiz.sections[0].questions[0].number = 1;
+    sample.answers.endQuizAnswers = [{ section: "One-step equations", questionNumber: 1, partLabel: null, answer: "x = 7" }];
+    const buffer = await buildResourceDocx("topic-booklet", sample, { studentName: "Mei Tanaka", subject: "maths", year: 8, answerMode: "answers" });
+    const text = extractXmlText(buffer, "word/document.xml");
+    const answers = text.slice(text.lastIndexOf("Answers"));
+    assert.match(answers, /One-step equations[\s\S]*x = 5[\s\S]*End of Topic Quiz: One-step equations[\s\S]*x = 7/);
+  });
+
+  it("keeps a quiz section's own name when it already says it is a quiz", async () => {
+    const buffer = await buildResourceDocx("topic-booklet", samples["topic-booklet"], { studentName: "Mei Tanaka", subject: "maths", year: 8, answerMode: "answers" });
+    const text = extractXmlText(buffer, "word/document.xml");
+    assert.doesNotMatch(text, /End of Topic Quiz: Quiz/);
+  });
+});
+
+describe("cover and comparison polish (RES-155)", () => {
+  it("names the subject with a capital on a booklet and a paper cover", async () => {
+    for (const type of ["topic-booklet", "practice-paper"]) {
+      const sample = samples[type];
+      const text = extractXmlText(await buildResourceDocx(type, sample, { studentName: "Mei Tanaka", subject: "maths", year: 8 }), "word/document.xml");
+      assert.match(text, /Year 8 Maths/, type);
+      assert.doesNotMatch(text, /Year 8 maths/, type);
+    }
+  });
+
+  it("prints a comparison typed between words as its sign, and leaves a source text as typed", () => {
+    const { cleanText } = require("../../src/resources/builder/shared");
+    assert.equal(cleanText("Check that minimum <= Q1 <= median and Q3 >= median."), "Check that minimum ≤ Q1 ≤ median and Q3 ≥ median.");
+    assert.equal(cleanText("A <=> B"), "A <=> B");
+    assert.equal(cleanText("if a <= b", { verbatim: true }), "if a <= b");
+  });
+});

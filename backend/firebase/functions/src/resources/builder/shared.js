@@ -192,7 +192,10 @@ function cleanText(value, opts = {}) {
   // they can never reach the document even if the model ignores the prompt.
   // opts.verbatim skips that backstop: a verified public-domain text must keep
   // its original punctuation (Frost's em-dash is Frost's, not an AI tell).
-  const base = opts.verbatim ? String(value ?? "") : deAiPunctuation(value);
+  // RES-155. A comparison typed between words ("minimum <= Q1 <= median") is
+  // not picked up as maths, so it printed as typed. Spaced on both sides it
+  // can only be the sign.
+  const base = opts.verbatim ? String(value ?? "") : deAiPunctuation(value).replace(/ <= /g, " ≤ ").replace(/ >= /g, " ≥ ");
   return stripXmlIllegalChars(base)
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")

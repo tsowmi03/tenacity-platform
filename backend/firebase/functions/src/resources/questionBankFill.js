@@ -42,6 +42,7 @@ const { FIT_EFFORT, FIT_SCHEMA, fitPrompt, readFit } = require("./questionBankFi
 const { WORKING_EFFORT, WORKING_SCHEMA, answerRefersElsewhere, readWorking, workingLooksUnsettled, workingPrompt } = require("./questionBankWorking");
 const { searchQuestions, createEmbedder } = require("../questionBank/search");
 const { pngSize, SOURCE_IMAGE } = require("./sourceImages");
+const { asksForSketch, sketchRangeFor } = require("./sketchQuestions");
 const { sameAnswer } = require("../questionBank/answerKeys");
 const { systemFlag } = require("../questionBank/review");
 const { noteProgress } = require("./progressModel");
@@ -397,6 +398,17 @@ function slotMarks(slot) {
   return Number(slot.owner.marks) || parts || 1;
 }
 
+// RES-154. The stem a part is printed under, which a swap leaves as written.
+// The 10 Dec 2026 benchmark printed "A die is rolled and a coin is tossed"
+// over a swapped-in part about three coins (m09 Q7), and "Find each
+// hypotenuse" over a part asking for an angle (m06 Q4): the part's writer and
+// the fit check were never shown the stem.
+const SHARED_STEM_LIMIT = 600;
+function sharedStemOf(slot) {
+  if (slot?.kind !== "part" || typeof slot.parent?.stem !== "string") return "";
+  return slot.parent.stem.trim().slice(0, SHARED_STEM_LIMIT);
+}
+
 function slotQuestionText(slot) {
   if (slot.kind === "part") return `${slot.parent?.stem ? `${slot.parent.stem}\n` : ""}(${slot.partLabel}) ${slot.owner.stem}`;
   if (slot.kind === "whole") return [slot.owner.stem, ...(slot.owner.parts || []).map((part) => `(${part.label}) ${part.stem}`)].join("\n");
@@ -458,6 +470,10 @@ function choosePrompt({ job, topic, slot, candidates, difficulty, relaxSkill = f
   // the only statement of what the slot tests.
   const wanted = skill ? `testing ${skill}` : "testing the same skill as the question below";
   const replaced = skill ? "" : `\n\nThe question it replaces:\n${slotQuestionText(slot)}`;
+  const sharedStem = sharedStemOf(slot);
+  const shared = sharedStem
+    ? `\n\nIt is part (${slot.partLabel}) of a question. It is printed under the stem that question's parts share, which stays as written:\n"${sharedStem}"\nThe part must read correctly there. It works on its own diagram, but it must not contradict that stem: where the stem sets a scenario, the part is about that scenario, and what the stem tells every part to do (what to find, the units, the rounding) holds for this part too. Do not repeat the stem. If no candidate can carry a part that belongs under that stem, return choice 0.`
+    : "";
   const exact = tutorNamesExactDiagram(job.customPrompt)
     ? `The one exception is an exact function or measurement that the tutor's request above names for a diagram (for example "graph y = x² + 2x + 3"): if this question is the one that must show it, a candidate suits only if it shows exactly that, and if none does, return choice 0 with tutorSpecified true. A topic or a kind of diagram is not this. Otherwise tutorSpecified is false.`
     : "Set tutorSpecified to false.";
@@ -470,7 +486,7 @@ function choosePrompt({ job, topic, slot, candidates, difficulty, relaxSkill = f
   const format = multipleChoice
     ? " It is multiple choice: give exactly four options as plain text without letters, one of them correct and the others plausible mistakes, and give the correct option's text as the answer."
     : " Leave options empty.";
-  return `A Year ${job.year} maths resource on "${topic}" needs a question ${wanted}, ${level}, worth ${marks} mark(s).${brief}${replaced}
+  return `A Year ${job.year} maths resource on "${topic}" needs a question ${wanted}, ${level}, worth ${marks} mark(s).${brief}${replaced}${shared}
 
 Write it on one of these original textbook diagrams. The images follow in candidate order.
 
@@ -573,6 +589,13 @@ function applySwap(slot, out) {
   owner.diagram = out.png
     ? { type: SOURCE_IMAGE, image: out.png, width, height, storagePath: out.candidate.figures[0].storagePath, questionBankId: out.candidate.id }
     : null;
+  // RES-150. A sketch question's crop is printed as a blank number plane
+  // (sketchQuestions). The answer is known here and not on the question, so
+  // the grid that holds its intercepts and turning point is worked out now.
+  if (owner.diagram && asksForSketch(out.stem)) {
+    const sketchRange = sketchRangeFor([out.stem, out.answer, out.workingOut, ...(out.altWorking || [])]);
+    if (sketchRange) owner.diagram.sketchRange = sketchRange;
+  }
   delete owner.diagramType;
   // RES-117. The brief described the drawn diagram this crop replaces.
   delete owner.diagramBrief;
@@ -984,7 +1007,7 @@ async function applyQuestionBank({
       if (out.skip) return out;
       let fit;
       try {
-        fit = readFit(await call([imageBlock(out.png), { type: "text", text: fitPrompt({ stem: out.stem, options: out.options }) }], FIT_SCHEMA, FIT_EFFORT, `Checking the textbook diagram fits ${label}`));
+        fit = readFit(await call([imageBlock(out.png), { type: "text", text: fitPrompt({ stem: out.stem, options: out.options, sharedStem: sharedStemOf(plan.slot) }) }], FIT_SCHEMA, FIT_EFFORT, `Checking the textbook diagram fits ${label}`));
       } catch (err) {
         if (err?.name === "AbortError" || err?.resourceControl) throw err;
         fit = readFit(null);
@@ -1060,6 +1083,8 @@ module.exports = {
   applyQuestionBank,
   applySwap,
   bankSlots,
+  choosePrompt,
+  sharedStemOf,
   slotMarks,
   slotQuestionText,
   slotSkill,

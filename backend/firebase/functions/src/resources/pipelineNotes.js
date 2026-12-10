@@ -56,18 +56,18 @@ function stripNoteSentences(text) {
 }
 
 /**
- * Removes note sentences from every student-facing string in the resource,
- * in place. Array items left empty are dropped. Returns what was removed,
- * as [{ path, sentence }].
+ * Rewrites every student-facing string in the resource, in place, with
+ * `rewrite(text) -> { text, removed: [] }`. Array items left empty are
+ * dropped. Returns what was removed, as [{ path, sentence }].
  */
-function stripPipelineNotes(resource) {
+function rewriteStrings(resource, rewrite) {
   const removed = [];
   const visit = (node, path) => {
     if (Array.isArray(node)) {
       for (let i = node.length - 1; i >= 0; i--) {
         const value = node[i];
         if (typeof value === "string") {
-          const out = stripNoteSentences(value);
+          const out = rewrite(value);
           if (!out.removed.length) continue;
           out.removed.forEach((sentence) => removed.push({ path: `${path}[${i}]`, sentence }));
           if (out.text) node[i] = out.text; else node.splice(i, 1);
@@ -82,7 +82,7 @@ function stripPipelineNotes(resource) {
       if (SKIP_KEYS.has(key)) continue;
       const here = path ? `${path}.${key}` : key;
       if (typeof value === "string") {
-        const out = stripNoteSentences(value);
+        const out = rewrite(value);
         if (!out.removed.length) continue;
         out.removed.forEach((sentence) => removed.push({ path: here, sentence }));
         node[key] = out.text;
@@ -95,4 +95,56 @@ function stripPipelineNotes(resource) {
   return removed;
 }
 
-module.exports = { NOTE_PATTERNS, hasNote, stripNoteSentences, stripPipelineNotes };
+/** Removes note sentences from every student-facing string in the resource. */
+function stripPipelineNotes(resource) {
+  return rewriteStrings(resource, stripNoteSentences);
+}
+
+// RES-151. A resource asked for without marks printed them anyway, inside the
+// text the model wrote: "(1 mark)" after each step of a worked solution and
+// "Marks: 1 gradient, 1 y-intercept…" under it (10 Dec 2026 benchmark, m03 and
+// m07). The builders already leave the marks column out; this takes the same
+// marks out of the wording.
+const MARK_TAG = /[ \t]*[([]\s*\d+(?:\.5)?\s*marks?(?:\s+each)?\s*[)\]]/gi;
+const MARKS_LINE = /^\s*marks?\s*:/i;
+
+// "Each part is worth (2 marks)" is a sentence about marks, not a tag on one.
+const MARK_TAG_IS_OBJECT = /\b(?:worth|of|for|is|are|total|totals|totalling)\s*$/i;
+
+/** The text without its mark annotations, and the annotations removed. */
+function stripMarkTags(text) {
+  const source = String(text);
+  if (!/marks?/i.test(source)) return { text: source, removed: [] };
+  const removed = [];
+  const lines = [];
+  for (const line of source.split("\n")) {
+    // A line or closing sentence that only lists how the marks are shared out.
+    const sentences = splitSentences(line).filter((sentence) => {
+      if (!MARKS_LINE.test(sentence)) return true;
+      removed.push(sentence.trim());
+      return false;
+    });
+    const before = sentences.join(" ");
+    const after = before.replace(MARK_TAG, (tag, offset) => {
+      if (MARK_TAG_IS_OBJECT.test(before.slice(0, offset))) return tag;
+      removed.push(tag.trim());
+      return "";
+    });
+    if (after === line) { lines.push(line); continue; }
+    // "…through them (1 mark)." and "…x = 2. (1 mark)" both end on one full stop.
+    const tidy = after.replace(/[ \t]+([.,;:!?])/g, "$1").replace(/([.!?])\1+/g, "$1").replace(/[ \t]{2,}/g, " ").trimEnd();
+    if (tidy.trim()) lines.push(tidy);
+  }
+  if (!removed.length) return { text: source, removed: [] };
+  return { text: lines.join("\n").trim(), removed };
+}
+
+/**
+ * Takes mark annotations out of every student-facing string, in place, for a
+ * resource whose marks are not shown. Returns what was removed.
+ */
+function stripMarkAnnotations(resource) {
+  return rewriteStrings(resource, stripMarkTags);
+}
+
+module.exports = { NOTE_PATTERNS, hasNote, stripMarkAnnotations, stripMarkTags, stripNoteSentences, stripPipelineNotes };

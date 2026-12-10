@@ -20,6 +20,13 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-10 | [Sketch questions get a grid that fits the graph (RES-150)](#2026-12-10--sketch-questions-get-a-grid-that-fits-the-graph-res-150) |
+| 2026-12-10 | [Mark tags are removed when marks are off (RES-151)](#2026-12-10--mark-tags-are-removed-when-marks-are-off-res-151) |
+| 2026-12-10 | [A diagnostic sub-topic label stays with its question (RES-152)](#2026-12-10--a-diagnostic-sub-topic-label-stays-with-its-question-res-152) |
+| 2026-12-10 | [Booklet quiz answers get their own heading (RES-153)](#2026-12-10--booklet-quiz-answers-get-their-own-heading-res-153) |
+| 2026-12-10 | [A textbook part swapped into a question must fit the stem above it (RES-154)](#2026-12-10--a-textbook-part-swapped-into-a-question-must-fit-the-stem-above-it-res-154) |
+| 2026-12-10 | [Covers name the subject with a capital, and typed comparisons print as signs (RES-155)](#2026-12-10--covers-name-the-subject-with-a-capital-and-typed-comparisons-print-as-signs-res-155) |
+| 2026-12-10 | [The quality benchmark knows long English answers are plans (RES-156)](#2026-12-10--the-quality-benchmark-knows-long-english-answers-are-plans-res-156) |
 | 2026-12-10 | [Families enrol in Year 11 on the website; the interest form is retired (WEB-24)](#2026-12-10--families-enrol-in-year-11-on-the-website-the-interest-form-is-retired-web-24) |
 | 2026-12-10 | [Mobile 3.5.1 (build 525)](#2026-12-10--mobile-351-build-525) |
 | 2026-12-09 | [Admins set every detail of a class, and Year 11 levels can share one (AWP-39, MOB-74)](#2026-12-09--admins-set-every-detail-of-a-class-and-year-11-levels-can-share-one-awp-39-mob-74) |
@@ -300,6 +307,94 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-10 — Sketch questions get a grid that fits the graph (RES-150)
+
+**What changed**
+- When a sketch question takes its diagram from a textbook, the printed blank grid is now sized to the graph the student has to draw. It reads the equation, the stated domain and the key points in the answer.
+- Before, every such grid ran from −6 to 6 on both axes, whatever the question.
+- A graph that fits in −6 to 6 keeps that grid. Diagrams the generator draws itself are unchanged.
+
+**Why:** The quality benchmark found sketch questions whose answer could not be drawn on the grid: a parabola with a turning point at −9, and a line with a y-intercept of 12.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-10 — Mark tags are removed when marks are off (RES-151)
+
+**What changed**
+- A resource made without marks no longer prints "(1 mark)", "[2 marks]" or a "Marks: …" line in its questions or answers. They are removed before the document is built.
+- A sentence that talks about marks as its subject ("a response worth 2 marks") is left alone.
+
+**Why:** The quality benchmark found mark tags in worksheets where the tutor had switched marks off.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-10 — A diagnostic sub-topic label stays with its question (RES-152)
+
+**What changed**
+- In a diagnostic test, the "Sub-topic" label above a question is kept on the same page as the question.
+- A question without a sub-topic no longer gets an empty line above it.
+
+**Why:** The quality benchmark found five labels left alone at the foot of a page, with their question on the next.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-10 — Booklet quiz answers get their own heading (RES-153)
+
+**What changed**
+- In a topic booklet's answer pages, the answers to the end of topic quiz sit under their own heading, "End of Topic Quiz: <section>".
+- Before, a quiz section named after the sub-topic it tests had its answers filed into that sub-topic's practice answers, so question numbers repeated in one table.
+
+**Why:** The quality benchmark found this in both maths booklets. A tutor could not tell which answer 1 belonged to which question 1.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-10 — A textbook part swapped into a question must fit the stem above it (RES-154)
+
+**What changed**
+- When one part of a multi-part maths question is replaced with a textbook question, the step that writes the new part is now shown the stem all the parts share, and is told to decline if no candidate belongs under it.
+- The fit check is shown the stem too, and rejects a part that contradicts it. A rejected part is handled like any other: another crop is tried, then the diagram is drawn.
+
+**Why:** The quality benchmark found parts that contradicted their question: a stem about a die and a coin with a part about three coins, and "find each hypotenuse" with a part asking for an angle.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-10 — Covers name the subject with a capital, and typed comparisons print as signs (RES-155)
+
+**What changed**
+- Booklet and practice paper covers read "Year 8 English" and "Year 10 Maths". They printed the subject in lowercase.
+- A comparison typed between words, such as "minimum <= Q1", prints as ≤ or ≥. A verified source text is left exactly as written.
+
+**Why:** Both were small faults the quality benchmark picked up across several resources.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-10 — The quality benchmark knows long English answers are plans (RES-156)
+
+**What changed**
+- The benchmark's grader is told that a model answer for an English question worth more than 6 marks is a dot-point plan on purpose, and to judge the plan on its content. The rubric is now version 3, so older runs are not directly comparable on the answers criterion.
+- The essay scaffold request in the benchmark no longer asks for model answers. An essay scaffold has none, and the portal does not offer them.
+- A plan for a whole essay now ends with a conclusion line.
+
+**Why:** The grader reported the plans as major faults in three resources. Tom confirmed on 10 December 2026 that the plan is the intended model answer, so the benchmark was wrong, not the generator.
+
+**Benchmark after this batch (RES-150 to RES-156):** 4.12 overall across the 20 requests (maths 4.13, English 4.12), saved as the new baseline in `scripts/qualityBenchmark/baselines/2026-12-10.json`. None of the faults fixed in this batch was reported again. The lowest scores left are diagrams (3.53) and layout (3.85).
+
+**Status:** Live. Deployed with Cloud Functions.
 
 ---
 
@@ -10525,6 +10620,18 @@ three original repositories.
     with working out" cannot add working there (RES-36 left it alone). Adding
     `workingOut` grows the largest schema sent (~4.4KB), so it needs a live
     check against the API's grammar-size limit first. About an hour.
+27. **Resource faults left from the 10 December 2026 benchmark** — found by
+    the RES-156 baseline run and not yet ticketed: drawn parallel-line and
+    Venn diagrams that contradict their question (right angles for a 70°
+    angle, no shading on a "shaded region" question); study guides that
+    describe a box plot or histogram without drawing one; answer lines that
+    spill onto a near-blank page; a quiz question that repeats a worked
+    example; a stray "·" after an equation at the end of a sentence; a long
+    18th-century poem chosen for a Year 5 worksheet that asked for a short
+    one. Each is a few hours.
+28. **"ETA" in marking guides for students** — English marking guides for
+    Years 5 to 9 use "ETA" without explaining it. Needs Tom's decision on
+    whether younger years should see the term at all.
 
 
 
