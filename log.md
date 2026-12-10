@@ -20,6 +20,11 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-11 | [An editor reads every finished booklet and has its faults put right (RES-158)](#2026-12-11--an-editor-reads-every-finished-booklet-and-has-its-faults-put-right-res-158) |
+| 2026-12-11 | [Reading texts and drawn diagrams are checked before the booklet depends on them (RES-159)](#2026-12-11--reading-texts-and-drawn-diagrams-are-checked-before-the-booklet-depends-on-them-res-159) |
+| 2026-12-11 | [Page repairs reach the tutor (RES-161)](#2026-12-11--page-repairs-reach-the-tutor-res-161) |
+| 2026-12-11 | [Years 5 and 6 English resources use plain words, and marking criteria drop their marks when marks are off (RES-160)](#2026-12-11--years-5-and-6-english-resources-use-plain-words-and-marking-criteria-drop-their-marks-when-marks-are-off-res-160) |
+| 2026-12-11 | [The quality benchmark grades the PDF tutors receive (RES-157)](#2026-12-11--the-quality-benchmark-grades-the-pdf-tutors-receive-res-157) |
 | 2026-12-10 | [Sketch questions get a grid that fits the graph (RES-150)](#2026-12-10--sketch-questions-get-a-grid-that-fits-the-graph-res-150) |
 | 2026-12-10 | [Mark tags are removed when marks are off (RES-151)](#2026-12-10--mark-tags-are-removed-when-marks-are-off-res-151) |
 | 2026-12-10 | [A diagnostic sub-topic label stays with its question (RES-152)](#2026-12-10--a-diagnostic-sub-topic-label-stays-with-its-question-res-152) |
@@ -307,6 +312,76 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-11 — An editor reads every finished booklet and has its faults put right (RES-158)
+
+**What changed**
+- After a booklet passes the page check, an AI editor (Claude Opus 5.5) reads the PDF the tutor will download, with the tutor's request and Tenacity's house rules beside it. It lists what is wrong: a wrong answer, a question that cannot be answered, a diagram that disagrees with its question, a repeated question, a question off level or off the request, a weak marking guide, a broken house rule, unclear wording.
+- What it lists goes back for repair. A drawn diagram it faults is drawn again and looked at beside its question before it is accepted. Everything else goes to the general repair (RES-144), which is shown the whole of a small booklet so a fault that recurs is put right everywhere.
+- The booklet is rebuilt, printed and read again. The repaired booklet is delivered only when the second read finds it better: no more major faults, and fewer faults in all. Otherwise the booklet as first read is delivered. Up to two rounds.
+- The tutor is told what happened: one line naming the questions corrected, and one line for each major fault still there. A reading text that does not suit the request, or a booklet that does not do what was asked, is reported and not repaired, because putting it right means writing the booklet again.
+- A tutor's own revision is read but never changed. Drafts are not read.
+- The editor cannot fail a booklet. A read that fails or runs out of time delivers the booklet as it was.
+- Tenacity's deliberate choices (placeholder name, black and white printing, plans in place of prose for long English answers, no mark allocations when marks are off) are written once, in `houseRules.js`, and given to both the editor and the benchmark's grader.
+- Setting: `RESOURCE_BOOKLET_EDITOR` is `repair` (the default), `read` (warnings only) or `off`.
+
+**Why:** Seven fixes in one week (RES-150 to RES-156) each patched a single fault the benchmark had found. A reader of the finished pages catches faults nobody has written a rule for.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-11 — Reading texts and drawn diagrams are checked before the booklet depends on them (RES-159)
+
+**What changed**
+- A reading text chosen from the English bank is read in full against the tutor's request before any question is written on it: can this year read it unaided, is it the length and kind of text asked for, does it have what the questions are to be about. A text that is turned down leaves its place open, and the next source fills it as if the bank had nothing suitable.
+- Every diagram the generator draws is looked at, as a picture, beside its question. One that disagrees (an angle labelled 70° drawn as a right angle, a label the question does not use, the answer already shown) is sent to the diagram repair with what was seen, and a replacement must pass the same look.
+- Both checks are optional steps. One that fails to run keeps the text or the diagram.
+- Settings: `RESOURCE_STIMULUS_CHECK` and `RESOURCE_DIAGRAM_LOOK`, both on by default.
+
+**Why:** These two faults cannot be repaired cheaply once the booklet is written. A Year 5 worksheet asked for a short poem and was built on a 32-line poem of 1830s English. Drawn diagrams were only ever checked for whether they could be drawn, never for whether the picture agreed with the question, and they were the benchmark's lowest-scoring criterion.
+
+**Status:** Live. Deployed with Cloud Functions. The second read covers texts from the bank only; a text found on the web or written by the generator is read by the editor at the end (RES-158).
+
+---
+
+## 2026-12-11 — Page repairs reach the tutor (RES-161)
+
+**What changed**
+- The page check's look at a printed booklet is now saved under the booklet's content, not the PDF file's bytes. The editor's read is saved the same way.
+- A later worker that prints the same booklet again is given the look it already had, and the repair carries on from where it stopped.
+
+**Why:** A long job is handed from worker to worker, and each one prints the booklet again. The same booklet prints to a different file every time (the print date, and the order Chromium writes images in), so the saved look was never found. The repair loop started again in every worker until a look happened to find nothing to fix. In production no page repair had ever been delivered: every job with a page check recorded zero repair rounds.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-11 — Years 5 and 6 English resources use plain words, and marking criteria drop their marks when marks are off (RES-160)
+
+**What changed**
+- A Year 5 or Year 6 English resource no longer prints "ETA" or "TETAL". The structure is still taught, in plain words: "a quotation, the technique in it, and what the technique does". From Year 7 the terms are used as they are in class.
+- When marks are off, a marking criterion no longer starts with its marks: "1 mark: a thesis that…" prints as "A thesis that…". RES-151 had taken marks out of questions and worked solutions but not out of criteria.
+- The editor (RES-158) knows both rules and reports a booklet that breaks them.
+
+**Why:** Tom's decision of 10 December 2026: Years 5 and 6 are not taught the terms. A Year 5 worksheet with marks off printed "2 marks: an ETA that…" on every line of its marking guide.
+
+**Status:** Live. Deployed with Cloud Functions.
+
+---
+
+## 2026-12-11 — The quality benchmark grades the PDF tutors receive (RES-157)
+
+**What changed**
+- The benchmark now prints each booklet the way production does: through the live PDF converter's Chromium, after the page check and its repairs. Before, it graded a LibreOffice print that no tutor ever sees.
+- `--print libreoffice` keeps the old path for a machine that cannot reach the converter.
+- `--editor repair|read|off` runs the booklet editor (RES-158) and the early checks (RES-159) as production does, and each result records what the editor found, fixed and left.
+
+**Why:** Scores were being read off a different print from the one delivered, so a fault of the real print path could not be seen and a fault of the old one was counted.
+
+**Status:** Live. Scripts only, nothing to deploy.
 
 ---
 

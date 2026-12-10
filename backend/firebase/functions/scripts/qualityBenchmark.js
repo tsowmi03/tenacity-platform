@@ -36,7 +36,9 @@ const rubric = require("./qualityBenchmark/rubric");
 const REQUESTS_FILE = path.join(__dirname, "qualityBenchmark", "requests.json");
 const DEFAULT_RUNS_DIR = path.join(__dirname, "..", ".benchmark-runs");
 const SOFFICE_CANDIDATES = ["/Applications/LibreOffice.app/Contents/MacOS/soffice", "/opt/homebrew/bin/soffice", "/usr/bin/soffice"];
-const DEFAULT_MAX_CALLS = 200;
+// A practice paper made 126 model calls before the early checks and the
+// editor were added (RES-158, RES-159); they can add fifty more.
+const DEFAULT_MAX_CALLS = 300;
 const PRINT_MODES = Object.freeze(["production", "libreoffice"]);
 const PRODUCTION_ENV_FILE = path.join(__dirname, "..", ".env.tenacity-tutoring-b8eb2");
 // An identity token lasts an hour; a full run lasts nearly two.
