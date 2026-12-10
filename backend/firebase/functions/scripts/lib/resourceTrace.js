@@ -54,7 +54,14 @@ function summariseTrace(entries) {
   const at = (event) => duration(ms(event) - start);
 
   const shaped = events.find((event) => event.subject || event.resourceType) || {};
-  const terminal = [...events].reverse().find((event) => TERMINAL.test(event.event)) || null;
+  // A job that failed and was retried logs both runs under one job id. The
+  // outcome is the latest run's: a final event followed by a retry, or by
+  // lines from another run, is an earlier run's and says nothing about now.
+  const finalAt = events.findLastIndex((event) => TERMINAL.test(event.event));
+  const final = finalAt < 0 ? null : events[finalAt];
+  const superseded = Boolean(final) && events.slice(finalAt + 1).some((event) => /^job\.(retry_queued|queued)$/.test(event.event) || (event.runId && final.runId && event.runId !== final.runId));
+  const terminal = superseded ? null : final;
+  const earlier = superseded ? { outcome: final.event.replace("job.", ""), at: at(final), failedStage: final.failedStage || null, errorCode: final.errorCode || null, reason: final.reason || null } : null;
   const last = events[events.length - 1] || null;
   const workers = new Set(events.filter((event) => /^worker\.(claimed|continued)$/.test(event.event)).map((event) => event.invocationId || event.timestamp)).size;
 
@@ -127,6 +134,7 @@ function summariseTrace(entries) {
       fromBank: terminal.fromBankCount ?? null, editorOutcome: terminal.editorOutcome || null, reviewStatus: terminal.reviewStatus || null,
     } : null,
     last: last ? { at: at(last), event: last.event, stageId: HASH.test(String(last.stageId || "")) ? (last.purpose || null) : (last.stageId || null) } : null,
+    earlier,
     workers,
     runs,
     steps: [...steps.values()],
@@ -160,6 +168,7 @@ function formatTrace(summary, { verbose = false } = {}) {
     lines.push(`Time: ${duration(terminal.totalMs)} total · ${duration(terminal.activeMs)} working · ${duration(terminal.queueMs)} queued · ${summary.workers} worker${summary.workers === 1 ? "" : "s"} · ${num(terminal.providerCalls)} model calls · ${num(terminal.retries)} retries · ${num(terminal.fallbacks)} fallbacks`);
     if (terminal.replaced || terminal.dropped || terminal.fromBank) lines.push(`Booklet: ${num(terminal.fromBank)} textbook questions · ${num(terminal.replaced)} questions replaced · ${num(terminal.dropped)} diagrams left out`);
   } else lines.push(`So far: ${summary.workers} worker${summary.workers === 1 ? "" : "s"} · ${num(summary.calls.reduce((total, row) => total + row.started, 0))} model calls`);
+  if (summary.earlier) lines.push(`Earlier run: ${summary.earlier.outcome}${summary.earlier.outcome === "failed" ? ` at ${summary.earlier.failedStage || "an unnamed step"} · ${[summary.earlier.errorCode, summary.earlier.reason ? `(${summary.earlier.reason})` : null].filter(Boolean).join(" · ")}` : ""}, ${summary.earlier.at} in. It was retried, and the retry has not finished.`);
   if (summary.runs > 1) lines.push(`Note: ${summary.runs} runs of this job (it was retried). The left column counts from the first run's first line, so a gap is the wait between runs.`);
   if (summary.unnamedCalls) lines.push(`Note: ${summary.unnamedCalls} model call${summary.unnamedCalls === 1 ? " has" : "s have"} no name (made before RES-162, or a call site without a purpose).`);
 

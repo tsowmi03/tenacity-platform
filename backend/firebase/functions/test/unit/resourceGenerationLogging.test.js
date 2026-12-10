@@ -236,6 +236,33 @@ describe("one job's log read back as a story", () => {
     assert.doesNotMatch(formatTrace(summariseTrace(twice.slice(0, 1))), /runs of this job/);
   });
 
+  it("reports the latest run: a failure that was retried is not the outcome while the retry runs", () => {
+    const failed = { ...base, timestamp: t(5), event: "job.failed", runId: "r1", failedStage: "plan.v2", errorCode: "RESOURCE_PLAN_INVALID", reason: "count_mismatch", totalElapsedMs: 5000, providerCallCount: 1 };
+    const retried = [
+      { ...base, timestamp: t(0), event: "job.queued", runId: "r1" }, failed,
+      { ...base, timestamp: t(60), event: "job.retry_queued", runId: "r2" },
+      { ...base, timestamp: t(61), event: "worker.claimed", runId: "r2", invocationId: "w9" },
+      { ...base, timestamp: t(62), event: "provider.started", runId: "r2", stageId: "plan.v2" },
+    ];
+    const running = summariseTrace(retried);
+    assert.equal(running.terminal, null);
+    assert.deepEqual(running.earlier, { outcome: "failed", at: "5s", failedStage: "plan.v2", errorCode: "RESOURCE_PLAN_INVALID", reason: "count_mismatch" });
+    const text = formatTrace(running);
+    assert.match(text, /Outcome: no final event yet/);
+    assert.match(text, /Earlier run: failed at plan\.v2 · RESOURCE_PLAN_INVALID · \(count_mismatch\), 5s in\. It was retried/);
+    assert.doesNotMatch(text, /Outcome: FAILED/);
+
+    // The retry finishing makes its own final event the outcome.
+    const done = summariseTrace([...retried, { ...base, timestamp: t(90), event: "job.completed", runId: "r2", totalElapsedMs: 30_000 }]);
+    assert.equal(done.terminal.outcome, "completed");
+    assert.equal(done.earlier, null);
+    // Lines that follow a job's own final event (the preview, the email) do not unseat it.
+    const after = summariseTrace([retried[0], failed, { ...base, timestamp: t(6), event: "delivery.resolved", runId: "r1", outcome: "skipped" }]);
+    assert.equal(after.terminal.outcome, "failed");
+    // A retry whose first line carries no run id still counts.
+    assert.equal(summariseTrace([retried[0], failed, { ...base, timestamp: t(60), event: "job.retry_queued" }]).terminal, null);
+  });
+
   it("groups a call by its purpose, then by its step without the batch number", () => {
     assert.equal(callName({ purpose: "bank.fit", stageId: "abc" }), "bank.fit");
     assert.equal(callName({ stageId: "questions.12" }), "questions");
