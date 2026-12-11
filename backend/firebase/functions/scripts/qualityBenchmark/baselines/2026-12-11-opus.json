@@ -1,0 +1,403 @@
+{
+  "meta": {
+    "rubricVersion": 3,
+    "runId": "2026-12-11-opus",
+    "graderModel": "claude-opus-5-5",
+    "startedAt": "2026-12-11T00:29:43.036Z",
+    "gradeOnly": false,
+    "editor": "repair",
+    "resumed": false,
+    "print": "production",
+    "combinedFrom": [
+      "2026-12-11-opus-maths",
+      "2026-12-11-opus-english"
+    ],
+    "generationModel": "claude-opus-5-5",
+    "note": "Generation forced to Opus 5.5 (modelChoice anthropic on every request), main at b7d51604, editor on. Compare with 2026-12-11-editor.json (Sol). No fallbacks to Sol in either run."
+  },
+  "counts": {
+    "requests": 20,
+    "graded": 20,
+    "failed": 0
+  },
+  "overall": 4.31,
+  "bySubject": {
+    "maths": 4.16,
+    "english": 4.47
+  },
+  "byCriterion": {
+    "accuracy": 4.4,
+    "yearFit": 4.6,
+    "visuals": 4.06,
+    "layout": 3.95,
+    "answers": 4.12,
+    "requestFit": 4.65
+  },
+  "cost": {
+    "grader": 3.27,
+    "generationKnown": 19.8,
+    "unpricedModels": []
+  },
+  "rows": [
+    {
+      "id": "m01-y5-fractions-worksheet",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 3.5,
+      "scores": {
+        "accuracy": 4,
+        "yearFit": 3,
+        "visuals": 4,
+        "layout": 4,
+        "answers": 3,
+        "requestFit": 3
+      },
+      "majorIssues": 0,
+      "minorIssues": 6,
+      "warnings": 0,
+      "error": null
+    },
+    {
+      "id": "m02-y6-area-perimeter-diagnostic",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 4.5,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 4,
+        "layout": 4,
+        "answers": 4,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 5,
+      "warnings": 3,
+      "error": null
+    },
+    {
+      "id": "m03-y7-parallel-lines-worksheet",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 3.17,
+      "scores": {
+        "accuracy": 2,
+        "yearFit": 5,
+        "visuals": 3,
+        "layout": 4,
+        "answers": 2,
+        "requestFit": 3
+      },
+      "majorIssues": 2,
+      "minorIssues": 6,
+      "warnings": 1,
+      "error": null
+    },
+    {
+      "id": "m04-y8-pythagoras-booklet",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 3.5,
+      "scores": {
+        "accuracy": 4,
+        "yearFit": 3,
+        "visuals": 3,
+        "layout": 4,
+        "answers": 3,
+        "requestFit": 4
+      },
+      "majorIssues": 2,
+      "minorIssues": 5,
+      "warnings": 5,
+      "error": null
+    },
+    {
+      "id": "m05-y8-mixed-review",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 4.8,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 0,
+        "layout": 4,
+        "answers": 5,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 3,
+      "warnings": 0,
+      "error": null
+    },
+    {
+      "id": "m06-y9-trig-practice-paper",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 4.67,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 4,
+        "layout": 4,
+        "answers": 5,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 4,
+      "warnings": 2,
+      "error": null
+    },
+    {
+      "id": "m07-y9-linear-graphs-worksheet",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 4.67,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 4,
+        "layout": 4,
+        "answers": 5,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 5,
+      "warnings": 1,
+      "error": null
+    },
+    {
+      "id": "m08-y10-quadratics-booklet",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 4.5,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 4,
+        "layout": 4,
+        "answers": 4,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 4,
+      "warnings": 2,
+      "error": null
+    },
+    {
+      "id": "m09-y10-probability-venn-paper",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 4.5,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 4,
+        "layout": 4,
+        "answers": 4,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 8,
+      "warnings": 1,
+      "error": null
+    },
+    {
+      "id": "m10-y10-statistics-study-guide",
+      "subject": "maths",
+      "status": "graded",
+      "overall": 3.8,
+      "scores": {
+        "accuracy": 4,
+        "yearFit": 5,
+        "visuals": 2,
+        "layout": 4,
+        "answers": 0,
+        "requestFit": 4
+      },
+      "majorIssues": 2,
+      "minorIssues": 6,
+      "warnings": 2,
+      "error": null
+    },
+    {
+      "id": "e01-y5-figurative-language-worksheet",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.5,
+      "scores": {
+        "accuracy": 4,
+        "yearFit": 5,
+        "visuals": 5,
+        "layout": 4,
+        "answers": 4,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 3,
+      "warnings": 1,
+      "error": null
+    },
+    {
+      "id": "e02-y6-comprehension-diagnostic",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.67,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 5,
+        "layout": 4,
+        "answers": 4,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 3,
+      "warnings": 3,
+      "error": null
+    },
+    {
+      "id": "e03-y7-poem-annotation",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.5,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 4,
+        "layout": 4,
+        "answers": 5,
+        "requestFit": 4
+      },
+      "majorIssues": 0,
+      "minorIssues": 4,
+      "warnings": 2,
+      "error": null
+    },
+    {
+      "id": "e04-y8-persuasive-booklet",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.5,
+      "scores": {
+        "accuracy": 4,
+        "yearFit": 4,
+        "visuals": 5,
+        "layout": 4,
+        "answers": 5,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 6,
+      "warnings": 3,
+      "error": null
+    },
+    {
+      "id": "e05-y9-reading-practice-paper",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.33,
+      "scores": {
+        "accuracy": 4,
+        "yearFit": 4,
+        "visuals": 5,
+        "layout": 4,
+        "answers": 4,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 6,
+      "warnings": 3,
+      "error": null
+    },
+    {
+      "id": "e06-y10-story-in-collection-paper",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.67,
+      "scores": {
+        "accuracy": 4,
+        "yearFit": 5,
+        "visuals": 5,
+        "layout": 4,
+        "answers": 5,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 4,
+      "warnings": 1,
+      "error": null
+    },
+    {
+      "id": "e07-y10-ozymandias-essay-scaffold",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.6,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 4,
+        "layout": 4,
+        "answers": 0,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 4,
+      "warnings": 1,
+      "error": null
+    },
+    {
+      "id": "e08-y9-visual-text-worksheet",
+      "subject": "english",
+      "status": "graded",
+      "overall": 3.67,
+      "scores": {
+        "accuracy": 3,
+        "yearFit": 4,
+        "visuals": 3,
+        "layout": 3,
+        "answers": 4,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 6,
+      "warnings": 3,
+      "error": null
+    },
+    {
+      "id": "e09-y10-narrative-study-guide",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.75,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 5,
+        "visuals": 0,
+        "layout": 4,
+        "answers": 0,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 2,
+      "warnings": 2,
+      "error": null
+    },
+    {
+      "id": "e10-y8-grammar-mixed-review",
+      "subject": "english",
+      "status": "graded",
+      "overall": 4.5,
+      "scores": {
+        "accuracy": 5,
+        "yearFit": 4,
+        "visuals": 5,
+        "layout": 4,
+        "answers": 4,
+        "requestFit": 5
+      },
+      "majorIssues": 0,
+      "minorIssues": 6,
+      "warnings": 2,
+      "error": null
+    }
+  ]
+}

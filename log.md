@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-11 | [Opus and Sol write booklets about equally well; Sol stays the default (RES-163)](#2026-12-11--opus-and-sol-write-booklets-about-equally-well-sol-stays-the-default-res-163) |
 | 2026-12-11 | [One command shows where a resource job went wrong (RES-162)](#2026-12-11--one-command-shows-where-a-resource-job-went-wrong-res-162) |
 | 2026-12-11 | [An editor reads every finished booklet and has its faults put right (RES-158)](#2026-12-11--an-editor-reads-every-finished-booklet-and-has-its-faults-put-right-res-158) |
 | 2026-12-11 | [Reading texts and drawn diagrams are checked before the booklet depends on them (RES-159)](#2026-12-11--reading-texts-and-drawn-diagrams-are-checked-before-the-booklet-depends-on-them-res-159) |
@@ -313,6 +314,31 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-11 — Opus and Sol write booklets about equally well; Sol stays the default (RES-163)
+
+**What changed**
+- The 20-booklet quality benchmark was run with every booklet written by Opus 5.5 and compared with the same day's Sol run (`2026-12-11-editor.json`). Same code, editor on, production print, same grader.
+- The Opus result is saved as `backend/firebase/functions/scripts/qualityBenchmark/baselines/2026-12-11-opus.json`.
+
+| | Sol | Opus 5.5 |
+| --- | --- | --- |
+| Overall | 4.36 | 4.31 |
+| Maths / English | 4.38 / 4.35 | 4.16 / 4.47 |
+| Accuracy / answers | 4.75 / 4.35 | 4.40 / 4.12 |
+| Request fit | 4.50 | 4.65 |
+| Major faults (booklets) | 6 (3) | 6 (3) |
+| Booklets under 4 | 3 | 5 |
+| Minutes per booklet (maths / English) | 11.9 / 6.8 | 7.9 / 5.3 |
+
+- Opus wrote every booklet with no fallback to Sol. Its maths misses were a wrong worked answer (Year 7 angles), a question that needs Heron's formula (Year 8 Pythagoras) and a question out of order (Year 5 fractions).
+- Opus generation cost $19.80 for the 20 booklets; Sol's cost is not priced in the tool.
+
+**Why:** Sol writes almost every production booklet, and nobody had compared it with Opus on quality.
+
+**Status:** Live. Recorded only; the default model is unchanged (Sol), and nothing in production changed.
 
 ---
 
