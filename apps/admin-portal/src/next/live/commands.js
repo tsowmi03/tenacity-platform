@@ -280,9 +280,12 @@ export const remotes = {
     for (const step of steps) {
       try { await step.run(); } catch (error) {
         if (!done.length) throw error;
+        const code = String((error && error.code) || "").replace(/^functions\//, "");
         const why = String((error && error.message) || "").trim();
-        const said = !why || /^internal$/i.test(why) ? "" : `: ${why.replace(/\.$/, "")}`;
-        throw new Error(`${andList(done).replace(/^\w/, (x) => x.toUpperCase())}. ${step.failed}${said}. Try that part again`);
+        const said = code === "unavailable" || code === "deadline-exceeded" || /network|offline|Failed to fetch/i.test(why) ? ": the connection dropped"
+          : !why || /^internal$/i.test(why) || code === "internal" ? "" : `: ${why.replace(/\.$/, "")}`;
+        // `partial` tells the toast to show this as it is: part of the save went through.
+        throw Object.assign(new Error(`${andList(done).replace(/^\w/, (x) => x.toUpperCase())}. ${step.failed}${said}. Try that part again`), { partial: true });
       }
       done.push(step.done);
     }

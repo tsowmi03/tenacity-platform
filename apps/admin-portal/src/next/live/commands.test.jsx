@@ -26,6 +26,7 @@ import { termRunRows } from "../store.jsx";
 import { setCalendar } from "./calendar";
 import { CAN } from "./capabilities";
 import { remotes } from "./commands";
+import { errorText } from "./LiveStore";
 import { shape } from "./shape";
 import { IN_TERM, rawData } from "./testData";
 
@@ -127,6 +128,13 @@ describe("editing a class and its students together", () => {
     callFunction.mockImplementation((name) => (name === "enrollStudentPermanent" ? Promise.reject(new Error("That class has no remaining sessions from the week you chose.")) : Promise.resolve({})));
     await expect(run(remotes.editClass(mon(s), { leave: [{ sid: "student-2", reason: "Cost" }], enrol: ["student-3"] }), s))
       .rejects.toThrow("Sky removed and the class details saved. Uma could not be enrolled: That class has no remaining sessions from the week you chose. Try that part again");
+  });
+
+  it("keeps what went through when the connection drops part way", async () => {
+    const s = portal();
+    callFunction.mockImplementation((name) => (name === "enrollStudentPermanent" ? Promise.reject(new TypeError("Failed to fetch")) : Promise.resolve({})));
+    const error = await run(remotes.editClass(mon(s), { leave: [{ sid: "student-2", reason: "Cost" }], enrol: ["student-3"] }), s).catch((e) => e);
+    expect(errorText(error)).toBe("Sky removed and the class details saved. Uma could not be enrolled: the connection dropped. Try that part again.");
   });
 
   it("passes the backend's own error on when nothing went through", async () => {
