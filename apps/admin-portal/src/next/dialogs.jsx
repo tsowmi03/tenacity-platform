@@ -30,13 +30,13 @@ export function useConfirm() {
   return [setQ, q && <Confirm danger {...q} onClose={() => setQ(null)} />];
 }
 
-export function AddStudentModal({ classId, onClose }) {
+export function AddStudentModal({ classId, every, onClose }) {
   const { s, act } = useStore();
   const c = cls(s, classId);
   const w = wk(s, classId);
   const [q, setQ] = useState("");
   const [sid, setSid] = useState(null);
-  const [mode, setMode] = useState(w.missing ? "term" : "week");
+  const [mode, setMode] = useState(every || w.missing ? "term" : "week");
   const [pay, setPay] = useState("token");
   const list = Object.values(s.students).filter((st) => !c.enrolled.includes(st.id) && !w.oneOff.includes(st.id) && fullName(st).toLowerCase().includes(q.trim().toLowerCase())).slice(0, 5);
   const st = sid && s.students[sid];
@@ -415,6 +415,9 @@ export function ClassModal({ classId, preset = {}, title, sub, intro, onClose })
   const [name, setName] = useState(old ? old.name : preset.name || "");
   const [tutors, setTutors] = useState(old ? old.tutors : []);
   const [touched, setTouched] = useState({});
+  // Who is in it every week. Held here and saved with everything else.
+  const [joining, setJoining] = useState([]);
+  const [leaving, setLeaving] = useState({});
   const staff = Object.values(s.staff);
 
   const startH = toHours(start), endH = toHours(end);
@@ -432,13 +435,16 @@ export function ClassModal({ classId, preset = {}, title, sub, intro, onClose })
   const setLength = (h) => { if (startH === null) return; setEnd(toClock(startH + h)); setTouched((t) => ({ ...t, end: true })); };
 
   const capN = Number(cap), minN = min.trim() === "" ? null : Number(min), priceN = price.trim() === "" ? null : Number(price);
-  const enrolledN = old ? old.enrolled.length : 0;
+  const leavers = Object.keys(leaving);
+  const rosterChanged = joining.length > 0 || leavers.length > 0;
+  const enrolledN = old ? old.enrolled.length - leavers.length + joining.length : 0;
   const problems = [
     startH === null && "Choose when it starts.",
     startH !== null && !length && "It has to end after it starts.",
     senior && !courses.length && "Choose at least one course.",
     (!Number.isInteger(capN) || capN < 1 || capN > 200) && "Seats is a whole number from 1 to 200.",
-    Number.isInteger(capN) && capN >= 1 && capN < enrolledN && `${enrolledN} students are enrolled, so it needs at least ${enrolledN} seats. Move someone out first to go lower.`,
+    Number.isInteger(capN) && capN >= 1 && capN < enrolledN && `${enrolledN} students ${rosterChanged ? "will be" : "are"} enrolled, so it needs at least ${enrolledN} seats. Add seats or take someone out.`,
+    ...leavers.filter((sid) => !leaving[sid]).map((sid) => `Choose why ${s.students[sid].first} is leaving.`),
     minN !== null && (!Number.isInteger(minN) || minN < 1 || minN > capN) && "Runs with is a whole number, no more than the seats.",
     priceN !== null && (!Number.isFinite(priceN) || priceN < 0) && "The price is a number of dollars.",
   ].filter(Boolean);
@@ -450,7 +456,11 @@ export function ClassModal({ classId, preset = {}, title, sub, intro, onClose })
     const id = old ? old.id : `${day}-${start.replace(":", "")}-${Date.now().toString(36)}`;
     const type = senior ? primaryType(courses) : old && !old.y11 && old.type ? old.type : WEEKLY_TYPE;
     const c = { enrolled: [], ...old, id, day, hour: hourKey, time: clockText(start), end: clockText(end), startTime: start, endTime: end, cap: capN, min: minN, price: priceN, name: name.trim(), tutors, type, courses: senior ? courses : [], y11: senior };
-    act(A.saveClass(c), old ? "Class saved" : "Class created");
+    if (old && rosterChanged) {
+      const firsts = (ids) => ids.map((sid) => s.students[sid].first);
+      const said = [joining.length && `${andList(firsts(joining))} enrolled`, leavers.length && `${andList(firsts(leavers))} removed`].filter(Boolean).join(". ");
+      act(A.editClass(c, { leave: leavers.map((sid) => ({ sid, reason: leaving[sid] })), enrol: joining }), `Class saved. ${said}`);
+    } else act(A.saveClass(c), old ? "Class saved" : "Class created");
     onClose();
   };
   return (
@@ -486,12 +496,84 @@ export function ClassModal({ classId, preset = {}, title, sub, intro, onClose })
       </div>
       <label className="field">Name, if it needs one<input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={senior && courses.length ? coursesText(courses) : "Leave empty for a normal class"} /></label>
       <div className="field">Tutors every week<Picks value={tutors.map((t) => s.staff[t].name)} onChange={(names) => setTutors(staff.filter((t) => names.includes(t.name)).map((t) => t.id))} options={staff.map((t) => t.name)} /></div>
-      {clash && <div className="note warn">{classLabel(clash)} also starts then. Give this one a name so the two are easy to tell apart.</div>}
+      {old && <RosterField c={old} cap={Number.isInteger(capN) ? capN : old.cap} joining={joining} setJoining={setJoining} leaving={leaving} setLeaving={setLeaving} />}
+      {clash &&<div className="note warn">{classLabel(clash)} also starts then. Give this one a name so the two are easy to tell apart.</div>}
       {problems.length > 0 && <div className="note warn">{problems.join(" ")}</div>}
     </Modal>
   );
 }
 const order = (code) => { const i = COURSES.findIndex((c) => c.code === code); return i < 0 ? COURSES.length : i; };
+const andList = (names) => (names.length <= 1 ? names[0] || "" : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+/**
+ * The class form's students: who is in the class every week. Enrolments and
+ * removals wait for the form's Save. A student's own details (name, year,
+ * subjects, school) open in their own dialog and save there.
+ */
+function RosterField({ c, cap, joining, setJoining, leaving, setLeaving }) {
+  const { s } = useStore();
+  const [q, setQ] = useState("");
+  const [editing, setEditing] = useState(null);
+  const count = c.enrolled.length - Object.keys(leaving).length + joining.length;
+  const found = q.trim() ? Object.values(s.students).filter((st) => !c.enrolled.includes(st.id) && !joining.includes(st.id) && fullName(st).toLowerCase().includes(q.trim().toLowerCase())).slice(0, 5) : [];
+  const leave = (sid) => setLeaving({ ...leaving, [sid]: "" });
+  const keep = (sid) => { const next = { ...leaving }; delete next[sid]; setLeaving(next); };
+  const details = (sid) => <LinkBtn onClick={() => setEditing(sid)}>Edit details</LinkBtn>;
+  return (
+    <div className="field">
+      <span>Students every week <span className="muted" style={{ fontWeight: 400 }}>{count} of {cap} seats</span></span>
+      <div>
+        {c.enrolled.length + joining.length === 0 && <p className="muted" style={{ fontWeight: 400 }}>Nobody is enrolled yet.</p>}
+        {c.enrolled.map((sid) => {
+          const st = s.students[sid];
+          const out = sid in leaving;
+          const last = classesOf(s, sid).length === 1;
+          return (
+            <div key={sid} className="li wrap" style={{ padding: "8px 0", fontWeight: 400, alignItems: "flex-start" }}>
+              <Avatar name={fullName(st)} size={30} />
+              <div className="grow">
+                <span className={out ? "muted" : ""}>{out ? <s>{fullName(st)}</s> : fullName(st)}</span>
+                <div className="muted tiny">{about(st)}</div>
+                {out && (
+                  <div className="stack-sm" style={{ marginTop: 8, gap: 6 }}>
+                    <span className="tiny">Why are they leaving?{last ? ` This is ${st.first}'s only class, so they leave Tenacity.` : ""}</span>
+                    <Pick1 value={leaving[sid]} onChange={(reason) => setLeaving({ ...leaving, [sid]: reason })} options={LEAVE_REASONS} />
+                  </div>
+                )}
+              </div>
+              {out ? <LinkBtn onClick={() => keep(sid)}>Keep</LinkBtn> : <>{details(sid)}<LinkBtn tone="danger" onClick={() => leave(sid)}>Remove</LinkBtn></>}
+            </div>
+          );
+        })}
+        {joining.map((sid) => {
+          const st = s.students[sid];
+          return (
+            <div key={sid} className="li wrap" style={{ padding: "8px 0", fontWeight: 400 }}>
+              <Avatar name={fullName(st)} size={30} />
+              <div className="grow">{fullName(st)} <Status tone="green">New</Status><div className="muted tiny">{about(st)}</div></div>
+              {details(sid)}
+              <LinkBtn onClick={() => setJoining(joining.filter((x) => x !== sid))}>Undo</LinkBtn>
+            </div>
+          );
+        })}
+      </div>
+      <input className="input" placeholder="Enrol a student: type their name" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Enrol a student" />
+      {q.trim() && (
+        <div style={{ fontWeight: 400 }}>
+          {found.map((st) => (
+            <button key={st.id} type="button" className="pal-item" onClick={() => { setJoining([...joining, st.id]); setQ(""); }}>
+              <span className="grow">{fullName(st)}</span>
+              <span className="muted tiny">{about(st)}</span>
+            </button>
+          ))}
+          {found.length === 0 && <p className="muted">No student matches that name. Add new students from their family page.</p>}
+        </div>
+      )}
+      <span className="muted tiny" style={{ fontWeight: 400 }}>Enrolled students go onto every future roll, and removed ones come off it, when you save. To move someone to another class, use Swap class in the class's Every week tab.</span>
+      {editing && <StudentModal familyId={s.students[editing].familyId} studentId={editing} onClose={() => setEditing(null)} />}
+    </div>
+  );
+}
 
 // The line under a class's day and time: its name, the courses it covers, its seats and its own price.
 function classFacts(c) {
@@ -570,10 +652,11 @@ export function LeaveModal({ st, classId, onClose }) {
   );
 }
 
-function EveryWeek({ c }) {
+function EveryWeek({ c, onAdd }) {
   const { s, act } = useStore();
   const [moving, setMoving] = useState(null);
   const [leaving, setLeaving] = useState(null);
+  const [editing, setEditing] = useState(null);
   const [ask, asking] = useConfirm();
   const waiting = s.waitlist.filter((x) => x.classId === c.id && (x.status === "active" || x.status === "offered"));
   const free = freePermanent(c);
@@ -588,11 +671,13 @@ function EveryWeek({ c }) {
             <div key={id} className="li" style={{ padding: "10px 0" }}>
               <Avatar name={fullName(st)} size={30} />
               <div className="grow"><Link to={`/families/${st.familyId}`}>{fullName(st)}</Link><div className="muted tiny">{about(st)}</div></div>
+              <LinkBtn onClick={() => setEditing(id)}>Edit details</LinkBtn>
               <LinkBtn onClick={() => setMoving(id)}>Swap class</LinkBtn>
               <LinkBtn tone="danger" onClick={() => setLeaving(id)}>Remove</LinkBtn>
             </div>
           );
         })}
+        <div style={{ marginTop: 8 }}><Btn icon="plus" onClick={onAdd}>Enrol a student</Btn></div>
       </div>
       <div>
         <div className="label" style={{ marginBottom: 2 }}>Tutors</div>
@@ -616,6 +701,7 @@ function EveryWeek({ c }) {
       </div>
       {asking}
       {leaving && <LeaveModal st={s.students[leaving]} classId={c.id} onClose={() => setLeaving(null)} />}
+      {editing && <StudentModal familyId={s.students[editing].familyId} studentId={editing} onClose={() => setEditing(null)} />}
       {moving && <PickClassModal askWeek title={`Swap ${s.students[moving].first} to another class`} sub={`From ${slot(c)}`} exclude={classesOf(s, moving).map((x) => x.id)} confirm="Swap" onClose={() => setMoving(null)} onPick={(to, week) => act(A.move(moving, c.id, to, week), `${s.students[moving].first} swapped to ${slot(cls(s, to))}`)} />}
     </>
   );
@@ -729,17 +815,19 @@ export function ClassDrawer({ classId, onClose }) {
           <div className="muted">{classFacts(c).join(" · ")}</div>
         </div>
         <div className="row" style={{ gap: 2 }}>
-          <Menu items={[{ label: "Edit class", icon: "edit", run: () => setModal("edit") }, !w.cancelled && !w.missing && { label: CAL.nextWeek ? "Cancel next week's session" : "Cancel this week's session", icon: "ban", run: () => setModal("cancel") }, { label: "Delete class", icon: "trash", danger: true, run: () => setModal("delete") }]} />
+          <Btn size="sm" icon="edit" onClick={() => setModal("edit")}>Edit class</Btn>
+          <Menu items={[!w.cancelled && !w.missing && { label: CAL.nextWeek ? "Cancel next week's session" : "Cancel this week's session", icon: "ban", run: () => setModal("cancel") }, { label: "Delete class", icon: "trash", danger: true, run: () => setModal("delete") }]} />
           <IconBtn icon="x" label="Close" onClick={onClose} />
         </div>
       </div>
       <div className="modal-body" style={{ paddingBottom: 24, gap: 20 }}>
         <Tabs value={tab} onChange={setTab} options={[["week", CAL.nextWeek ? "Next week" : "This week"], ["every", `Every week${waiting ? ` · ${waiting} waiting` : ""}`], ["past", "Past weeks"]]} />
         {tab === "week" && <ThisWeek c={c} onAdd={() => setModal("add")} />}
-        {tab === "every" && <EveryWeek c={c} />}
+        {tab === "every" && <EveryWeek c={c} onAdd={() => setModal("enrol")} />}
         {tab === "past" && (s.rolls ? <HeldWeeks c={c} /> : <PastWeeks c={c} />)}
       </div>
       {modal === "add" && <AddStudentModal classId={c.id} onClose={() => setModal(null)} />}
+      {modal === "enrol" && <AddStudentModal every classId={c.id} onClose={() => setModal(null)} />}
       {modal === "edit" && <ClassModal classId={c.id} onClose={() => setModal(null)} />}
       {modal === "cancel" && (
         <Confirm title={CAL.nextWeek ? "Cancel next week's session?" : "Cancel this week's session?"} text={s.can.sessionNotify ? `${attending(s, c)} ${attending(s, c) === 1 ? "family is" : "families are"} told by app and email, and each gets a token. The tutors are told in the app. Anyone who can't be reached is named afterwards, so you know who to call.` : `Each family coming gets a token and the app shows the class as cancelled. Nobody is messaged, so let the ${attending(s, c)} ${attending(s, c) === 1 ? "family" : "families"} and the tutors know.`}

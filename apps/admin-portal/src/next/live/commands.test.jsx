@@ -1,6 +1,6 @@
 // What the portal tells an admin after a message goes out: who it reached,
 // who it missed, and never "sent" when nothing was.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../backend/portalApi", () => ({
   sendInvoiceReminders: vi.fn(), remindTokenHolders: vi.fn(), nudgeTutorFeedback: vi.fn(), adminJoinWaitlist: vi.fn(),
@@ -104,6 +104,36 @@ describe("saving a class", () => {
     await run(remotes.saveClass({ ...thu(s) }), s);
     expect(callFunction).not.toHaveBeenCalled();
     expect(updateDocument).not.toHaveBeenCalled();
+  });
+});
+
+describe("editing a class and its students together", () => {
+  const mon = (s) => s.classes.find((c) => c.id === "class-mon");
+  afterEach(() => { callFunction.mockReset(); });
+
+  it("takes leavers out, then saves the seats, then enrols newcomers", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({});
+    await run(remotes.editClass({ ...mon(s), cap: 2 }, { leave: [{ sid: "student-2", reason: "Cost" }], enrol: ["student-3"] }), s);
+    expect(callFunction.mock.calls.map(([name]) => name)).toEqual(["unenrollStudentPermanent", "adminUpdateClass", "enrollStudentPermanent"]);
+    expect(callFunction).toHaveBeenNthCalledWith(1, "unenrollStudentPermanent", { classId: "class-mon", studentId: "student-2" });
+    expect(callFunction).toHaveBeenNthCalledWith(2, "adminUpdateClass", { classId: "class-mon", capacity: 2 });
+    expect(callFunction).toHaveBeenNthCalledWith(3, "enrollStudentPermanent", { classId: "class-mon", studentId: "student-3" });
+    expect(updateDocument).toHaveBeenCalledWith("students", "student-2", { leftClasses: expect.anything() });
+  });
+
+  it("says what went through when a later step fails", async () => {
+    const s = portal();
+    callFunction.mockImplementation((name) => (name === "enrollStudentPermanent" ? Promise.reject(new Error("That class has no remaining sessions from the week you chose.")) : Promise.resolve({})));
+    await expect(run(remotes.editClass(mon(s), { leave: [{ sid: "student-2", reason: "Cost" }], enrol: ["student-3"] }), s))
+      .rejects.toThrow("Sky removed and the class details saved. Uma could not be enrolled: That class has no remaining sessions from the week you chose. Try that part again");
+  });
+
+  it("passes the backend's own error on when nothing went through", async () => {
+    const s = portal();
+    const denied = Object.assign(new Error("denied"), { code: "permission-denied" });
+    callFunction.mockRejectedValue(denied);
+    await expect(run(remotes.editClass(mon(s), { leave: [{ sid: "student-2", reason: "Cost" }], enrol: [] }), s)).rejects.toBe(denied);
   });
 });
 

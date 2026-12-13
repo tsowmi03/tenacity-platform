@@ -265,6 +265,28 @@ export const remotes = {
     const set = Object.fromEntries(Object.entries(extras).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && !v.length)));
     if (made && made.classId && Object.keys(set).length) await updateDocument("classes", made.classId, set);
   } }),
+  // The class form when its students changed as well: leavers come out first,
+  // so the seats can come down in the same save, then the details, then the
+  // newcomers. A step that fails stops the rest and says what already went through.
+  editClass: (c, roster) => ({ optimistic: false, touch: [...WEEKLY, "students", "waitlist"], remote: async (ctx) => {
+    const { s } = ctx;
+    const first = (sid) => (s.students[sid] ? s.students[sid].first : "A student");
+    const steps = [
+      ...(roster.leave || []).map(({ sid, reason }) => ({ done: `${first(sid)} removed`, failed: `${first(sid)} could not be removed`, run: () => remotes.unenrol(sid, c.id, reason).remote(ctx) })),
+      { done: "the class details saved", failed: "The class details could not be saved", run: () => remotes.saveClass(c).remote(ctx) },
+      ...(roster.enrol || []).map((sid) => ({ done: `${first(sid)} enrolled`, failed: `${first(sid)} could not be enrolled`, run: () => remotes.enrol(sid, c.id).remote(ctx) })),
+    ];
+    const done = [];
+    for (const step of steps) {
+      try { await step.run(); } catch (error) {
+        if (!done.length) throw error;
+        const why = String((error && error.message) || "").trim();
+        const said = !why || /^internal$/i.test(why) ? "" : `: ${why.replace(/\.$/, "")}`;
+        throw new Error(`${andList(done).replace(/^\w/, (x) => x.toUpperCase())}. ${step.failed}${said}. Try that part again`);
+      }
+      done.push(step.done);
+    }
+  } }),
   deleteClass: (id) => ({ touch: [...WEEKLY, "waitlist"], remote: async () => { await deleteClass(id, id, true); } }),
 
   // ----- money -----

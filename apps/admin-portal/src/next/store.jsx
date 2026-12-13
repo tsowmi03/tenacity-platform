@@ -304,6 +304,15 @@ const local = {
   closeLead: (id, reason) => (s) => mapList(s, "queue", id, { status: "closed", closeReason: reason }),
   move: (sid, from, to, week) => (s) => log(mapClass(mapClass(s, from, (c) => ({ ...c, enrolled: c.enrolled.filter((x) => x !== sid) })), to, (c) => ({ ...c, enrolled: [...c.enrolled, sid] })), `${fullName(s.students[sid])} swapped from ${slot(cls(s, from))} to ${slot(cls(s, to))}, starting ${week || "this week"}.`, famOf(s, sid), { before: slot(cls(s, from)), after: slot(cls(s, to)) }),
   saveClass: (c) => (s) => (cls(s, c.id) ? log(mapClass(s, c.id, () => c), `${slot(c)} edited. Future rolls updated.`) : log({ ...s, classes: [...s.classes, c] }, `New class created: ${classLabel(c)}.`)),
+  // The class form's one save: its details and who is in it every week.
+  // roster: { leave: [{ sid, reason }], enrol: [sid] }. Leavers go first, so
+  // the seats can come down in the same save, and newcomers go last.
+  editClass: (c, roster) => (s) => {
+    const leave = roster.leave || [], gone = leave.map((x) => x.sid);
+    let n = leave.reduce((acc, x) => local.unenrol(x.sid, c.id, x.reason)(acc), s);
+    n = local.saveClass({ ...c, enrolled: c.enrolled.filter((x) => !gone.includes(x)) })(n);
+    return (roster.enrol || []).reduce((acc, sid) => local.enrol(sid, c.id)(acc), n);
+  },
   deleteClass: (id) => (s) => log({ ...s, classes: s.classes.filter((c) => c.id !== id), waitlist: s.waitlist.filter((w) => w.classId !== id) }, `${slot(cls(s, id))} deleted.`),
   remind: (ids) => (s) => ({ ...s, invoices: s.invoices.map((i) => (ids.includes(i.id) ? { ...i, reminders: i.reminders + 1, lastReminder: "just now", nudged: true } : i)) }),
   markPaid: (id, method) => (s) => { const inv = s.invoices.find((i) => i.id === id); return log(mapList(s, "invoices", id, { status: "paid", paidOn: "today", method }), `Invoice ${inv.no} marked paid (${method}).`, inv.familyId, { before: inv.status === "overdue" ? "Overdue" : "Unpaid", after: "Paid" }); },

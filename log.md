@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-13 | [Admins edit a class and its students from the Classes page (AWP-40)](#2026-12-13--admins-edit-a-class-and-its-students-from-the-classes-page-awp-40) |
 | 2026-12-11 | [Opus and Sol write booklets about equally well; Sol stays the default (RES-163)](#2026-12-11--opus-and-sol-write-booklets-about-equally-well-sol-stays-the-default-res-163) |
 | 2026-12-11 | [One command shows where a resource job went wrong (RES-162)](#2026-12-11--one-command-shows-where-a-resource-job-went-wrong-res-162) |
 | 2026-12-11 | [An editor reads every finished booklet and has its faults put right (RES-158)](#2026-12-11--an-editor-reads-every-finished-booklet-and-has-its-faults-put-right-res-158) |
@@ -314,6 +315,21 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-13 — Admins edit a class and its students from the Classes page (AWP-40)
+
+**What changed**
+- The class drawer has a visible Edit class button. The ⋯ menu keeps Cancel session and Delete class.
+- The class form has a Students section: enrol a student by name, remove one (with a leaving reason), undo either before saving, and open a student's own details (name, year, subjects, school).
+- Roster changes save with the rest of the form. Leavers come out first, then the class details, then newcomers, so the seats can come down in the same save. If a later step fails, the message says what already went through.
+- The Every week tab has an Enrol a student button, which opens the add dialog in Every week mode, and Edit details for each student.
+- Uses the existing enrol and unenrol Cloud Functions and the class callable. No backend, rules or data change.
+
+**Why:** Editing a class was hidden in a menu, the class form had no students, and enrolling someone every week took three steps from the This week tab.
+
+**Status:** Live. The admin portal deploys from `main` after validation.
 
 ---
 
