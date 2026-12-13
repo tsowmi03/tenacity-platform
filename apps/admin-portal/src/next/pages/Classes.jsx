@@ -199,7 +199,7 @@ export default function Classes() {
               ])}
             </div>
           </div>
-          <p className="muted tiny" style={{ marginTop: 16 }}>A weekly class is usually an hour with up to four students of mixed years and subjects. Open any class to change its times, seats, courses or price. {CAL.inTerm ? `${s.classes.reduce((n, c) => n + attending(s, c), 0)} students are coming ${CAL.nextWeek ? "next" : "this"} week.` : CAL.holiday}</p>
+          <p className="muted tiny" style={{ marginTop: 16 }}>A weekly class is usually an hour with up to four students of mixed years and subjects. Open any class to change its students, times, seats, courses or price. {CAL.inTerm ? `${s.classes.reduce((n, c) => n + attending(s, c), 0)} students are coming ${CAL.nextWeek ? "next" : "this"} week.` : CAL.holiday}</p>
         </>
       )}
       {open && <ClassDrawer classId={open} onClose={() => setParams({})} />}

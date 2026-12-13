@@ -148,7 +148,8 @@ describe("what the pages are given", () => {
 
   it("does not count a student as away before the first roll they were on", () => {
     const raw = rawData();
-    raw.classes.find((c) => c.id === "class-mon").enrolledStudents.push("student-3");
+    // A copy: the test documents are shared by every test in this file.
+    raw.classes = raw.classes.map((c) => (c.id === "class-mon" ? { ...c, enrolledStudents: [...c.enrolledStudents, "student-3"] } : c));
     const joined = shape({ ...raw, me: { uid: "admin-1", name: "Avery" }, can: CAN }, IN_TERM);
     expect(joined.rolls["class-mon"].every((r) => !r.people.some((p) => p.id === "student-3"))).toBe(true);
     expect(joined.students["student-3"].att).toEqual(s.students["student-3"].att);
@@ -329,6 +330,70 @@ describe("what an admin does", () => {
     fireEvent.change(dialog.querySelectorAll("input[type=time]")[1], { target: { value: "15:00" } });
     expect(save().disabled).toBe(true);
     expect(dialog.textContent).toMatch(/It has to end after it starts/);
+  });
+
+  it("enrols and removes students from the class form, all in one save", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    render(<Ctx.Provider value={store(s, act)}><MemoryRouter><ClassModal classId="class-mon" onClose={() => {}} /></MemoryRouter></Ctx.Provider>);
+    const dialog = document.querySelector("[role=dialog]");
+    const save = () => button(/^Save$/, "[role=dialog] button");
+    const seats = [...dialog.querySelectorAll("label")].find((l) => l.textContent.startsWith("Seats")).querySelector("input");
+    // Sky out, Uma in, and the seats down to two in the same save.
+    fireEvent.change(dialog.querySelector("input[aria-label='Enrol a student']"), { target: { value: "uma" } });
+    fireEvent.click(button(/^Uma Quill/, "[role=dialog] button"));
+    expect(dialog.textContent).toContain("3 of 6 seats");
+    const sky = [...dialog.querySelectorAll(".li")].find((row) => row.textContent.startsWith("SPSky Parker"));
+    fireEvent.click([...sky.querySelectorAll("button")].find((b) => b.textContent === "Remove"));
+    fireEvent.change(seats, { target: { value: "2" } });
+    expect(save().disabled).toBe(true);
+    expect(dialog.textContent).toContain("Choose why Sky is leaving.");
+    fireEvent.click(button(/^Cost$/, "[role=dialog] button"));
+    expect(save().disabled).toBe(false);
+    fireEvent.change(seats, { target: { value: "1" } });
+    expect(dialog.textContent).toContain("2 students will be enrolled, so it needs at least 2 seats");
+    fireEvent.change(seats, { target: { value: "2" } });
+    fireEvent.click(save());
+    const [fn, msg] = act.mock.calls[0];
+    expect(msg).toBe("Class saved. Uma enrolled. Sky removed");
+    expect(typeof fn.remote).toBe("function");
+    const after = fn(s).classes.find((c) => c.id === "class-mon");
+    expect(after).toMatchObject({ cap: 2, enrolled: ["student-1", "student-3"] });
+  });
+
+  it("undoes a removal or an enrolment before saving", () => {
+    const s = portal(IN_TERM);
+    const act = vi.fn(() => Promise.resolve({}));
+    render(<Ctx.Provider value={store(s, act)}><MemoryRouter><ClassModal classId="class-mon" onClose={() => {}} /></MemoryRouter></Ctx.Provider>);
+    const dialog = document.querySelector("[role=dialog]");
+    fireEvent.change(dialog.querySelector("input[aria-label='Enrol a student']"), { target: { value: "uma" } });
+    fireEvent.click(button(/^Uma Quill/, "[role=dialog] button"));
+    fireEvent.click(button(/^Undo$/, "[role=dialog] button"));
+    fireEvent.click(button(/^Remove$/, "[role=dialog] button"));
+    fireEvent.click(button(/^Keep$/, "[role=dialog] button"));
+    fireEvent.click(button(/^Save$/, "[role=dialog] button"));
+    expect(act.mock.calls[0][1]).toBe("Class saved");
+    expect(act.mock.calls[0][0](s).classes.find((c) => c.id === "class-mon").enrolled).toEqual(["student-1", "student-2"]);
+  });
+
+  it("opens a student's own details from the class form", () => {
+    const s = portal(IN_TERM);
+    render(<Ctx.Provider value={store(s)}><MemoryRouter><ClassModal classId="class-mon" onClose={() => {}} /></MemoryRouter></Ctx.Provider>);
+    fireEvent.click(button(/^Edit details$/, "[role=dialog] button"));
+    expect([...document.querySelectorAll("[role=dialog]")].map((d) => d.getAttribute("aria-label"))).toContain("Edit Sam");
+  });
+
+  it("shows Edit class in the drawer, and enrols every week from the Every week tab", () => {
+    const s = portal(IN_TERM);
+    show(s, "/classes?c=class-mon");
+    fireEvent.click(button(/^Edit class$/, "[role=dialog] button"));
+    expect([...document.querySelectorAll("[role=dialog]")].some((d) => /^Edit /.test(d.getAttribute("aria-label")))).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(button(/^Every week/, "[role=dialog] button"));
+    fireEvent.click(button(/^Enrol a student$/, "[role=dialog] button"));
+    const add = [...document.querySelectorAll("[role=dialog]")].find((d) => d.getAttribute("aria-label") === "Add a student");
+    expect(button(/^Every week$/, "[aria-label='Add a student'] button").getAttribute("aria-selected")).toBe("true");
+    expect(add).toBeTruthy();
   });
 
   it("marks a student away from the class drawer", () => {

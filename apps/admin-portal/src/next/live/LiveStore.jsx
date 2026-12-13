@@ -21,6 +21,8 @@ const NO_EXTRA = { auditOlder: [], auditEnd: false, oldRolls: {} };
 
 /** What to tell the admin when a call fails. */
 export function errorText(error) {
+  // A save that went part of the way says exactly what went through.
+  if (error && error.partial) return String(error.message).replace(/\.?$/, ".");
   const code = String(error?.code || "").replace(/^functions\//, "");
   const text = String(error?.message || "").trim();
   if (code === "permission-denied") return "You don't have permission to do that.";
