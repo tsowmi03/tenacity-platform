@@ -29,9 +29,19 @@ export const verifyTurnstile = async (token: string, ip?: string) => {
     body: formData,
   });
 
-  if (!response.ok) return false;
+  if (!response.ok) {
+    console.warn(`Turnstile check could not be made: HTTP ${response.status}.`);
+    return false;
+  }
 
   const result = (await response.json()) as TurnstileResponse;
+  if (result.success !== true) {
+    // Cloudflare's reason only, with nothing the visitor submitted (WEB-6).
+    const codes = Array.isArray(result["error-codes"])
+      ? result["error-codes"].join(", ")
+      : "none given";
+    console.warn(`Turnstile check failed: ${codes}.`);
+  }
   return result.success === true;
 };
 

@@ -49,7 +49,9 @@ type TurnstileRenderOptions = {
   sitekey: string;
   callback: (token: string) => void;
   "expired-callback": () => void;
-  "error-callback": () => void;
+  // Cloudflare passes its error code. Returning true tells the widget the
+  // page has dealt with the failure.
+  "error-callback": (errorCode?: string) => boolean | void;
 };
 
 declare global {
@@ -717,6 +719,18 @@ const setupRegistrationRuntime = () => {
   let turnstileToken = "";
   let turnstileWidgetId: TurnstileWidgetId | null = null;
   let turnstileRetry: number | null = null;
+  // WEB-6. A parent whose check fails gets a way forward instead of a dead
+  // end: a Try again button and the phone number, with the form kept as is.
+  let turnstileScriptWait: number | null = null;
+  let turnstileFailures = 0;
+  // Set when the server turned a token down. The widget usually passes again
+  // by itself straight after, and the panel must outlast that, or the parent
+  // is left on the last step with no word on what happened.
+  let turnstileServerRejected = false;
+  const TURNSTILE_SCRIPT_WAIT_MS = 8000;
+  // The widget retries by itself, so a device that can never pass would send
+  // a failure every few seconds. Enough are kept to see the pattern.
+  const TURNSTILE_FAILURES_RECORDED = 10;
 
   // Analytics (WEB-8). Steps are reported 1-7 with names; child_index is the
   // 1-based child being added or edited.
@@ -1477,12 +1491,54 @@ const setupRegistrationRuntime = () => {
     }
   };
 
+  const showTurnstileHelp = (on: boolean) => {
+    getEl<HTMLElement>("turnstileCheck")?.classList.toggle("failed", on);
+    getEl<HTMLElement>("turnstileHelp")?.toggleAttribute("hidden", !on);
+  };
+
+  const turnstileFailed = (errorCode: string) => {
+    turnstileToken = "";
+    showTurnstileHelp(true);
+    turnstileFailures += 1;
+    if (turnstileFailures <= TURNSTILE_FAILURES_RECORDED) {
+      track("registration_turnstile_result", {
+        outcome: "error",
+        error_code: errorCode.slice(0, 60),
+      });
+    }
+  };
+
   const resetTurnstile = () => {
     turnstileToken = "";
     markTurnstileErr(false);
     if (turnstileWidgetId && window.turnstile) {
       window.turnstile.reset(turnstileWidgetId);
     }
+  };
+
+  // Cloudflare's script, asked for again. A content blocker or a dropped
+  // connection can stop the first copy loading, and nothing else retries it.
+  const reloadTurnstileScript = () => {
+    const script = document.createElement("script");
+    script.src =
+      "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+    script.async = true;
+    document.head.appendChild(script);
+  };
+
+  const retryTurnstile = () => {
+    track("registration_turnstile_retried", {
+      widget_loaded: Boolean(turnstileWidgetId),
+    });
+    turnstileServerRejected = false;
+    showTurnstileHelp(false);
+    if (turnstileWidgetId && window.turnstile) {
+      resetTurnstile();
+      return;
+    }
+    markTurnstileErr(false);
+    if (!window.turnstile) reloadTurnstileScript();
+    renderTurnstile();
   };
 
   const renderTurnstile = () => {
@@ -1506,7 +1562,20 @@ const setupRegistrationRuntime = () => {
           renderTurnstile();
         }, 250);
       }
+      // Still waiting after a few seconds means the script is not coming:
+      // say so, and keep polling in case it arrives late.
+      if (!turnstileScriptWait) {
+        turnstileScriptWait = window.setTimeout(() => {
+          turnstileScriptWait = null;
+          if (!window.turnstile) turnstileFailed("script_not_loaded");
+        }, TURNSTILE_SCRIPT_WAIT_MS);
+      }
       return;
+    }
+
+    if (turnstileScriptWait) {
+      window.clearTimeout(turnstileScriptWait);
+      turnstileScriptWait = null;
     }
 
     turnstileWidgetId = window.turnstile.render(container, {
@@ -1514,19 +1583,21 @@ const setupRegistrationRuntime = () => {
       callback: (token) => {
         turnstileToken = token;
         markTurnstileErr(false);
+        if (!turnstileServerRejected) showTurnstileHelp(false);
         track("registration_turnstile_result", { outcome: "success" });
       },
       "expired-callback": () => {
         turnstileToken = "";
         track("registration_turnstile_result", { outcome: "expired" });
       },
-      "error-callback": () => {
-        turnstileToken = "";
-        markTurnstileErr(true);
-        track("registration_turnstile_result", { outcome: "error" });
+      "error-callback": (errorCode) => {
+        turnstileFailed(errorCode ? String(errorCode) : "unknown");
+        return true;
       },
     });
   };
+
+  addListener(getEl<HTMLButtonElement>("turnstileRetryBtn"), "click", retryTurnstile);
 
   const applySameAsParent = () => {
     const sameAsParent = getEl<HTMLInputElement>("sameAsParent");
@@ -1720,6 +1791,8 @@ const setupRegistrationRuntime = () => {
     });
 
     let statusCode: number | null = null;
+    turnstileServerRejected = false;
+    showTurnstileHelp(false);
     try {
       const response = await fetch("/api/register", {
         method: "POST",
@@ -1787,11 +1860,25 @@ const setupRegistrationRuntime = () => {
         status_code: statusCode,
         error: error instanceof Error ? error.message.slice(0, 200) : "unknown",
       });
-      window.alert("Failed to submit enrolment.");
       resetTurnstile();
+      if (statusCode === 403) {
+        // The server turned the check down. Everything typed is still here.
+        turnstileServerRejected = true;
+        turnstileFailed("server_rejected");
+      } else {
+        window.alert("Failed to submit enrolment.");
+      }
       isSubmitting = false;
       nextBtn.disabled = false;
       render();
+      if (statusCode === 403) {
+        // After render(), which scrolls to the top of the page: the panel is
+        // at the bottom of the step and is the only word on what happened.
+        getEl<HTMLElement>("turnstileCheck")?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
     }
   };
 
@@ -2059,6 +2146,7 @@ const setupRegistrationRuntime = () => {
     reportAbandoned();
     cleanups.forEach((cleanup) => cleanup());
     if (turnstileRetry) window.clearTimeout(turnstileRetry);
+    if (turnstileScriptWait) window.clearTimeout(turnstileScriptWait);
   };
 };
 
