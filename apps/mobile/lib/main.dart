@@ -14,6 +14,7 @@ import 'package:tenacity/src/controllers/auth_controller.dart';
 import 'package:tenacity/src/controllers/chat_controller.dart';
 import 'package:tenacity/src/controllers/connectivity_controller.dart';
 import 'package:tenacity/src/controllers/feedback_controller.dart';
+import 'package:tenacity/src/controllers/google_review_controller.dart';
 import 'package:tenacity/src/controllers/invoice_controller.dart';
 import 'package:tenacity/src/controllers/profile_controller.dart';
 import 'package:tenacity/src/controllers/referral_controller.dart';
@@ -27,6 +28,7 @@ import 'package:tenacity/src/services/chat_media.dart';
 import 'package:tenacity/src/services/chat_outbox.dart';
 import 'package:tenacity/src/services/chat_service.dart';
 import 'package:tenacity/src/services/feedback_service.dart';
+import 'package:tenacity/src/services/google_review_service.dart';
 import 'package:tenacity/src/services/invoice_service.dart';
 import 'package:tenacity/src/services/referral_service.dart';
 import 'package:tenacity/src/services/notification_service.dart';
@@ -249,6 +251,15 @@ void main() async {
               user: auth.currentUser,
               isOnline: connectivity.isOnline,
             ),
+        ),
+        ChangeNotifierProxyProvider<AuthController, GoogleReviewController>(
+          create: (_) => GoogleReviewController(
+            service: GoogleReviewService(),
+          ),
+          // Kept, not rebuilt: it holds the watch on the parent's document
+          // and the answer given this session.
+          update: (_, auth, previous) =>
+              previous!..update(user: auth.currentUser),
         ),
       ],
       // Session replay records only what this widget wraps (MOB-60).

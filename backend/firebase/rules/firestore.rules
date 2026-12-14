@@ -60,6 +60,38 @@ service cloud.firestore {
              .affectedKeys().hasOnly([request.auth.uid]);
     }
 
+    // MOB-72: what a parent's app remembers about the Google review card, on
+    // their own user document: when it was first shown, and whether they
+    // tapped it or dismissed it. Each part is written once and stamped by the
+    // server clock, so an answer can be neither changed nor cleared to bring
+    // the card back. `shownAt` is not required before an outcome: a parent
+    // can answer a card whose first showing never reached the server.
+    function validGoogleReviewCard() {
+      let before = resource.data.get('googleReviewCard', {});
+      let after = request.resource.data.get('googleReviewCard', {});
+      let changed = after.diff(before).affectedKeys();
+      return !('googleReviewCard' in request.resource.data.diff(resource.data).affectedKeys())
+        || (
+          resource.data.role == 'parent'
+          && after is map
+          && after.keys().hasOnly(['shownAt', 'outcome', 'outcomeAt'])
+          && (
+            !('shownAt' in changed)
+            || (!('shownAt' in before) && after.shownAt == request.time)
+          )
+          && (
+            !changed.hasAny(['outcome', 'outcomeAt'])
+            || (
+              !('outcome' in before)
+              && !('outcomeAt' in before)
+              && after.keys().hasAll(['outcome', 'outcomeAt'])
+              && after.outcome in ['tapped', 'dismissed']
+              && after.outcomeAt == request.time
+            )
+          )
+        );
+    }
+
     function currentUserStudentListContains(studentId) {
       return currentUserExists()
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.students is list
@@ -235,8 +267,10 @@ service cloud.firestore {
             'acceptedTermsVersion',
             'acceptedTermsAt',
             'readAnnouncements',
+            'googleReviewCard',
             'updatedAt'
           ])
+          && validGoogleReviewCard()
         );
       allow delete: if isAdmin() || isOwner(userId);
     }

@@ -121,6 +121,11 @@ class ParentDashboardViewData {
   /// the one behind the latest note.
   final List<ParentDashboardChild> children;
 
+  /// The first day of the term now running, or null between terms. Decides
+  /// whether a family has finished a term, for the Google review card
+  /// (MOB-72).
+  final DateTime? activeTermStart;
+
   const ParentDashboardViewData({
     required this.parentName,
     required this.greeting,
@@ -136,6 +141,7 @@ class ParentDashboardViewData {
     required this.unreadAnnouncement,
     required this.latestFeedback,
     this.children = const [],
+    this.activeTermStart,
   });
 
   /// True when nothing needs the parent's attention, so the section can be
@@ -208,6 +214,7 @@ ParentDashboardViewData buildParentDashboardViewData({
       for (final child in children)
         ParentDashboardChild(id: child.id, firstName: child.firstName.trim()),
     ],
+    activeTermStart: activeTerm?.startDate,
     parentName: parentName,
     greeting: dashboardGreeting(localNow.hour),
     subtitle: _subtitle(activeTerm, todaysSessions.length),

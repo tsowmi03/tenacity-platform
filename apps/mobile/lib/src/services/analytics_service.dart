@@ -27,7 +27,10 @@ enum AppEvent {
   invoicePaymentCancelled('invoice_payment_cancelled'),
   invoicePaymentFailed('invoice_payment_failed'),
   notificationOpened('notification_opened'),
-  termsAccepted('terms_accepted');
+  termsAccepted('terms_accepted'),
+  googleReviewCardShown('google_review_card_shown'),
+  googleReviewCardTapped('google_review_card_tapped'),
+  googleReviewCardDismissed('google_review_card_dismissed');
 
   const AppEvent(this.eventName);
 

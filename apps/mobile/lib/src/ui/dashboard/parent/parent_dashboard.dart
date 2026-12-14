@@ -6,6 +6,7 @@ import 'package:tenacity/src/controllers/announcement_controller.dart';
 import 'package:tenacity/src/controllers/auth_controller.dart';
 import 'package:tenacity/src/controllers/chat_controller.dart';
 import 'package:tenacity/src/controllers/feedback_controller.dart';
+import 'package:tenacity/src/controllers/google_review_controller.dart';
 import 'package:tenacity/src/controllers/invoice_controller.dart';
 import 'package:tenacity/src/controllers/referral_controller.dart';
 import 'package:tenacity/src/controllers/timetable_controller.dart';
@@ -303,10 +304,20 @@ class _ParentDashboardState extends State<ParentDashboard>
         }
 
         final referrals = maybeReferralController(context);
-        // Rebuilt as a copy starts and lands, so the card can say so.
+        final reviews = maybeGoogleReviewController(context);
+        // Rebuilt as a copy starts and lands, so the referral card can say
+        // so, and as the Google review card is answered, so it goes. Either
+        // controller may be absent; a missing one is simply not listened to.
         return ListenableBuilder(
-          listenable: referrals ?? const _NoReferrals(),
+          listenable: Listenable.merge([referrals, reviews]),
           builder: (context, _) {
+            // Null whenever the card is not due, which hides it.
+            final reviewCard = reviews != null &&
+                    reviews.shouldShowCard(
+                      activeTermStart: data.activeTermStart,
+                    )
+                ? reviews
+                : null;
             return ParentDashboardView(
               data: data,
               onCopyReferral: referrals == null
@@ -314,6 +325,11 @@ class _ParentDashboardState extends State<ParentDashboard>
                   : () => referrals.copyLink(context, confirm: false),
               isCopyingReferral: referrals?.isCopying ?? false,
               justCopiedReferral: referrals?.justCopied ?? false,
+              onOpenGoogleReview: reviewCard == null
+                  ? null
+                  : () => reviewCard.openReviewPage(context),
+              onDismissGoogleReview: reviewCard?.dismiss,
+              onGoogleReviewShown: reviewCard?.cardShown,
               onRefresh: _refresh,
               onOpenClasses: () => widget.onNavigate(AppDestination.classes),
               onOpenMessages: () => widget.onNavigate(AppDestination.messages),
@@ -398,16 +414,4 @@ class _ParentDashboardError extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Stands in for the referral controller where none is provided, so the
-/// dashboard builds the same way either way.
-class _NoReferrals implements Listenable {
-  const _NoReferrals();
-
-  @override
-  void addListener(VoidCallback listener) {}
-
-  @override
-  void removeListener(VoidCallback listener) {}
 }

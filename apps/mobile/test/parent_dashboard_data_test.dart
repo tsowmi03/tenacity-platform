@@ -77,6 +77,13 @@ void main() {
     expect(data.children.first.firstName, ella.firstName);
   });
 
+  test(
+      'carries the first day of the running term, for the Google review '
+      'card (MOB-72)', () {
+    expect(build().activeTermStart, DateTime(2026, 7, 13));
+    expect(build(withoutTerm: true).activeTermStart, isNull);
+  });
+
   group('sessions', () {
     test("counts only the children's own classes", () {
       final data = build(
