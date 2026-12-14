@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-15 | [The question writer is told where the parallel-lines diagram stops (RES-165)](#2026-12-15--the-question-writer-is-told-where-the-parallel-lines-diagram-stops-res-165) |
 | 2026-12-15 | [A graph the page check resizes is no longer dropped from the booklet (RES-164)](#2026-12-15--a-graph-the-page-check-resizes-is-no-longer-dropped-from-the-booklet-res-164) |
 | 2026-12-15 | [Parallel-lines diagrams can draw a ray that splits an angle (RES-166)](#2026-12-15--parallel-lines-diagrams-can-draw-a-ray-that-splits-an-angle-res-166) |
 | 2026-12-14 | [PostHog gets the chat event that never fired, and attendance, waitlist, push and invoice events from the server (TP-42)](#2026-12-14--posthog-gets-the-chat-event-that-never-fired-and-attendance-waitlist-push-and-invoice-events-from-the-server-tp-42) |
@@ -322,6 +323,20 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-15 — The question writer is told where the parallel-lines diagram stops (RES-165)
+
+**What changed**
+- The model writing a maths booklet used to see only an example of each diagram type. It now also sees what `parallel-lines` can draw: two parallel lines, one transversal, angles at the eight corners, and at most one ray at each crossing splitting a corner's angle (RES-166). It can't draw a second transversal, a point between the lines, a triangle or any other line. Angles are given by corner, not by which way the transversal slopes.
+- Any diagram type can now carry a note like this (`writerNote` in `diagramRegistry.js`). It is shown under that type's example in every prompt that writes questions.
+- The note for the model that draws the diagram no longer says the transversal always runs top-left to bottom-right. The plotter slopes it to fit the first numbered angle.
+- The 14 December health-check request is now a case in `resourceFailureCases.test.js`.
+
+**Why:** On 14 December the health check's Year 7 parallel-lines question needed a ray the diagram couldn't draw, and the writer had no way to know. RES-166 added the ray. This stops the writer asking for the next thing the type can't draw.
+
+**Status:** Live. Deployed to production Cloud Functions. In-flight jobs keep questions written under the old prompt (checkpoint version kept).
 
 ---
 

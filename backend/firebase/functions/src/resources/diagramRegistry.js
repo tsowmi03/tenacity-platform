@@ -289,7 +289,12 @@ A curve's equation goes in that function's "label", never on a point. A point's 
     // RES-115: each marked angle names its line and which of the four corners
     // at that crossing it is, so the label is just the value.
     promptExample: `{ "type": "parallel-lines", "marked": [{ "line": "line1", "position": "below-right", "label": "55 degrees" }, { "line": "line2", "position": "above-left", "label": "x" }], "rays": [], "labels": { "line1": "l", "line2": "m", "transversal": "t" } }`,
-    promptNote: `line1 is the upper parallel line and line2 the lower; the transversal runs from top-left to bottom-right. "position" is the corner the angle sits in at that crossing: above-left, above-right, below-left or below-right of where the transversal meets the line. Mark every angle the question gives or asks for, and only those. Each label is the value or unknown only ("48 degrees", "x", "2x + 10 degrees"), never a description of where the angle is. "rays" is [] unless the question has one more ray from a crossing that splits a corner's angle in two: then give that ray's line and corner, with "lineSideLabel" for the part next to the parallel line and "transversalSideLabel" for the part next to the transversal ("" for a part with no label), and do not also put that corner in "marked". At most one ray at each crossing; nothing else can be added to this diagram.`,
+    promptNote: `line1 is the upper parallel line and line2 the lower; the transversal crosses both, sloping whichever way fits the first numbered angle. "position" is the corner the angle sits in at that crossing: above-left, above-right, below-left or below-right of where the transversal meets the line. Mark every angle the question gives or asks for, and only those. Each label is the value or unknown only ("48 degrees", "x", "2x + 10 degrees"), never a description of where the angle is. "rays" is [] unless the question has one more ray from a crossing that splits a corner's angle in two: then give that ray's line and corner, with "lineSideLabel" for the part next to the parallel line and "transversalSideLabel" for the part next to the transversal ("" for a part with no label), and do not also put that corner in "marked". At most one ray at each crossing; nothing else can be added to this diagram.`,
+    // RES-165. Shown to the model writing the question, which otherwise sees only
+    // the example. A Year 7 question asked for a ray splitting one angle into 35°
+    // and 73° before the plotter could draw one (RES-166), so every repair failed
+    // and the diagram was left out. The writer now knows where the type stops.
+    writerNote: `Draws two parallel lines and one transversal, with angles marked at the eight corners where it crosses them, plus at most one extra ray at each crossing that splits one corner's angle into two parts. It cannot draw a second transversal, a point between the lines, a triangle, or any other line. Give each angle by its corner (above-left, above-right, below-left or below-right of where t crosses l or m), not by which way t slopes: the slope is drawn to fit the values. Write every question on this type so it needs nothing more than this.`,
     fixture: {
       type: "parallel-lines",
       marked: [
@@ -676,7 +681,7 @@ function promptVisibleDiagramEntries() {
 
 function buildDiagramPromptExamples() {
   return promptVisibleDiagramEntries()
-    .map((entry) => `- ${entry.type}: ${entry.promptExample}`)
+    .map((entry) => `- ${entry.type}: ${entry.promptExample}${entry.writerNote ? `\n  ${entry.writerNote}` : ""}`)
     .join("\n");
 }
 
