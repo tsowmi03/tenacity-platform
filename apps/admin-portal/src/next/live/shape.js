@@ -225,6 +225,8 @@ function queueFrom(leads, enrolments, familyOfParent, referrals, now, classIds) 
       discount: e.secondHourDiscount === true,
       notes: notesFromLead(e.adminNote), closeReason: e.closeReason || "", journey: undefined,
       wants: list(e.classes).map((c) => ({ classId: typeof c === "string" ? c : c && c.id })).filter((w) => w.classId && classIds.has(w.classId)),
+      // Weeks that were already full when this was accepted (AWP-28).
+      skipped: list(e.acceptedSessionsSkipped), firstSessions: list(e.acceptedFirstSessions),
       createdParentId: e.createdParentId || null, familyId: e.createdParentId ? familyOfParent[e.createdParentId] || null : null, groupId: e.registrationGroupId || null,
     };
   };

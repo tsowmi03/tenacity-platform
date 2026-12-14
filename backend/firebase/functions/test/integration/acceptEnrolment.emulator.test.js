@@ -7,7 +7,11 @@ const admin = require("firebase-admin");
 const {
   acceptEnrolmentImpl,
 } = require("../../src/enrolments/acceptEnrolment");
-const { getAdmin, clearCollection } = require("../helpers/emulator");
+const {
+  getAdmin,
+  clearCollection,
+  clearCollectionGroup,
+} = require("../helpers/emulator");
 
 const actor = { uid: "admin-actor", email: "admin@tenacitytutoring.com" };
 
@@ -65,24 +69,28 @@ describe("acceptEnrolmentImpl (firestore + auth emulators)", () => {
     ]);
   });
 
-  async function seedClass(id, { attendanceDates = [] } = {}) {
+  async function seedClass(
+    id,
+    { attendanceDates = [], capacity = 8, enrolledStudents = [] } = {}
+  ) {
     const ref = db.collection("classes").doc(id);
-    await ref.set({
+    const classDoc = {
       type: "Year 7 English",
       day: "Monday",
       startTime: "16:00",
       endTime: "17:00",
-      capacity: 8,
       tutors: ["t1"],
-      enrolledStudents: [],
-    });
+      enrolledStudents,
+    };
+    if (capacity !== null) classDoc.capacity = capacity;
+    await ref.set(classDoc);
     for (const a of attendanceDates) {
       await ref.collection("attendance").doc(a.id).set({
         date: ts(a.date),
         termId: "2026_T2",
-        cancelled: false,
+        cancelled: a.cancelled === true,
         weekNum: a.weekNum,
-        attendance: [],
+        attendance: a.attendance || [],
         tutors: ["t1"],
         updatedAt: ts(new Date()),
         updatedBy: "system",
@@ -274,6 +282,221 @@ describe("acceptEnrolmentImpl (firestore + auth emulators)", () => {
         }),
       (err) => err.code === "not-found"
     );
+  });
+
+  describe("class and session capacity (AWP-28)", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const inDays = (n) => new Date(Date.now() + n * day);
+    // Rolls sit under their class and outlive it when only the class is
+    // cleared, so an earlier test's weeks would be counted as this one's.
+    beforeEach(() => clearCollectionGroup(db, "attendance"));
+    after(() => clearCollectionGroup(db, "attendance"));
+    const roll = async (classId, sessionId) =>
+      (
+        await db
+          .collection("classes")
+          .doc(classId)
+          .collection("attendance")
+          .doc(sessionId)
+          .get()
+      ).data().attendance;
+
+    // The 2 December 2026 incident: four seats, three permanent students, and
+    // a rescheduled lesson already holding the fourth seat in one week.
+    it("leaves a full session at four and books the student into the weeks with room", async () => {
+      const permanent = ["s1", "s2", "s3"];
+      await seedClass("c1", {
+        capacity: 4,
+        enrolledStudents: permanent,
+        attendanceDates: [
+          { id: "2026_T4_W8", date: inDays(5), weekNum: 8, attendance: [...permanent, "visitor"] },
+          { id: "2026_T4_W9", date: inDays(12), weekNum: 9, attendance: permanent },
+          { id: "2026_T4_W10", date: inDays(19), weekNum: 10, attendance: permanent },
+        ],
+      });
+      await seedEnrolment("e1");
+
+      const out = await acceptEnrolmentImpl({ payload: { enrolmentId: "e1" }, actor, deps });
+
+      const cls = (await db.collection("classes").doc("c1").get()).data();
+      assert.deepEqual(cls.enrolledStudents, [...permanent, out.studentId]);
+      assert.deepEqual(await roll("c1", "2026_T4_W8"), [...permanent, "visitor"]);
+      assert.deepEqual(await roll("c1", "2026_T4_W9"), [...permanent, out.studentId]);
+      assert.deepEqual(await roll("c1", "2026_T4_W10"), [...permanent, out.studentId]);
+
+      assert.equal(out.sessionsSkipped.length, 1);
+      assert.equal(out.sessionsSkipped[0].classId, "c1");
+      assert.equal(out.sessionsSkipped[0].sessionId, "2026_T4_W8");
+      assert.ok(out.sessionsSkipped[0].date);
+      assert.equal(out.firstSessions.length, 1);
+      assert.equal(out.firstSessions[0].sessionId, "2026_T4_W9");
+
+      const e1 = (await db.collection("enrolments").doc("e1").get()).data();
+      assert.deepEqual(e1.acceptedSessionsSkipped, out.sessionsSkipped);
+      assert.deepEqual(e1.acceptedFirstSessions, out.firstSessions);
+
+      const audit = await db
+        .collection("adminAuditLogs")
+        .where("action", "==", "enrolment.accept")
+        .get();
+      assert.equal(audit.docs[0].data().payloadSummary.sessionsSkipped.length, 1);
+    });
+
+    it("does not name a cancelled week as the first session", async () => {
+      const permanent = ["s1", "s2", "s3"];
+      await seedClass("c1", {
+        capacity: 4,
+        enrolledStudents: permanent,
+        attendanceDates: [
+          { id: "2026_T4_W8", date: inDays(5), weekNum: 8, attendance: [...permanent, "visitor"] },
+          { id: "2026_T4_W9", date: inDays(12), weekNum: 9, attendance: permanent, cancelled: true },
+          { id: "2026_T4_W10", date: inDays(19), weekNum: 10, attendance: permanent },
+        ],
+      });
+      await seedEnrolment("e1");
+
+      const out = await acceptEnrolmentImpl({ payload: { enrolmentId: "e1" }, actor, deps });
+
+      assert.equal(out.firstSessions[0].sessionId, "2026_T4_W10");
+      // Still on the cancelled week's roll, in case the week is restored.
+      assert.deepEqual(await roll("c1", "2026_T4_W9"), [...permanent, out.studentId]);
+      assert.equal(out.sessionsSkipped.length, 1);
+      assert.equal(out.sessionsSkipped[0].sessionId, "2026_T4_W8");
+    });
+
+    it("reports no first session when every upcoming week is full", async () => {
+      const permanent = ["s1", "s2", "s3"];
+      await seedClass("c1", {
+        capacity: 4,
+        enrolledStudents: permanent,
+        attendanceDates: [
+          { id: "2026_T4_W9", date: inDays(5), weekNum: 9, attendance: [...permanent, "visitor"] },
+        ],
+      });
+      await seedEnrolment("e1");
+
+      const out = await acceptEnrolmentImpl({ payload: { enrolmentId: "e1" }, actor, deps });
+
+      assert.equal(out.sessionsSkipped.length, 1);
+      assert.deepEqual(out.firstSessions, [{ classId: "c1", sessionId: null, date: null }]);
+      assert.equal((await roll("c1", "2026_T4_W9")).length, 4);
+    });
+
+    it("refuses a class with no permanent place, and creates nothing", async () => {
+      await seedClass("c1", {
+        capacity: 4,
+        enrolledStudents: ["s1", "s2", "s3", "s4"],
+        attendanceDates: [
+          { id: "2026_T4_W9", date: inDays(5), weekNum: 9, attendance: ["s1", "s2", "s3", "s4"] },
+        ],
+      });
+      await seedEnrolment("e1");
+
+      await assert.rejects(
+        () => acceptEnrolmentImpl({ payload: { enrolmentId: "e1" }, actor, deps }),
+        (err) =>
+          err.code === "failed-precondition" &&
+          /Monday 16:00 is full \(4 of 4 places\)/.test(err.message)
+      );
+
+      const cls = (await db.collection("classes").doc("c1").get()).data();
+      assert.equal(cls.enrolledStudents.length, 4);
+      assert.equal((await roll("c1", "2026_T4_W9")).length, 4);
+      assert.equal((await db.collection("students").get()).size, 0);
+      assert.equal((await db.collection("users").get()).size, 0);
+      assert.equal((await auth.listUsers()).users.length, 0, "no parent login left behind");
+      const e1 = (await db.collection("enrolments").doc("e1").get()).data();
+      assert.notEqual(e1.status, "accepted");
+      assert.equal(acceptedSends.length, 0);
+    });
+
+    it("refuses a class with no class size set", async () => {
+      await seedClass("c1", { capacity: null });
+      await seedEnrolment("e1");
+
+      await assert.rejects(
+        () => acceptEnrolmentImpl({ payload: { enrolmentId: "e1" }, actor, deps }),
+        (err) =>
+          err.code === "failed-precondition" && /no class size set/.test(err.message)
+      );
+      assert.equal((await db.collection("students").get()).size, 0);
+    });
+
+    it("refuses the whole acceptance when one of two classes is full", async () => {
+      await seedClass("c1", {
+        capacity: 4,
+        attendanceDates: [{ id: "2026_T4_W9", date: inDays(5), weekNum: 9 }],
+      });
+      await seedClass("c2", { capacity: 2, enrolledStudents: ["s1", "s2"] });
+      await seedEnrolment("e1", {
+        classes: [
+          { id: "c1", day: "Monday", startTime: "16:00" },
+          { id: "c2", day: "Monday", startTime: "16:00" },
+        ],
+      });
+
+      await assert.rejects(
+        () => acceptEnrolmentImpl({ payload: { enrolmentId: "e1" }, actor, deps }),
+        (err) => err.code === "failed-precondition"
+      );
+      const c1 = (await db.collection("classes").doc("c1").get()).data();
+      assert.deepEqual(c1.enrolledStudents, []);
+      assert.deepEqual(await roll("c1", "2026_T4_W9"), []);
+    });
+
+    // A booking that lands while the acceptance is running must not be able
+    // to share the last seat with it, whichever of the two is written first.
+    it("never overfills when a booking lands during the acceptance", async () => {
+      const permanent = ["s1", "s2", "s3"];
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await Promise.all([
+          clearCollection(db, "users"),
+          clearCollection(db, "students"),
+          clearCollection(db, "classes"),
+          clearCollection(db, "enrolments"),
+          clearCollectionGroup(db, "attendance"),
+        ]);
+        const list = await auth.listUsers();
+        await Promise.all(list.users.map((u) => auth.deleteUser(u.uid)));
+        await seedClass("c1", {
+          capacity: 4,
+          enrolledStudents: permanent,
+          attendanceDates: [
+            { id: "2026_T4_W9", date: inDays(5), weekNum: 9, attendance: permanent },
+          ],
+        });
+        await seedEnrolment("e1");
+        const sessionRef = db
+          .collection("classes")
+          .doc("c1")
+          .collection("attendance")
+          .doc("2026_T4_W9");
+
+        // The capacity-checked write every booking path makes: take the seat
+        // only if the session still has one.
+        const bookVisitor = () =>
+          db.runTransaction(async (txn) => {
+            const snap = await txn.get(sessionRef);
+            const attendance = snap.data().attendance || [];
+            if (attendance.length >= 4) return false;
+            txn.update(sessionRef, { attendance: [...attendance, "visitor"] });
+            return true;
+          });
+
+        const [out] = await Promise.all([
+          acceptEnrolmentImpl({ payload: { enrolmentId: "e1" }, actor, deps }),
+          bookVisitor(),
+        ]);
+
+        const attendance = await roll("c1", "2026_T4_W9");
+        assert.equal(attendance.length, 4, `attempt ${attempt}: the roll stays at four`);
+        assert.equal(
+          attendance.includes(out.studentId),
+          out.sessionsSkipped.length === 0,
+          "the result says whether the student got the seat"
+        );
+      }
+    });
   });
 
   describe("referrals", () => {

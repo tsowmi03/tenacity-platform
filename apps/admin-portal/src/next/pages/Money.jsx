@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { A, CAL, byNewest, payHint, termRunRows, useStore } from "../store.jsx";
 import { Confirm, InvoiceDrawer, InvoiceModal, MarkPaidModal } from "../dialogs.jsx";
@@ -122,8 +122,28 @@ function TermRun() {
   );
 }
 
+// A date from the Xero check, as Sydney sees it.
+const xeroDay = (iso) => new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "long", timeZone: "Australia/Sydney" }).format(new Date(iso));
+const SOON_MS = 14 * 24 * 60 * 60 * 1000;
+
+// What the top of the Xero tab says, from the connection check.
+export function xeroBanner(x, sample) {
+  const how = sample ? "Invoices are copied to Xero when they are sent, and payments are matched there." : "Invoices are copied to Xero when they are sent. Payments are recorded in Xero by hand.";
+  if (!x) return { title: "Checking Xero…", text: how };
+  if (x.state === "unknown") return { title: "Couldn't check Xero", text: "The check didn't go through, so this can't say whether Xero is connected. Try again in a minute.", retry: true };
+  if (x.state === "disconnected") return { title: "Xero is not connected", text: "Invoices won't reach Xero until someone connects it. Sign in with the Xero account that owns the business.", tone: "red", pill: "Not connected", connect: "Connect Xero", off: true };
+  if (x.state === "expired") return { title: "Xero has disconnected", text: `It wasn't used for 60 days${x.lastUsedAt ? ` (last on ${xeroDay(x.lastUsedAt)})` : ""}, so Xero signed the portal out. Invoices won't reach Xero until someone reconnects it.`, tone: "red", pill: "Not connected", connect: "Reconnect Xero", off: true };
+  if (x.expiresAt && new Date(x.expiresAt) - Date.now() < SOON_MS) return { title: "Xero disconnects soon", text: `Xero signs the portal out on ${xeroDay(x.expiresAt)} unless it is used before then. Sending any invoice keeps it connected, or reconnect now.`, tone: "amber", pill: "Reconnect soon", connect: "Reconnect Xero" };
+  return { title: "Xero is connected", text: `${how}${x.lastUsedAt ? ` Last used ${xeroDay(x.lastUsedAt)}.` : ""}`, tone: "green", pill: "Connected" };
+}
+
 function Xero({ onOpen }) {
-  const { s, act } = useStore();
+  const { s, act, more, sample } = useStore();
+  // The live connection check. The design preview is always connected.
+  const [x, setX] = useState(sample || !more?.xero ? { state: "connected" } : null);
+  const check = useCallback(() => { if (sample || !more?.xero) return; setX(null); Promise.resolve(more.xero()).then(setX); }, [more, sample]);
+  useEffect(() => { check(); }, [check]);
+  const b = xeroBanner(x, CAL.sample);
   // Why Xero turned an invoice down on the last send, by invoice.
   const [why, setWhy] = useState({});
   const list = s.invoices.filter((i) => isOpen(i) && i.xero !== "synced");
@@ -131,11 +151,18 @@ function Xero({ onOpen }) {
   return (
     <div className="stack-sm">
       <section className="card">
-        <div className="li"><span className="grow"><b style={{ fontWeight: 700 }}>Xero is connected</b><br /><span className="muted tiny">{CAL.sample ? "Invoices are copied to Xero when they are sent, and payments are matched there." : "Invoices are copied to Xero when they are sent. Payments are recorded in Xero by hand."}</span></span><Status tone="green">Connected</Status></div>
+        <div className="li" role="status"><span className="grow"><b style={{ fontWeight: 700 }}>{b.title}</b><br /><span className="muted tiny">{b.text}</span></span>{b.pill && <Status tone={b.tone}>{b.pill}</Status>}</div>
+        {(b.connect || b.retry) && (
+          <div className="card-foot row" style={{ gap: 8 }}>
+            {b.connect && x.reconnectUrl && <a className="btn primary sm" href={x.reconnectUrl} target="_blank" rel="noopener noreferrer">{b.connect}</a>}
+            <Btn size="sm" onClick={check}>{b.retry ? "Try again" : "Check again"}</Btn>
+            {b.connect && <span className="muted tiny">Xero opens in a new tab. Come back and press Check again when it says it worked.</span>}
+          </div>
+        )}
       </section>
       {list.length === 0 ? <div className="card"><Empty good title="Everything is in Xero">No unpaid invoice is missing.</Empty></div> : (
         <section className="card">
-          <div className="li th"><span className="grow">{list.length} unpaid {list.length === 1 ? "invoice never" : "invoices never"} reached Xero</span><Btn size="sm" tone="primary" onClick={send}>Send {list.length} to Xero</Btn></div>
+          <div className="li th"><span className="grow">{list.length} unpaid {list.length === 1 ? "invoice never" : "invoices never"} reached Xero</span><Btn size="sm" tone="primary" disabled={!!b.off} title={b.off ? "Connect Xero first" : undefined} onClick={send}>Send {list.length} to Xero</Btn></div>
           {list.map((i) => (
             <button key={i.id} type="button" className="li click" onClick={() => onOpen(i.id)}>
               <span style={{ flex: "0 0 44px" }} className="muted">{i.no}</span>
