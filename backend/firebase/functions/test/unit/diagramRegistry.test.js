@@ -82,6 +82,15 @@ describe("diagram registry", () => {
     }
   });
 
+  it("shows the question writer each type's limits after its example (RES-165)", () => {
+    const prompt = buildSystemPrompt("worksheet", { year: 7, subject: "maths" });
+
+    for (const entry of promptVisibleDiagramEntries().filter((e) => e.writerNote)) {
+      assert.ok(prompt.includes(`- ${entry.type}: ${entry.promptExample}\n  ${entry.writerNote}`), entry.type);
+    }
+    assert.match(prompt, /- parallel-lines: .*\n {2}Draws two parallel lines and one transversal/);
+  });
+
   it("classifies every diagram entry with status and renderer backend metadata", () => {
     const statuses = new Set(Object.values(DIAGRAM_STATUS));
     const renderers = new Set(Object.values(RENDERER_BACKEND));

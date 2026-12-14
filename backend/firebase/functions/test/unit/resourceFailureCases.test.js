@@ -26,6 +26,7 @@ const { failureFields } = require("../../src/resources/failureName");
 const { resourceStage } = require("../../src/resources/resourceLog");
 const { repairDiagrams } = require("../../src/resources/diagramRepair");
 const { buildResourceDocx } = require("../../src/resources/builder");
+const { buildSystemPrompt } = require("../../src/resources/promptBuilder");
 const { validatePlan } = require("../../src/resources/plannedGeneration");
 const { createDurableCaller } = require("../../src/resources/durableStages");
 const { EXPECTED_CODES, FAILED_FILTER, ISOLATED_FILTER, LABEL_EXTRACTORS, LOG_FILTER, OMITTED_FILTER, policyBody } = require("../../scripts/applyFailedJobAlert");
@@ -136,6 +137,24 @@ describe("failure cases: diagrams", () => {
     assert.equal(parsed.questions[0].diagram, null);
     assert.match(repair.warnings[0].message, /Question 9 needs a diagram that couldn't be made/);
     assert.ok(isDocx((await build(parsed)).buffer));
+  });
+
+  // 14 December 2026, 07:21 UTC (the weekly health check, RES-165). A Year 7
+  // worksheet on angles in parallel lines, every question with a diagram. The
+  // writer gave Question 5 an extra ray at the upper crossing, splitting one
+  // angle into 35° and 73°. "parallel-lines" could not draw that then (RES-166
+  // added the ray): four repairs, on both models, drew one "35°/73°" label
+  // instead, and the diagram was left out. The writer had only seen an example;
+  // it now sees what the type can and cannot draw.
+  it("2026-12-14: the worksheet's writer is told what parallel-lines can and cannot draw", () => {
+    const prompt = buildSystemPrompt("worksheet", { year: 7, subject: "maths", answerMode: "worked" });
+    const entry = prompt.split("\n- ").find((line) => line.startsWith("parallel-lines:"));
+
+    assert.ok(entry, "parallel-lines is offered to the writer");
+    assert.match(entry, /one transversal/);
+    assert.match(entry, /at most one extra ray at each crossing that splits one corner's angle into two parts/);
+    assert.match(entry, /cannot draw a second transversal, a point between the lines, a triangle, or any other line/);
+    assert.match(entry, /not by which way t slopes/);
   });
 });
 
