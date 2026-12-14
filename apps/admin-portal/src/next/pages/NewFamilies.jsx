@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { A, CAL, CLOSE_REASONS, DAYS, HOURS, STUDENT_YEARS, cls, enrolAmount, freePermanent, slot, subjectName, subjectsFor, subjectText, useStore } from "../store.jsx";
 import { ClassModal, Confirm, PickClassModal, useConfirm } from "../dialogs.jsx";
+import { fullWeekLines } from "../live/fullWeeks.js";
 import { COURSES, INTEREST_COURSE_CODES, courseName, coursesOf, coursesText, toClock } from "../classKinds.js";
 import { Avatar, Btn, Empty, Icon, LinkBtn, Menu, Modal, Pick1, Picks, Seats, Seg, Status, downloadCsv, money } from "../ui.jsx";
 
@@ -55,20 +56,19 @@ function Wants({ q }) {
         {q.wants.map((w, i) => {
           const c = cls(s, w.classId);
           const free = freePermanent(c);
-          const stuck = free <= 0 && !w.over;
+          const stuck = free <= 0;
           const others = s.classes.filter((x) => x.id !== c.id && freePermanent(x) > 0 && !q.wants.some((y) => y.classId === x.id) && (x.day === c.day || x.hour === c.hour)).slice(0, 3);
           return (
             <div key={w.classId} className="li wrap">
               <span className="grow" style={{ fontWeight: 600 }}>{slot(c)}</span>
               <Seats taken={c.enrolled.length} total={c.cap} />
-              <span style={{ flex: "0 0 110px", textAlign: "right" }}>{w.over ? <Status tone="amber">Adding a {c.cap + 1}th</Status> : free > 0 ? <span className="muted">{free} free</span> : <Status tone="red">Full</Status>}</span>
+              <span style={{ flex: "0 0 110px", textAlign: "right" }}>{free > 0 ? <span className="muted">{free} free</span> : <Status tone="red">Full</Status>}</span>
               <LinkBtn tone="danger" onClick={() => act(A.queue(q.id, (x) => ({ wants: x.wants.filter((_, n) => n !== i) })), "Class removed")}>Remove</LinkBtn>
               {stuck && (
                 <div style={{ flex: "1 1 100%" }} className="stack-sm">
-                  <span className="muted tiny">This class is full. Offer {q.student} a class with room, or add them anyway:</span>
+                  <span className="muted tiny">This class is full, so it can't be accepted. Offer {q.student} a class with room{others.length ? ":" : "."}</span>
                   <div className="row wrap">
                     {others.map((x) => <Btn key={x.id} size="sm" onClick={() => setWant(i, { classId: x.id }, `Changed to ${slot(x)}`)}>{slot(x)}</Btn>)}
-                    <Btn size="sm" onClick={() => setWant(i, { over: true }, `${q.student} will be the ${c.cap + 1}th in the class`)}>Add anyway</Btn>
                   </div>
                 </div>
               )}
@@ -161,7 +161,7 @@ function Detail({ q }) {
   const st = statusOf(q);
   const lead = q.kind === "lead";
   const open = OPEN.includes(q.status);
-  const blocked = !lead && (q.wants.length === 0 || q.wants.some((w) => !w.over && freePermanent(cls(s, w.classId)) <= 0));
+  const blocked = !lead && (q.wants.length === 0 || q.wants.some((w) => freePermanent(cls(s, w.classId)) <= 0));
   const famId = q.familyId || String(q.family || "").toLowerCase();
   const accepted = q.status === "accepted" || (!lead && q.status === "enrolled");
   const menu = [
@@ -192,8 +192,8 @@ function Detail({ q }) {
       </div>
       <div className="pad stack" style={{ borderTop: "1px solid var(--line)", gap: 20 }}>
         {q.emailFailed && q.status === "new" && <div className="note warn">The enquiry email never arrived, so nobody has replied yet. Call this family first.</div>}
-        {open && !lead && q.status === "new" && <div className="note">Phone the parent before accepting. Accepting creates their app login, adds {q.student} to every future roll and emails the family.</div>}
-        {open && blocked && q.wants.length > 0 && <div className="note warn">One class is full. Choose another class, or add {q.student} anyway, before accepting.</div>}
+        {open && !lead && q.status === "new" && <div className="note">Phone the parent before accepting. Accepting creates their app login, adds {q.student} to every future roll with a free seat and emails the family.</div>}
+        {open && blocked && q.wants.length > 0 && <div className="note warn">One class is full. Choose another class before accepting.</div>}
         {lead && q.status === "trial" && (
           <div className="note row between wrap">
             <span><b style={{ fontWeight: 700 }}>How did the free trial go?</b> {q.trial}.{q.outcome ? ` Last marked: ${q.outcome.toLowerCase()}.` : ""}</span>
@@ -204,6 +204,7 @@ function Detail({ q }) {
             </span>
           </div>
         )}
+        {accepted && fullWeekLines({ student: q.student, skipped: q.skipped, first: q.firstSessions }, (cid) => { const c = cls(s, cid); return c ? slot(c) : ""; }).map((line) => <div key={line} className="note warn">{line}</div>)}
         {accepted && <div className="note">{CAL.sample ? `${q.student} ${q.family} is enrolled. The family has been emailed their app login and first invoice.` : <>{q.student} is enrolled and the family has been emailed. {s.families[famId] ? <Link to={`/families/${famId}`}>Send their first invoice from the family page.</Link> : "Send their first invoice from the family page."}</>}</div>}
         <div className="kv">
           <span>Status</span>
@@ -253,7 +254,7 @@ function Detail({ q }) {
         onPick={(cid) => act(A.queue(q.id, { status: "trial", trial: `${slot(cls(s, cid))}, next week` }), CAL.sample ? "Trial booked. Family emailed" : "Trial booked. Let the family know the day and time")} />}
       {modal === "edit" && <EditForm q={q} onClose={() => setModal(null)} />}
       {modal === "close" && <CloseModal q={q} onClose={() => setModal(null)} />}
-      {modal === "accept" && <Confirm title={`Accept ${q.student} ${q.family}?`} text={`${q.carer} gets an app login and a welcome email now, and ${q.student} goes into ${q.wants.length === 1 ? slot(cls(s, q.wants[0].classId)) : `${q.wants.length} classes`} and onto every future roll.`} confirm="Accept and email" onConfirm={() => act(A.acceptEnrolment(q.id), `${q.student} ${q.family} accepted. Family emailed`)} onClose={() => setModal(null)} />}
+      {modal === "accept" && <Confirm title={`Accept ${q.student} ${q.family}?`} text={`${q.carer} gets an app login and a welcome email now, and ${q.student} goes into ${q.wants.length === 1 ? slot(cls(s, q.wants[0].classId)) : `${q.wants.length} classes`} and onto every future roll that has a free seat.`} confirm="Accept and email" onConfirm={() => act(A.acceptEnrolment(q.id), `${q.student} ${q.family} accepted. Family emailed`)} onClose={() => setModal(null)} />}
       {modal === "delete" && <Confirm danger title="Delete this for good?" text="It disappears from the portal and can't be brought back. Archive it instead if you might need it." confirm="Delete" onConfirm={() => { act(A.deleteQueue(q.id), "Deleted"); go("/new"); }} onClose={() => setModal(null)} />}
     </section>
   );
