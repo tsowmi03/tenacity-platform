@@ -10,8 +10,8 @@ import 'package:tenacity/src/models/tutor_model.dart';
 import 'package:tenacity/src/services/analytics_service.dart';
 import 'package:tenacity/src/services/google_review_service.dart';
 
-/// Term 4 begins Monday 12 October 2026.
-final _termStart = DateTime(2026, 10, 12);
+/// Term 3 ended Friday 25 September 2026: the most recent finished term.
+final _lastTermEnd = DateTime(2026, 9, 25);
 
 AppUser _parent({String uid = 'p1'}) => Parent(
       uid: uid,
@@ -42,11 +42,13 @@ GoogleReviewCardRecord _record({
   DateTime? accountCreatedAt,
   bool shown = false,
   GoogleReviewOutcome? outcome,
+  bool noFinishedTerm = false,
 }) =>
     GoogleReviewCardRecord(
       accountCreatedAt: accountCreatedAt ?? DateTime(2026, 8, 3),
       shown: shown,
       outcome: outcome,
+      lastFinishedTermEnd: noFinishedTerm ? null : _lastTermEnd,
     );
 
 /// Stands in for Firestore and the browser. Emits synchronously, so a test
@@ -120,7 +122,7 @@ class _Harness {
   late final GoogleReviewController controller;
   int notifications = 0;
 
-  bool get showsCard => controller.shouldShowCard(activeTermStart: _termStart);
+  bool get showsCard => controller.shouldShowCard();
 
   List<AppEvent> get eventNames => [for (final event in events) event.$1];
 
@@ -177,21 +179,30 @@ void main() {
       final h = _Harness();
       h.service.emit(
         'p1',
-        const GoogleReviewCardRecord(
+        GoogleReviewCardRecord(
           accountCreatedAt: null,
           shown: false,
           outcome: null,
+          lastFinishedTermEnd: _lastTermEnd,
         ),
       );
 
       expect(h.showsCard, isTrue);
     });
 
-    test('hidden when no term is running', () {
+    test('hidden when no term has finished yet', () {
       final h = _Harness();
-      h.service.emit('p1', _record());
+      h.service.emit('p1', _record(noFinishedTerm: true));
 
-      expect(h.controller.shouldShowCard(activeTermStart: null), isFalse);
+      expect(h.showsCard, isFalse);
+    });
+
+    test('hidden from a parent accepted in the holidays, before a lesson', () {
+      final h = _Harness();
+      // Accepted after Term 3 ended and before Term 4 began.
+      h.service.emit('p1', _record(accountCreatedAt: DateTime(2026, 10, 1)));
+
+      expect(h.showsCard, isFalse);
     });
 
     test('hidden once it has been tapped or dismissed', () {

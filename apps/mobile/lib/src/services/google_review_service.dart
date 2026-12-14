@@ -25,14 +25,23 @@ class GoogleReviewCardRecord {
   /// What the family did with the card, or null if nothing yet.
   final GoogleReviewOutcome? outcome;
 
+  /// The last day of the most recent finished term, or null when no term
+  /// has finished. Not on the user document: read once from `terms` and
+  /// carried here so the controller has every fact in one place.
+  final DateTime? lastFinishedTermEnd;
+
   const GoogleReviewCardRecord({
     required this.accountCreatedAt,
     required this.shown,
     required this.outcome,
+    this.lastFinishedTermEnd,
   });
 
   /// Reads the record out of a `users/{uid}` document.
-  factory GoogleReviewCardRecord.fromUserData(Map<String, dynamic>? data) {
+  factory GoogleReviewCardRecord.fromUserData(
+    Map<String, dynamic>? data, {
+    DateTime? lastFinishedTermEnd,
+  }) {
     final createdAt = data?['createdAt'];
     final card = data?[googleReviewCardField];
     final cardMap = card is Map ? card : const <Object?, Object?>{};
@@ -43,6 +52,7 @@ class GoogleReviewCardRecord {
       // server yet reads back as null, and the card has still been shown.
       shown: cardMap.containsKey('shownAt'),
       outcome: _outcomeFrom(cardMap['outcome']),
+      lastFinishedTermEnd: lastFinishedTermEnd,
     );
   }
 
@@ -61,10 +71,12 @@ class GoogleReviewCardRecord {
       other is GoogleReviewCardRecord &&
       other.accountCreatedAt == accountCreatedAt &&
       other.shown == shown &&
-      other.outcome == outcome;
+      other.outcome == outcome &&
+      other.lastFinishedTermEnd == lastFinishedTermEnd;
 
   @override
-  int get hashCode => Object.hash(accountCreatedAt, shown, outcome);
+  int get hashCode =>
+      Object.hash(accountCreatedAt, shown, outcome, lastFinishedTermEnd);
 }
 
 /// Reads and writes the Google review card's state, and opens the review page.
@@ -75,20 +87,49 @@ class GoogleReviewService {
   GoogleReviewService({
     FirebaseFirestore? firestore,
     Future<bool> Function(Uri url)? launch,
+    DateTime Function()? now,
   })  : _firestore = firestore,
-        _launch = launch ?? _launchExternally;
+        _launch = launch ?? _launchExternally,
+        _now = now ?? DateTime.now;
 
   final FirebaseFirestore? _firestore;
   final Future<bool> Function(Uri url) _launch;
+  final DateTime Function() _now;
+
+  FirebaseFirestore get _db => _firestore ?? FirebaseFirestore.instance;
 
   DocumentReference<Map<String, dynamic>> _userRef(String uid) =>
-      (_firestore ?? FirebaseFirestore.instance).collection('users').doc(uid);
+      _db.collection('users').doc(uid);
 
   /// The card's state for [uid], kept current: an answer given on another
   /// device arrives here without a restart.
-  Stream<GoogleReviewCardRecord> watch(String uid) => _userRef(uid)
-      .snapshots()
-      .map((snapshot) => GoogleReviewCardRecord.fromUserData(snapshot.data()));
+  ///
+  /// The most recent finished term is read once, when the watch starts. A
+  /// term that ends while the app stays open counts from the next launch.
+  /// If that read fails the stream fails, and the card stays hidden.
+  Stream<GoogleReviewCardRecord> watch(String uid) async* {
+    final termEnd = await lastFinishedTermEnd();
+    yield* _userRef(uid).snapshots().map(
+          (snapshot) => GoogleReviewCardRecord.fromUserData(
+            snapshot.data(),
+            lastFinishedTermEnd: termEnd,
+          ),
+        );
+  }
+
+  /// The last day of the most recent term that has finished, or null when
+  /// none has.
+  Future<DateTime?> lastFinishedTermEnd() async {
+    final finished = await _db
+        .collection('terms')
+        .where('endDate', isLessThan: Timestamp.fromDate(_now()))
+        .orderBy('endDate', descending: true)
+        .limit(1)
+        .get();
+    if (finished.docs.isEmpty) return null;
+    final end = finished.docs.first.data()['endDate'];
+    return end is Timestamp ? end.toDate() : null;
+  }
 
   /// Records that the card was shown for the first time. Completes once the
   /// server has accepted it, and fails if it was already recorded.

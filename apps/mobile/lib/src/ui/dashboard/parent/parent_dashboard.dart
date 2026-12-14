@@ -312,12 +312,8 @@ class _ParentDashboardState extends State<ParentDashboard>
           listenable: Listenable.merge([referrals, reviews]),
           builder: (context, _) {
             // Null whenever the card is not due, which hides it.
-            final reviewCard = reviews != null &&
-                    reviews.shouldShowCard(
-                      activeTermStart: data.activeTermStart,
-                    )
-                ? reviews
-                : null;
+            final reviewCard =
+                reviews != null && reviews.shouldShowCard() ? reviews : null;
             return ParentDashboardView(
               data: data,
               onCopyReferral: referrals == null

@@ -93,9 +93,8 @@ class GoogleReviewController extends ChangeNotifier {
     );
   }
 
-  /// Whether the dashboard shows the card. [activeTermStart] is the first day
-  /// of the term now running, or null between terms.
-  bool shouldShowCard({required DateTime? activeTermStart}) {
+  /// Whether the dashboard shows the card.
+  bool shouldShowCard() {
     final record = _record;
     if (record == null) return false;
 
@@ -103,7 +102,7 @@ class GoogleReviewController extends ChangeNotifier {
       GoogleReviewCardInput(
         isParent: _parentId != null,
         accountCreatedAt: record.accountCreatedAt,
-        activeTermStart: activeTermStart,
+        lastFinishedTermEnd: record.lastFinishedTermEnd,
         outcome: _answeredThisSession ?? record.outcome,
       ),
     );

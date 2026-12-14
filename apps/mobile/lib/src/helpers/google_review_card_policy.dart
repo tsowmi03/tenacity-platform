@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 /// show the card lives here and is tested without Firestore or a signed-in
 /// parent. The controller only gathers the facts and acts on the answer.
 ///
-/// Every family is asked, once, after their first term. Nothing here looks at
+/// Every family is asked, once, after a term they were part of has finished. Nothing here looks at
 /// how happy a family is: Google does not allow asking only satisfied
 /// customers, so no rule may ever be added that does.
 
@@ -30,8 +30,8 @@ enum GoogleReviewCardDecision {
   notParent,
   alreadyTapped,
   alreadyDismissed,
-  noActiveTerm,
-  joinedThisTerm,
+  noFinishedTerm,
+  joinedSinceLastTerm,
 }
 
 /// The facts the decision needs.
@@ -43,8 +43,9 @@ class GoogleReviewCardInput {
   /// creation date.
   final DateTime? accountCreatedAt;
 
-  /// The first day of the term that is running now, or null between terms.
-  final DateTime? activeTermStart;
+  /// The last day of the most recent term that has finished, or null when
+  /// no term has finished yet.
+  final DateTime? lastFinishedTermEnd;
 
   /// What the family has already done with the card, or null if nothing.
   final GoogleReviewOutcome? outcome;
@@ -52,15 +53,18 @@ class GoogleReviewCardInput {
   const GoogleReviewCardInput({
     required this.isParent,
     required this.accountCreatedAt,
-    required this.activeTermStart,
+    required this.lastFinishedTermEnd,
     required this.outcome,
   });
 }
 
 /// Whether the dashboard shows the Google review card.
 ///
-/// "After their first term" means the account existed before the term now
-/// running began, so the family has finished at least one term.
+/// "After their first term" means the account existed before the most recent
+/// finished term ended, so the family was here for at least part of a term
+/// that is now over. Measured from a term's end, not the running term's
+/// start: a family accepted in the holidays has an account older than the
+/// coming term and has not had a lesson yet.
 GoogleReviewCardDecision evaluateGoogleReviewCard(GoogleReviewCardInput input) {
   if (!input.isParent) return GoogleReviewCardDecision.notParent;
 
@@ -73,15 +77,14 @@ GoogleReviewCardDecision evaluateGoogleReviewCard(GoogleReviewCardInput input) {
       break;
   }
 
-  final termStart = input.activeTermStart;
-  // Between terms there is no "current term" to have joined before.
-  if (termStart == null) return GoogleReviewCardDecision.noActiveTerm;
+  final termEnd = input.lastFinishedTermEnd;
+  if (termEnd == null) return GoogleReviewCardDecision.noFinishedTerm;
 
   final createdAt = input.accountCreatedAt;
   // An account with no creation date predates the field, so the family has
   // been here longer than a term.
-  if (createdAt != null && !createdAt.isBefore(termStart)) {
-    return GoogleReviewCardDecision.joinedThisTerm;
+  if (createdAt != null && !createdAt.isBefore(termEnd)) {
+    return GoogleReviewCardDecision.joinedSinceLastTerm;
   }
 
   return GoogleReviewCardDecision.show;

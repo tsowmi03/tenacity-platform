@@ -323,7 +323,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 **What changed**
 - A parent's home screen shows a card, "Review Tenacity on Google", with two buttons: "Leave a review", which opens Tenacity's Google page outside the app, and "No thanks".
-- Every family gets it once they have finished a term: the parent's account must be older than the first day of the term now running. An account with no creation date counts as older. Between terms the card is not shown. Tutors and admins never see it.
+- Every family gets it once a term they were part of has finished: the parent's account must be older than the last day of the most recent finished term. A family accepted in the holidays waits until their first term is over. An account with no creation date counts as older. Tutors and admins never see it.
 - The card stays until the parent taps one of the buttons, then never returns, on any phone. The answer is saved on the parent's own user record (`googleReviewCard`: when it was first shown, "tapped" or "dismissed", and when), not on the phone.
 - The wording is the same for every family and offers nothing in return. Google's rules do not allow asking only happy customers or rewarding a review.
 - PostHog gets three new events: `google_review_card_shown` (once per family, the first time), `google_review_card_tapped` and `google_review_card_dismissed`. None carries personal details.

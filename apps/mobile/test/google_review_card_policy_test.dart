@@ -3,14 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tenacity/src/helpers/google_review_card_policy.dart';
 import 'package:tenacity/src/services/google_review_service.dart';
 
-/// Term 4 begins Monday 12 October 2026.
-final _termStart = DateTime(2026, 10, 12);
+/// Term 3 ended Friday 25 September 2026: the most recent finished term.
+final _lastTermEnd = DateTime(2026, 9, 25);
 
 GoogleReviewCardInput _input({
   bool isParent = true,
   DateTime? accountCreatedAt,
   bool withoutCreationDate = false,
-  bool withoutTerm = false,
+  bool noFinishedTerm = false,
   GoogleReviewOutcome? outcome,
 }) {
   return GoogleReviewCardInput(
@@ -18,42 +18,52 @@ GoogleReviewCardInput _input({
     // Joined in Term 3 unless a test says otherwise.
     accountCreatedAt:
         withoutCreationDate ? null : accountCreatedAt ?? DateTime(2026, 8, 3),
-    activeTermStart: withoutTerm ? null : _termStart,
+    lastFinishedTermEnd: noFinishedTerm ? null : _lastTermEnd,
     outcome: outcome,
   );
 }
 
 void main() {
   group('evaluateGoogleReviewCard', () {
-    test('shows to a family who joined before this term', () {
+    test('shows to a family who joined during a term that has finished', () {
       expect(
         evaluateGoogleReviewCard(_input()),
         GoogleReviewCardDecision.show,
       );
     });
 
-    test('shows to a family who joined the day before the term began', () {
+    test('shows to a family who joined the day before that term ended', () {
       expect(
         evaluateGoogleReviewCard(
-          _input(accountCreatedAt: DateTime(2026, 10, 11, 23, 59)),
+          _input(accountCreatedAt: DateTime(2026, 9, 24, 23, 59)),
         ),
         GoogleReviewCardDecision.show,
       );
     });
 
-    test('hides from a family who joined during this term', () {
+    test('hides from a family who joined during the term now running', () {
       expect(
         evaluateGoogleReviewCard(
           _input(accountCreatedAt: DateTime(2026, 11, 2, 9)),
         ),
-        GoogleReviewCardDecision.joinedThisTerm,
+        GoogleReviewCardDecision.joinedSinceLastTerm,
       );
     });
 
-    test('hides from a family who joined on the first day of this term', () {
+    test('hides from a family accepted in the holidays, before a lesson', () {
+      // After Term 3 ended, before Term 4 began on 12 October.
       expect(
-        evaluateGoogleReviewCard(_input(accountCreatedAt: _termStart)),
-        GoogleReviewCardDecision.joinedThisTerm,
+        evaluateGoogleReviewCard(
+          _input(accountCreatedAt: DateTime(2026, 10, 1)),
+        ),
+        GoogleReviewCardDecision.joinedSinceLastTerm,
+      );
+    });
+
+    test('hides from a family who joined at the moment the term ended', () {
+      expect(
+        evaluateGoogleReviewCard(_input(accountCreatedAt: _lastTermEnd)),
+        GoogleReviewCardDecision.joinedSinceLastTerm,
       );
     });
 
@@ -80,10 +90,10 @@ void main() {
       );
     });
 
-    test('hides when no term is running', () {
+    test('hides when no term has finished yet', () {
       expect(
-        evaluateGoogleReviewCard(_input(withoutTerm: true)),
-        GoogleReviewCardDecision.noActiveTerm,
+        evaluateGoogleReviewCard(_input(noFinishedTerm: true)),
+        GoogleReviewCardDecision.noFinishedTerm,
       );
     });
 
@@ -94,10 +104,10 @@ void main() {
       );
     });
 
-    test('an answer outlasts the term: still hidden with no term running', () {
+    test('an answer is checked first: still hidden with no finished term', () {
       expect(
         evaluateGoogleReviewCard(
-          _input(withoutTerm: true, outcome: GoogleReviewOutcome.dismissed),
+          _input(noFinishedTerm: true, outcome: GoogleReviewOutcome.dismissed),
         ),
         GoogleReviewCardDecision.alreadyDismissed,
       );
@@ -167,6 +177,19 @@ void main() {
       });
 
       expect(record.outcome, GoogleReviewOutcome.dismissed);
+    });
+
+    test('carries the last finished term alongside the document', () {
+      final record = GoogleReviewCardRecord.fromUserData(
+        {'role': 'parent'},
+        lastFinishedTermEnd: _lastTermEnd,
+      );
+
+      expect(record.lastFinishedTermEnd, _lastTermEnd);
+      expect(
+        record,
+        isNot(GoogleReviewCardRecord.fromUserData({'role': 'parent'})),
+      );
     });
 
     test('a missing document reads as never shown', () {
