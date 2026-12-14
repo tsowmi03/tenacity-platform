@@ -190,6 +190,43 @@ describe("printSize in the question layout", () => {
   });
 });
 
+// RES-164. The page check's resize must survive the rebuild's validation:
+// a drawn diagram was rejected for carrying printSize, and left out.
+describe("printSize on drawn diagrams", () => {
+  const { validateDiagram } = require("../../src/resources/builder/validation");
+  const { fixtureDiagramEntries } = require("../../src/resources/diagramRegistry");
+  const fixtures = fixtureDiagramEntries().filter((entry) => {
+    try { validateDiagram(structuredClone(entry.fixture), "diagram"); return true; } catch { return false; }
+  });
+
+  it("is accepted on every diagram type", () => {
+    assert.ok(fixtures.length > 20, `only ${fixtures.length} fixtures validate`);
+    assert.ok(fixtures.some((entry) => entry.type === "coordinate-plane"));
+    for (const entry of fixtures) {
+      for (const printSize of ["smaller", "larger"]) {
+        assert.doesNotThrow(() => validateDiagram({ ...structuredClone(entry.fixture), printSize }, "diagram"), `${entry.type} ${printSize}`);
+      }
+    }
+  });
+
+  it("still rejects another size and an unknown field", () => {
+    const { fixture } = fixtures.find((entry) => entry.type === "coordinate-plane");
+    assert.throws(() => validateDiagram({ ...structuredClone(fixture), printSize: "huge" }, "diagram"), /printSize must be one of/);
+    assert.throws(() => validateDiagram({ ...structuredClone(fixture), printScale: 2 }, "diagram"), /printScale is not supported/);
+  });
+
+  it("prints a resized drawn diagram at the new size", async () => {
+    const { fixture } = fixtures.find((entry) => entry.type === "coordinate-plane");
+    const block = (printSize) => layoutDiagramBlock({
+      lead: [], follow: lineItems([], 400), context: { label: "Q1" }, alignBefore: 0,
+      diagram: { ...structuredClone(fixture), ...(printSize ? { printSize } : {}) },
+    });
+    const [normal] = await imageWidths(await block(null));
+    const [smaller] = await imageWidths(await block("smaller"));
+    assert.ok(smaller < normal * 0.75, `${smaller} vs ${normal}`);
+  });
+});
+
 describe("runVisualCheck", () => {
   const job = { jobId: "job-1", subject: "maths", year: 8, resourceType: "worksheet" };
   const built = () => ({ buffer: Buffer.from("PK first"), warnings: [], resource: paper() });

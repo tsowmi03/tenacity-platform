@@ -1892,9 +1892,13 @@ GENERATORS["parallel-lines"] = (spec) => {
   // down) is the below-right angle; above-left equals it, and below-left and
   // above-right are 180 - t. Without a number, the old slope (about 60°).
   const markedSpec = Array.isArray(spec.marked) ? spec.marked : [];
-  const numbered = markedSpec
-    .map((a) => ({ position: a?.position, value: Number(String(a?.label ?? "").match(/^\s*(\d+(?:\.\d+)?)\s*(?:°|degrees?)?\s*$/i)?.[1]) }))
-    .find((a) => a.value > 0 && a.value < 180);
+  const degreesOf = (label) => Number(String(label ?? "").match(/^\s*(\d+(?:\.\d+)?)\s*(?:°|degrees?)?\s*$/i)?.[1]);
+  // RES-166: a corner split by a ray is as large as its two parts together.
+  const raySpec = (Array.isArray(spec.rays) ? spec.rays : []).filter((ray) => ray && typeof ray === "object");
+  const numbered = [
+    ...markedSpec.map((a) => ({ position: a?.position, value: degreesOf(a?.label) })),
+    ...raySpec.map((ray) => ({ position: ray.position, value: degreesOf(ray.lineSideLabel) + degreesOf(ray.transversalSideLabel) })),
+  ].find((a) => a.value > 0 && a.value < 180);
   const defaultT = Math.atan2(bottom - top, w * 0.4) * 180 / Math.PI;
   const wantT = numbered
     ? (["below-right", "above-left"].includes(numbered.position) ? numbered.value : 180 - numbered.value)
@@ -1941,13 +1945,13 @@ GENERATORS["parallel-lines"] = (spec) => {
   ];
   const placedLabelObstacles = [];
 
-  const placeAngleLabel = (cx, cy, label, midDeg = transAng * 90 / Math.PI) => {
+  const placeAngleLabel = (cx, cy, label, midDeg = transAng * 90 / Math.PI, radius = arcR) => {
     const displayLabel = formatAngleLabelForDisplay(label);
     const candidates = angleLabelCandidates(
       cx,
       cy,
       midDeg,
-      arcR,
+      radius,
       { svgDegrees: true }
     );
     const placed = chooseTextCandidate(displayLabel, candidates, [
@@ -1970,13 +1974,59 @@ GENERATORS["parallel-lines"] = (spec) => {
     "above-left": [180, 180 + t],
     "above-right": [180 + t, 360],
   };
+  // RES-166: a ray from a crossing into one corner, splitting its angle. The
+  // part beside the parallel line and the part beside the transversal are
+  // drawn at their sizes when both are numbers, else the ray halves the corner.
+  // Drawn before any label is placed, so labels keep clear of it.
+  const LINE_EDGE = { "below-right": 0, "below-left": 1, "above-left": 0, "above-right": 1 };
+  const splitCorners = new Set();
+  const usedCrossings = new Set();
+  const rayLabels = [];
+  for (const ray of raySpec) {
+    const sector = SECTORS[ray.position];
+    const lineKey = ray.line === "line2" ? "line2" : "line1";
+    if (!sector || usedCrossings.has(lineKey)) continue;
+    usedCrossings.add(lineKey);
+    splitCorners.add(`${lineKey}:${ray.position}`);
+    const [cx, cy] = lineKey === "line2" ? [ix2, y2] : [ix1, y1];
+    const size = sector[1] - sector[0];
+    const beside = degreesOf(ray.lineSideLabel), far = degreesOf(ray.transversalSideLabel);
+    const share = beside > 0 && far > 0 ? beside / (beside + far)
+      : beside > 0 ? beside / size
+        : far > 0 ? 1 - far / size
+          : 0.5;
+    const part = Math.min(0.8, Math.max(0.2, share)) * size;
+    const lineEdge = sector[LINE_EDGE[ray.position]];
+    const rayDeg = LINE_EDGE[ray.position] === 0 ? lineEdge + part : lineEdge - part;
+    const rayRad = rayDeg * Math.PI / 180;
+    const ux = Math.cos(rayRad), uy = Math.sin(rayRad);
+    // Stops short of the other parallel line, and inside the drawing.
+    const towardsOther = lineKey === "line1" ? uy > 0 : uy < 0;
+    const reachY = towardsOther ? (y2 - y1) * 0.72 : (uy < 0 ? cy - top : bottom - cy);
+    const reachX = ux > 0 ? rx - 10 - cx : cx - lx - 10;
+    const length = Math.max(60, Math.min(190, Math.abs(uy) > 0.01 ? reachY / Math.abs(uy) : Infinity, Math.abs(ux) > 0.01 ? reachX / Math.abs(ux) : Infinity));
+    const ex = cx + ux * length, ey = cy + uy * length;
+    svg += line(cx, cy, ex, ey, { width: 2 });
+    lineObstacles.push({ type: "segment", segment: layoutSegment(cx, cy, ex, ey) });
+    const besideArc = [Math.min(lineEdge, rayDeg), Math.max(lineEdge, rayDeg)];
+    const farEdge = sector[1 - LINE_EDGE[ray.position]];
+    const farArc = [Math.min(farEdge, rayDeg), Math.max(farEdge, rayDeg)];
+    // Two radii, so the parts read as two angles and not one arc.
+    for (const [label, arc, radius] of [[ray.lineSideLabel, besideArc, arcR], [ray.transversalSideLabel, farArc, arcR + 10]]) {
+      if (!String(label ?? "").trim()) continue;
+      svg += arcOpen(cx, cy, radius, arc[0], arc[1], { color: S.angle, width: 1.6 });
+      rayLabels.push([cx, cy, label, (arc[0] + arc[1]) / 2, radius]);
+    }
+  }
+  for (const args of rayLabels) svg += placeAngleLabel(...args);
+
   const marked = Array.isArray(spec.marked) ? spec.marked : [
     ...(angles.top ? [{ line: "line1", position: "below-right", label: angles.top }] : []),
     ...(angles.bottom ? [{ line: "line2", position: "below-right", label: angles.bottom }] : []),
   ];
   for (const angle of marked) {
     const sector = SECTORS[angle?.position];
-    if (!sector) continue;
+    if (!sector || splitCorners.has(`${angle.line === "line2" ? "line2" : "line1"}:${angle.position}`)) continue;
     const [cx, cy] = angle.line === "line2" ? [ix2, y2] : [ix1, y1];
     svg += arcOpen(cx, cy, arcR, sector[0], sector[1], { color: S.angle, width: 1.6 });
     svg += placeAngleLabel(cx, cy, angle.label, (sector[0] + sector[1]) / 2);

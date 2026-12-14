@@ -94,3 +94,47 @@ describe("parallel-lines angles are drawn to size (RES-115)", () => {
     assert.ok(Math.abs(sweep([{ line: "line1", position: "below-right", label: "15 degrees" }]) - 40) < 1);
   });
 });
+
+// RES-166. A question whose angle is split by one more ray had no diagram that
+// could show it: every redraw joined the parts into one label and was refused.
+describe("parallel-lines splitting rays (RES-166)", () => {
+  const ray = { line: "line1", position: "below-right", lineSideLabel: "35 degrees", transversalSideLabel: "73 degrees" };
+  const d = (extra) => ({ type: "parallel-lines", marked: [{ line: "line2", position: "above-left", label: "x" }], rays: [ray], labels: lines, ...extra });
+
+  it("accepts one ray at a crossing, with a label on at least one part", () => {
+    assert.doesNotThrow(() => validateDiagram(d(), "d"));
+    assert.doesNotThrow(() => validateDiagram(d({ rays: [] }), "d"));
+    assert.doesNotThrow(() => validateDiagram(d({ rays: [{ ...ray, transversalSideLabel: "" }, { ...ray, line: "line2", position: "below-left" }] }), "d"));
+    assert.throws(() => validateDiagram(d({ rays: [{ ...ray, lineSideLabel: "", transversalSideLabel: "" }] }), "d"), /needs a label/);
+    assert.throws(() => validateDiagram(d({ rays: [ray, { ...ray, position: "above-left" }] }), "d"), /second ray at the same crossing/);
+    assert.throws(() => validateDiagram(d({ rays: [{ ...ray, position: "middle" }] }), "d"), /position/);
+    assert.throws(() => validateDiagram(d({ rays: [{ ...ray, length: 3 }] }), "d"), /length is not supported/);
+  });
+
+  it("refuses a whole-angle mark in the corner the ray splits, and a label that says where it is", () => {
+    assert.throws(() => validateDiagram(d({ marked: [{ line: "line1", position: "below-right", label: "108 degrees" }] }), "d"), /a ray splits/);
+    assert.throws(() => validateDiagram(d({ rays: [{ ...ray, lineSideLabel: "35 degrees below l" }] }), "d"), /value or name only/);
+  });
+
+  it("draws the ray, both parts at their sizes and the corner at their sum", () => {
+    const svg = String(renderDiagramSvgForTest(d()).svg || renderDiagramSvgForTest(d()));
+    const plain = String(renderDiagramSvgForTest(d({ rays: [] })).svg || renderDiagramSvgForTest(d({ rays: [] })));
+    assert.equal((svg.match(/<line /g) || []).length, (plain.match(/<line /g) || []).length + 1);
+    assert.match(svg, />35°<\/text>/);
+    assert.match(svg, />73°<\/text>/);
+    // Two arcs for the split corner and one for x, each of the two a different radius.
+    const radii = [...svg.matchAll(/ A (\d+(?:\.\d+)?) /g)].map((m) => Number(m[1]));
+    assert.equal(radii.length, 3);
+    assert.equal(new Set(radii).size, 2);
+    // The ray leaves the upper crossing 35 degrees below the parallel line.
+    const slopes = [...svg.matchAll(/<line x1="([\d.]+)" y1="([\d.]+)" x2="([\d.]+)" y2="([\d.]+)"/g)]
+      .map((m) => m.slice(1).map(Number)).map(([x1, y1, x2, y2]) => Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI);
+    assert.ok(slopes.some((deg) => Math.abs(deg - 35) < 0.5), slopes.join(", "));
+    assert.ok(slopes.some((deg) => Math.abs(Math.abs(deg) - 108) < 0.5 || Math.abs(Math.abs(deg) - 72) < 0.5), slopes.join(", "));
+  });
+
+  it("offers rays in the schema and explains them in the prompt", () => {
+    assert.match(JSON.stringify(buildDiagramSchema("parallel-lines")), /"rays".*"lineSideLabel".*"transversalSideLabel"/);
+    assert.match(getDiagramDefinition("parallel-lines").promptNote, /splits a corner's angle in two/);
+  });
+});

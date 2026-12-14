@@ -600,8 +600,29 @@ function validateVennDiagram(value, path) {
 const PARALLEL_LINE_POSITIONS = ["above-left", "above-right", "below-left", "below-right"];
 
 function validateParallelLinesDiagram(value, path) {
-  assertAllowedFields(value, path, ["type", "angles", "marked", "labels"], { forbidLayoutFields: true });
+  assertAllowedFields(value, path, ["type", "angles", "marked", "rays", "labels"], { forbidLayoutFields: true });
   validateTextRecord(value.angles || {}, `${path}.angles`, ["top", "bottom"]);
+  // RES-166. A ray from a crossing into one corner splits that corner's angle
+  // in two. The corner is then labelled by its two parts, not as one angle.
+  const split = new Set();
+  if (value.rays !== undefined && value.rays !== null) {
+    const rays = assertArray(value.rays, `${path}.rays`);
+    if (rays.length > 2) fail(`${path}.rays can hold at most one ray at each crossing`);
+    const crossings = new Set();
+    rays.forEach((ray, index) => {
+      const at = `${path}.rays[${index}]`;
+      assertObject(ray, at);
+      assertAllowedFields(ray, at, ["line", "position", "lineSideLabel", "transversalSideLabel"]);
+      const line = optionalEnum(ray.line, `${at}.line`, ["line1", "line2"]);
+      const position = optionalEnum(ray.position, `${at}.position`, PARALLEL_LINE_POSITIONS);
+      if (!line || !position) fail(`${at} needs a line and a position`);
+      const parts = [optionalTextField(ray.lineSideLabel, `${at}.lineSideLabel`), optionalTextField(ray.transversalSideLabel, `${at}.transversalSideLabel`)];
+      if (!parts.some((part) => part.trim())) fail(`${at} needs a label for at least one of the two angles the ray makes`);
+      if (crossings.has(line)) fail(`${at} is a second ray at the same crossing`);
+      crossings.add(line);
+      split.add(`${line}:${position}`);
+    });
+  }
   if (value.marked !== undefined && value.marked !== null) {
     const marked = assertArray(value.marked, `${path}.marked`);
     if (marked.length > 8) fail(`${path}.marked can mark at most the 8 angles at the two crossings`);
@@ -615,6 +636,7 @@ function validateParallelLinesDiagram(value, path) {
       if (!line || !position) fail(`${at} needs a line and a position`);
       assertText(angle.label, `${at}.label`);
       if (seen.has(`${line}:${position}`)) fail(`${at} marks the same angle twice`);
+      if (split.has(`${line}:${position}`)) fail(`${at} marks an angle that a ray splits; label its two parts on the ray instead`);
       seen.add(`${line}:${position}`);
     });
   }
@@ -1280,6 +1302,8 @@ function validateDiagramLabels(value, path) {
   Object.entries(value).forEach(([k, v]) => visit(v, `${path}.${k}`, k, LABEL_FIELD.test(k) || ANGLE_VALUE_FIELDS.has(k)));
 }
 
+const DIAGRAM_PRINT_SIZES = ["smaller", "larger"];
+
 function validateDiagram(value, path) {
   if (value === null || value === undefined) return;
   assertObject(value, path);
@@ -1297,8 +1321,12 @@ function validateDiagram(value, path) {
   }
   const validator = DIAGRAM_SPEC_VALIDATORS[type];
   if (!validator) fail(`${path}.type ${type} does not have a schema validator`);
-  validator(value, path);
-  if (LABEL_RULE_FAMILIES.has(definition.family)) validateDiagramLabels(value, path);
+  // RES-164. printSize is the page check's note to the layout (visualCheck.js
+  // setPrintSize), not part of what is drawn, so no type's own rules know it.
+  const { printSize, ...spec } = value;
+  optionalEnum(printSize, `${path}.printSize`, DIAGRAM_PRINT_SIZES);
+  validator(spec, path);
+  if (LABEL_RULE_FAMILIES.has(definition.family)) validateDiagramLabels(spec, path);
 }
 
 function validateDiagramRequirement(value, path) {
