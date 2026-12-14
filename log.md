@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-14 | [Money shows whether Xero is really connected (AWP-38)](#2026-12-14--money-shows-whether-xero-is-really-connected-awp-38) |
 | 2026-12-14 | [A failed security check on registration no longer leaves a parent stuck (WEB-6)](#2026-12-14--a-failed-security-check-on-registration-no-longer-leaves-a-parent-stuck-web-6) |
 | 2026-12-13 | [Admins edit a class and its students from the Classes page (AWP-40)](#2026-12-13--admins-edit-a-class-and-its-students-from-the-classes-page-awp-40) |
 | 2026-12-11 | [Opus and Sol write booklets about equally well; Sol stays the default (RES-163)](#2026-12-11--opus-and-sol-write-booklets-about-equally-well-sol-stays-the-default-res-163) |
@@ -319,6 +320,17 @@ omitted, and open follow-ups are tracked at the bottom.
 
 ---
 
+## 2026-12-14 — Money shows whether Xero is really connected (AWP-38)
+
+**What changed**
+- The top of Money → Xero used to say "Xero is connected" whatever the truth. It now asks a new admin-only Cloud Function, `adminXeroStatus`, which reads the stored Xero connection and returns only dates, never a token. Nothing is sent to Xero.
+- It shows one of four things: connected, with the day it was last used; disconnects soon, from 14 days before Xero's 60-day limit; disconnected, once 60 days pass unused; or not connected, when no connection is stored. If the check itself fails, it says so instead of claiming either way.
+- When Xero is not connected, the banner offers Connect or Reconnect Xero (Xero's sign-in opens in a new tab) and a Check again button, and Send to Xero is switched off.
+- `adminXeroStatus` is added to the managed Functions policy.
+
+**Why:** The banner was hardcoded. It claimed Xero was connected on staging, which has no Xero, and would have done the same in production if the connection lapsed.
+
+**Status:** Built and tested on 5 December, then left on a branch. Brought onto current main on 14 December. Goes live when the pull request merges and `adminXeroStatus` deploys.
 ## 2026-12-14 — A failed security check on registration no longer leaves a parent stuck (WEB-6)
 
 **What changed**
