@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-14 | [A failed security check on registration no longer leaves a parent stuck (WEB-6)](#2026-12-14--a-failed-security-check-on-registration-no-longer-leaves-a-parent-stuck-web-6) |
 | 2026-12-13 | [Admins edit a class and its students from the Classes page (AWP-40)](#2026-12-13--admins-edit-a-class-and-its-students-from-the-classes-page-awp-40) |
 | 2026-12-11 | [Opus and Sol write booklets about equally well; Sol stays the default (RES-163)](#2026-12-11--opus-and-sol-write-booklets-about-equally-well-sol-stays-the-default-res-163) |
 | 2026-12-11 | [One command shows where a resource job went wrong (RES-162)](#2026-12-11--one-command-shows-where-a-resource-job-went-wrong-res-162) |
@@ -315,6 +316,21 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-14 — A failed security check on registration no longer leaves a parent stuck (WEB-6)
+
+**What changed**
+- When the Cloudflare check on the last step of `/register` fails, a panel appears under it: the check didn't go through, everything entered is still here, a Try again button, and the phone number and email. Try again runs the check again without reloading the page.
+- The same panel appears when Cloudflare's script never loads, which a content blocker can cause. It used to show nothing at all. Try again asks for the script again.
+- When the server turns a check down, the parent sees the panel in place of a bare "Failed to submit enrolment" alert.
+- Each failure is recorded in PostHog with its reason (`error_code` on `registration_turnstile_result`): Cloudflare's own code, `script_not_loaded` or `server_rejected`. A press of Try again is recorded as `registration_turnstile_retried`. The server logs Cloudflare's reason when it rejects a check, with nothing the visitor typed.
+- A parent whose check passes sees no change.
+
+**Why:** A parent on iPhone Safari kept getting "Verification failed" and could not submit. Refreshing did not help, and the form gave no other way forward.
+
+**Status:** Built and tested, not deployed. Checked in a browser with a stand-in for the Cloudflare widget: a failing check, a blocked script and a server rejection. Not checked against real Cloudflare or on an iPhone. Goes live when the pull request merges; the website deploys on merge.
 
 ---
 
