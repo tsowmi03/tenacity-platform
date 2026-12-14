@@ -12,6 +12,7 @@ Future<_Calls> _pumpCard(
   WidgetTester tester, {
   Size size = const Size(402, 874),
   double textScale = 1.0,
+  double spaceAbove = 0,
 }) async {
   final calls = _Calls();
 
@@ -29,10 +30,17 @@ Future<_Calls> _pumpCard(
       home: Scaffold(
         body: SingleChildScrollView(
           padding: const EdgeInsets.all(22),
-          child: GoogleReviewCard(
-            onOpen: () => calls.opened++,
-            onDismiss: () => calls.dismissed++,
-            onShown: () => calls.shown++,
+          child: Column(
+            children: [
+              SizedBox(height: spaceAbove),
+              GoogleReviewCard(
+                onOpen: () => calls.opened++,
+                onDismiss: () => calls.dismissed++,
+                onShown: () => calls.shown++,
+              ),
+              // Room to scroll the card to the top of the screen.
+              if (spaceAbove > 0) SizedBox(height: size.height),
+            ],
           ),
         ),
       ),
@@ -84,6 +92,29 @@ void main() {
     tester.element(find.byType(GoogleReviewCard)).markNeedsBuild();
     await tester.pump();
 
+    expect(calls.shown, 1);
+  });
+
+  testWidgets('a card built below the screen is not shown until scrolled to',
+      (tester) async {
+    // Built, as a scrolling list builds what lies just past the screen, but
+    // two screens down.
+    final calls = await _pumpCard(tester, spaceAbove: 1800);
+    expect(find.byType(GoogleReviewCard), findsOneWidget);
+    expect(calls.shown, 0);
+
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls.shown, 0);
+
+    await tester.ensureVisible(find.byType(GoogleReviewCard));
+    await tester.pump();
+    expect(calls.shown, 1);
+
+    // Scrolling away and back does not count it again.
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, 600));
+    await tester.pump();
+    await tester.ensureVisible(find.byType(GoogleReviewCard));
+    await tester.pump();
     expect(calls.shown, 1);
   });
 

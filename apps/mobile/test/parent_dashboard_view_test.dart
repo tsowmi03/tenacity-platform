@@ -179,6 +179,9 @@ void main() {
       );
       await tester.pump();
       expect(find.text('Review Tenacity on Google'), findsOneWidget);
+      // Counted as shown once the whole card is in view.
+      await tester.ensureVisible(find.byKey(const Key('google-review-card')));
+      await tester.pump();
       expect(taps.googleReviewShown, 1);
 
       await tester.ensureVisible(open);

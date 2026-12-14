@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:tenacity/src/ui/theme/design_tokens.dart';
 
 /// The Google review card on the parent dashboard (MOB-72). Presentation
@@ -25,7 +28,9 @@ class GoogleReviewCard extends StatefulWidget {
   /// Closes the card for good.
   final VoidCallback onDismiss;
 
-  /// Called once, after the first frame the card is on screen.
+  /// Called once, the first time at least half the card is inside the
+  /// visible part of the page. Being built is not enough: a scrolling list
+  /// builds what lies just below the screen before anyone scrolls to it.
   final VoidCallback? onShown;
 
   const GoogleReviewCard({
@@ -40,18 +45,63 @@ class GoogleReviewCard extends StatefulWidget {
 }
 
 class _GoogleReviewCardState extends State<GoogleReviewCard> {
+  /// The page the card scrolls in, or null when it is not in one.
+  ScrollPosition? _position;
+  bool _reported = false;
+
   @override
-  void initState() {
-    super.initState();
-    // After the frame, because the listener notifies a controller, and
-    // notifying one while the dashboard is still building throws.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onShown?.call();
-    });
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position == _position) return;
+    _position?.removeListener(_reportIfOnScreen);
+    _position = position;
+    if (!_reported) position?.addListener(_reportIfOnScreen);
+  }
+
+  @override
+  void dispose() {
+    _position?.removeListener(_reportIfOnScreen);
+    super.dispose();
+  }
+
+  void _reportIfOnScreen() {
+    if (_reported || !mounted || !_isOnScreen()) return;
+    _reported = true;
+    _position?.removeListener(_reportIfOnScreen);
+    widget.onShown?.call();
+  }
+
+  /// Whether at least half the card is inside the visible part of the page.
+  bool _isOnScreen() {
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+
+    final position = _position;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    // Not in a scrolling page: built means on screen.
+    if (position == null || viewport == null) return true;
+    if (!position.hasPixels || !position.hasViewportDimension) return false;
+
+    // Where the card sits in the page's scroll, against the stretch of it
+    // now on screen.
+    final top = viewport.getOffsetToReveal(box, 0).offset;
+    final bottom = top + box.size.height;
+    final visibleTop = position.pixels;
+    final visibleBottom = visibleTop + position.viewportDimension;
+    final visible = math.min(bottom, visibleBottom) - math.max(top, visibleTop);
+    return visible >= box.size.height / 2;
   }
 
   @override
   Widget build(BuildContext context) {
+    // Checked after each frame the card is built in, as well as on every
+    // scroll: content above can load or go and bring the card into view
+    // without a scroll. After the frame, because the page is laid out by
+    // then, and the listener must not run while the dashboard is building.
+    if (!_reported) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reportIfOnScreen());
+    }
     return Material(
       key: const Key('google-review-card'),
       color: AppColors.blue50,
