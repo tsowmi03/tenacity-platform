@@ -17,6 +17,10 @@ const { createHash } = require("crypto");
  * Every event is attributed to the family's parent UID, the same distinct ID
  * the app identifies with (MOB-59), so it joins the parent's app usage.
  *
+ * TP-42 added the day-to-day events in `operationsEvents.js`, and two more
+ * read off the audit log here: `invoice_voided` and `weekly_update_sent` (the
+ * one event that belongs to the admin who sent it, not to a family).
+ *
  * Everything here is pure. The live triggers (`triggers.js`) and the backfill
  * script (`scripts/backfillPostHog.js`) both build events through these
  * functions, and both give an event the same UUID, so running the backfill
@@ -32,6 +36,19 @@ const EVENTS = Object.freeze({
   SWAP_PROCESSED: "swap_processed",
   PAYMENT_RECEIVED: "payment_received",
   PAYMENT_FAILED: "payment_failed",
+  // TP-42. Built in operationsEvents.js, except the two read off the audit log.
+  ATTENDANCE_MARKED: "attendance_marked",
+  SESSION_CANCELLED: "session_cancelled",
+  WAITLIST_SPOT_OFFERED: "waitlist_spot_offered",
+  WAITLIST_SPOT_TAKEN: "waitlist_spot_taken",
+  WAITLIST_OFFER_EXPIRED: "waitlist_offer_expired",
+  BOOKING_BLOCKED: "booking_blocked",
+  NOTIFICATION_SENT: "notification_sent",
+  INVOICE_CREATED: "invoice_created",
+  INVOICE_SENT: "invoice_sent",
+  INVOICE_OVERDUE: "invoice_overdue",
+  INVOICE_VOIDED: "invoice_voided",
+  WEEKLY_UPDATE_SENT: "weekly_update_sent",
 });
 
 /** Roles that get a PostHog person profile. Students live elsewhere. */
@@ -124,6 +141,11 @@ function classCount(value) {
   return Array.isArray(value) ? value.length : 0;
 }
 
+/** A whole number that was recorded, or null when it wasn't. */
+function count(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
 /**
  * An accepted intake as `enrolment_created`.
  *
@@ -160,7 +182,9 @@ function enrolmentCreatedFromIntake({ enrolmentId, enrolment, parentId, studentI
  *
  * Returns `{ event, studentId, parentId, ... }`. `parentId` is set when the
  * entry names the family itself (a parent acting, or `student.unenrol`, which
- * records it); otherwise the caller looks it up from the student. Returns null
+ * records it); otherwise the caller looks it up from the student. An event
+ * that belongs to nobody's family (a weekly update going out) carries the
+ * `distinctId` to use instead. Returns null
  * for audit actions that aren't business events, and for `enrolment.accept`,
  * which needs the enrolment doc (see `enrolmentCreatedFromIntake`).
  */
@@ -230,6 +254,49 @@ function eventFromAuditEntry(entry, logId) {
           to_class_id: trimmed(payload.newClassId) || trimmed(entry.targetId),
           to_class_name: trimmed(payload.newClassName) || trimmed(entry.targetName),
           student_id: trimmed(payload.studentId),
+          by_role: byRole,
+        },
+      };
+    case "invoice.delete": {
+      // The platform has no "void": an invoice that should not stand is
+      // deleted. The server records what it was in `before`; the app records
+      // a summary, which also holds the parent's name and is not passed on.
+      const was = entry.before || {};
+      const amountDue = was.amountDue ?? payload.amountDue;
+      return {
+        ...base,
+        event: EVENTS.INVOICE_VOIDED,
+        studentId: null,
+        parentId: trimmed(was.parentId) || trimmed(payload.parentId),
+        properties: {
+          invoice_id: trimmed(entry.targetId),
+          invoice_number: was.invoiceNumber ?? null,
+          amount: amountDue == null ? null : amount(amountDue),
+          currency: "aud",
+          status_before: trimmed(was.status) || trimmed(payload.status),
+          student_count: classCount(was.studentIds),
+          had_xero_invoice: Boolean(trimmed(was.xeroInvoiceId)),
+          by_role: byRole,
+        },
+      };
+    }
+    case "parentEmailBlast.send":
+      // One event for the whole send, not one per family: who received it is
+      // not on the audit entry. The subject line is free text and stays out.
+      return {
+        ...base,
+        event: EVENTS.WEEKLY_UPDATE_SENT,
+        studentId: null,
+        parentId: null,
+        distinctId: trimmed(entry.actorUid),
+        properties: {
+          blast_id: trimmed(entry.targetId),
+          recipient_count: count(payload.recipientCount),
+          success_count: count(payload.successCount),
+          failure_count: count(payload.failureCount),
+          opted_out_count: count(payload.optedOutCount),
+          announcement_count: classCount(payload.announcementIds),
+          block_count: count(payload.blockCount),
           by_role: byRole,
         },
       };
@@ -336,6 +403,8 @@ function paymentFromPaymentLog({ paymentIntentId, before, after }) {
 
 module.exports = {
   EVENTS,
+  amount,
+  count,
   eventUuid,
   personPropertiesForUser,
   personPropertiesChanged,
@@ -344,4 +413,5 @@ module.exports = {
   paymentFromInvoice,
   paymentFromPaymentLog,
   toDate,
+  trimmed,
 };

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:tenacity/src/services/analytics_service.dart';
 import 'package:tenacity/src/services/chat_outbox.dart';
 
 /// MOB-36: a send used to live in widget state, so leaving the thread lost the
@@ -60,6 +62,110 @@ void main() {
       await outbox.discard('m');
       expect(outbox.visibleFor('c'), isEmpty);
       expect(outbox.inboxEntries, isEmpty);
+      outbox.dispose();
+    });
+  });
+
+  // TP-42: `chat_message_sent` was captured in a controller method nothing
+  // called once sends moved to this queue, so PostHog never received one.
+  group('analytics', () {
+    const channel = MethodChannel('posthog_flutter');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late List<Map<String, Object?>> captured;
+
+    Object? outcomeOf(Map<String, Object?> call) =>
+        (call['properties'] as Map)['outcome'];
+
+    setUp(() {
+      captured = [];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'capture') {
+          captured.add(Map<String, Object?>.from(call.arguments as Map));
+        }
+        return null;
+      });
+      Analytics.enableForTest();
+    });
+
+    tearDown(() {
+      Analytics.resetForTest();
+      messenger.setMockMethodCallHandler(channel, null);
+    });
+
+    test('a delivered message is reported once, without its text', () async {
+      final outbox = _outbox(send: (_) async {});
+
+      await outbox.enqueueMessage(
+          id: 'm-1', chatId: 'c-1', senderId: 'me', text: 'See you Thursday');
+      await pumpEventQueue();
+
+      expect(captured.single['eventName'], 'chat_message_sent');
+      expect(
+        captured.single['properties'],
+        {'outcome': 'sent', 'message_type': 'text'},
+      );
+      outbox.dispose();
+    });
+
+    test('a message that keeps failing is reported as failed only once',
+        () async {
+      final outbox = _outbox(
+        send: (_) async => throw StateError('no route'),
+        backoff: (_) => const Duration(hours: 1),
+      );
+
+      await outbox.enqueueMessage(
+          id: 'm-1', chatId: 'c-1', senderId: 'me', text: 'Hello');
+      await pumpEventQueue();
+      // Coming back online retries straight away, without the user asking.
+      outbox.setOnline(false);
+      outbox.setOnline(true);
+      await pumpEventQueue();
+
+      expect(outbox.entries.single.attempts, 2);
+      expect(captured.single['eventName'], 'chat_message_sent');
+      expect(
+        captured.single['properties'],
+        {'outcome': 'failed', 'message_type': 'text'},
+      );
+      outbox.dispose();
+    });
+
+    test('a message that fails and then goes through reports both', () async {
+      var shouldFail = true;
+      final outbox = _outbox(
+        send: (_) async {
+          if (shouldFail) throw StateError('nope');
+        },
+        backoff: (_) => const Duration(hours: 1),
+      );
+
+      await outbox.enqueueMessage(
+          id: 'm-1', chatId: 'c-1', senderId: 'me', text: 'Hello');
+      await pumpEventQueue();
+      shouldFail = false;
+      outbox.setOnline(false);
+      outbox.setOnline(true);
+      await pumpEventQueue();
+
+      expect(captured.map(outcomeOf), ['failed', 'sent']);
+      outbox.dispose();
+    });
+
+    test('a PostHog failure does not stop the message being sent', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        throw PlatformException(code: 'posthog-down');
+      });
+      final sent = <String>[];
+      final outbox = _outbox(send: (entry) async => sent.add(entry.id));
+
+      await outbox.enqueueMessage(
+          id: 'm-1', chatId: 'c-1', senderId: 'me', text: 'Hello');
+      await pumpEventQueue();
+
+      expect(sent, ['m-1']);
+      expect(outbox.entries, isEmpty);
       outbox.dispose();
     });
   });

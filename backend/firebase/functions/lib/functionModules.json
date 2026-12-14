@@ -355,6 +355,10 @@
     "./notifications/chat",
     "onMessageReceived"
   ],
+  "onNotificationAnalytics": [
+    "../src/analytics/triggers",
+    "onNotificationAnalytics"
+  ],
   "onPaymentLogAnalytics": [
     "../src/analytics/triggers",
     "onPaymentLogAnalytics"

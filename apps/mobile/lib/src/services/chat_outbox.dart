@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'analytics_service.dart';
 import 'chat_service.dart';
 
 /// What a queued entry is asking the outbox to do.
@@ -620,8 +621,11 @@ class ChatOutbox with ChangeNotifier {
         _entries[current] = attempted;
         notifyListeners();
         await _persist();
+        if (attempted.attempts == 1) _reportSend(entry, 'failed');
         return attempted.attempts;
       }
+
+      _reportSend(entry, 'sent');
 
       // If a snapshot already confirmed it during the await, do not resurrect
       // the local copy. Otherwise bridge the gap until that snapshot arrives.
@@ -635,6 +639,21 @@ class ChatOutbox with ChangeNotifier {
       notifyListeners();
       await _persist();
     }
+  }
+
+  /// Reports one send to analytics: when it goes through, and the first time
+  /// it fails. Later retries of the same message are not counted again.
+  ///
+  /// Here because this queue is what sends every message, including the ones
+  /// replayed after a restart. The capture used to sit in the controller's
+  /// `sendMessage`, which nothing has called since sends moved to the queue
+  /// (MOB-36), so `chat_message_sent` never fired (TP-42).
+  void _reportSend(OutboxEntry entry, String outcome) {
+    final properties = {
+      'outcome': outcome,
+      'message_type': entry.messageType,
+    };
+    unawaited(Analytics.capture(AppEvent.chatMessageSent, properties));
   }
 
   /// Uploads [entry]'s file if it still needs one, and records the result.

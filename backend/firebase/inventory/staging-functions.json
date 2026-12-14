@@ -41,6 +41,7 @@
       "onInvoicePaidNotifyAdmins",
       "onInvoiceStatusChanged",
       "onMessageReceived",
+      "onNotificationAnalytics",
       "onPaymentLogAnalytics",
       "onPermanentEnrolmentNotifyAdmins",
       "onPermanentSpotOpened",
@@ -105,6 +106,6 @@
     "scripts/ci/check-functions-inventory.mjs is hard-pinned to tenacity-tutoring-b8eb2, so a staging subset deploy does not affect the production inventory gate.",
     "Deploy with: node scripts/firebase/staging-functions-only.mjs | xargs firebase deploy --project staging --only",
     "Verify every name here is a real export with: cd backend/firebase/functions && npm run smoke",
-    "The four *Analytics triggers (TP-35) send business events to PostHog tagged environment=staging (TP-36). Resource generation is excluded above, so staging sends no LLM analytics."
+    "The five *Analytics triggers (TP-35, TP-42) send business events to PostHog tagged environment=staging (TP-36). Resource generation is excluded above, so staging sends no LLM analytics."
   ]
 }

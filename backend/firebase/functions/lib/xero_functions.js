@@ -11,6 +11,7 @@ const { lazyRequire } = require("../src/shared/lazyRequire");
 // Loaded on first use rather than at startup (TP-37).
 const loadXeroNode = lazyRequire(() => require("xero-node"));
 const { xeroPaymentSyncEnabled } = require("./xero_sync_flag");
+const { captureInvoiceSent } = require("../src/analytics/operationsAnalytics");
 // 1. Define secrets for Xero credentials.
 const XERO_CLIENT_ID = (0, params_1.defineSecret)("XERO_CLIENT_ID");
 const XERO_CLIENT_SECRET = (0, params_1.defineSecret)("XERO_CLIENT_SECRET");
@@ -413,6 +414,8 @@ exports.onInvoiceCreated = (0, firestore_1.onDocumentCreated)({
                 logger.info(`Invoice ${xeroInvoiceId} emailed successfully via Xero.`, {
                     emailResponse: JSON.stringify(emailResponse),
                 });
+                // PostHog's `invoice_sent` (TP-42). Last, and it never throws.
+                await captureInvoiceSent({ invoiceId, invoice: invoiceData });
             }
             catch (emailError) {
                 logger.error("Failed to email invoice via Xero:", emailError);
