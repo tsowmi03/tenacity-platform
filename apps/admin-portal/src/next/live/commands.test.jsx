@@ -54,6 +54,32 @@ describe("invoice reminders", () => {
   });
 });
 
+describe("accepting an enrolment", () => {
+  it("says nothing extra when every week had room", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({ studentId: "new", sessionsSkipped: [], firstSessions: [{ classId: "class-mon", sessionId: "w1", date: "2030-02-18T05:00:00.000Z" }] });
+    expect(await run(remotes.acceptEnrolment("enrol-1"), s)).toBeUndefined();
+    expect(callFunction).toHaveBeenCalledWith("adminAcceptEnrolment", { enrolmentId: "enrol-1" });
+  });
+
+  it("names a week that was already full and the first lesson", async () => {
+    const s = portal();
+    callFunction.mockResolvedValue({
+      studentId: "new",
+      sessionsSkipped: [{ classId: "class-mon", sessionId: "w1", date: "2030-02-18T05:00:00.000Z" }],
+      firstSessions: [{ classId: "class-mon", sessionId: "w2", date: "2030-02-25T05:00:00.000Z" }],
+    });
+    expect((await run(remotes.acceptEnrolment("enrol-1"), s)).msg)
+      .toBe("Mia Maker accepted. Family emailed. Monday 4:00pm was already full on Mon 18 Feb, so Mia is not on that roll. First lesson: Mon 25 Feb.");
+  });
+
+  it("passes on the server's refusal of a full class", async () => {
+    const s = portal();
+    callFunction.mockRejectedValue(Object.assign(new Error("Monday 16:00 is full (6 of 6 places). Choose another class for this enrolment, then accept."), { code: "functions/failed-precondition" }));
+    await expect(run(remotes.acceptEnrolment("enrol-1"), s)).rejects.toThrow(/is full \(6 of 6 places\)/);
+  });
+});
+
 describe("cancelling a class", () => {
   it("names anyone the message could not reach", async () => {
     const s = portal();

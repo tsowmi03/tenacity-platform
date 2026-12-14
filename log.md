@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-14 | [Accepting an enrolment can no longer overbook a class (AWP-28)](#2026-12-14--accepting-an-enrolment-can-no-longer-overbook-a-class-awp-28) |
 | 2026-12-13 | [Admins edit a class and its students from the Classes page (AWP-40)](#2026-12-13--admins-edit-a-class-and-its-students-from-the-classes-page-awp-40) |
 | 2026-12-11 | [Opus and Sol write booklets about equally well; Sol stays the default (RES-163)](#2026-12-11--opus-and-sol-write-booklets-about-equally-well-sol-stays-the-default-res-163) |
 | 2026-12-11 | [One command shows where a resource job went wrong (RES-162)](#2026-12-11--one-command-shows-where-a-resource-job-went-wrong-res-162) |
@@ -315,6 +316,25 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-14 — Accepting an enrolment can no longer overbook a class (AWP-28)
+
+**What changed**
+- Accepting an enrolment (`adminAcceptEnrolment`) now counts seats before it books anyone. The student goes onto each upcoming roll only when that week has a free seat. The count is everyone on the roll: permanent students, one-off bookings and rescheduled lessons.
+- A week that is already full is left alone. Whoever holds the seat keeps it.
+- The admin is told which weeks were skipped and when the student's first lesson is. It shows when the enrolment is accepted, stays on the accepted enrolment in New families, and is in the activity log.
+- A class with no permanent place left refuses the accept, with a message naming the class. Nothing is created, including the parent's login. A class with no class size set is refused too.
+- The count is made inside the same transaction that writes the booking, so a booking that lands while an accept is running cannot share the last seat with it.
+- New families no longer offers "Add anyway" on a full class. On the live portal the choice was lost on reload, so it never worked. An admin who wants an extra student in a full class can still add one from the Classes page.
+
+**Why:** On 27 November an accept put a fifth student into the Wednesday 2 December 5pm session, which has four seats. The class had a permanent place free, but a rescheduled lesson already held the fourth seat that week, and the accept did not look at the week.
+
+**Status:** Built and tested, not deployed. Tests replay the incident and confirm the roll stays at four. Goes live when the pull request merges and `adminAcceptEnrolment` and the admin portal deploy.
+
+**Next steps**
+- The "enrolment accepted" email to the parent does not say which week the student starts. When a week was skipped, the admin has to tell the family.
 
 ---
 

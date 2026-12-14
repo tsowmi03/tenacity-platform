@@ -23,6 +23,10 @@ const { buildUserDoc } = require("../users/userFactory");
 const { buildStudentDoc } = require("../students/studentFactory");
 const { COURSE_NAMES } = require("../shared/courses");
 const {
+  hasPermanentRoom,
+  planPermanentAttendanceSync,
+} = require("../attendance/permanentEnrolmentCapacity");
+const {
   addEnrolmentToReferral,
   claimedReferrer,
   newReferralDoc,
@@ -39,9 +43,14 @@ const {
  *    `createdParentId` / `createdStudentId` — no duplicate student.
  *  - Otherwise, ensure the Firebase Auth parent user (create-or-reuse),
  *    create the student doc, link both ways, enrol into selected classes,
- *    add the student to FUTURE attendance docs only, and update the
- *    enrolment lifecycle fields (status=accepted, archived=true,
+ *    add the student to FUTURE attendance docs that have a free seat, and
+ *    update the enrolment lifecycle fields (status=accepted, archived=true,
  *    acceptedAt/By, createdParentId/StudentId).
+ *  - A class with no permanent place left refuses the acceptance (AWP-28).
+ *    A class with a place can still have a full week: a one-off booking or a
+ *    rescheduled lesson holds a seat for that week without being on the
+ *    roster. Those weeks are skipped, never overbooked, and reported back so
+ *    the admin can tell the family when the student actually starts.
  *  - Always send the enrolment-accepted email. The parent welcome email is sent
  *    earlier by the enrolment-created trigger when the website form is submitted.
  *  - If the enrolment came through a referral link (`referrerParentId`, set by
@@ -82,6 +91,42 @@ function buildClassesSummary(classesArr) {
   return classesArr
     .map((c) => `${c?.day || "?"} @ ${c?.startTime || "?"}`)
     .join(", ");
+}
+
+function classLabel(classData, classId) {
+  const day = classData?.day || "";
+  const time = classData?.startTime || "";
+  return `${day} ${time}`.trim() || classId;
+}
+
+/**
+ * Why a class cannot take one more permanent student, or null when it can.
+ *
+ * A class with no usable capacity is refused too. Reading a missing number as
+ * "no limit" is how a roll ends up with more students than chairs, and the
+ * fix is one field on the Classes page.
+ */
+function permanentPlaceProblem(classData, classId, studentId) {
+  const label = classLabel(classData, classId);
+  const capacity = classData?.capacity;
+  if (!Number.isFinite(capacity) || capacity < 1) {
+    return `${label} has no class size set. Set it on the Classes page, then accept`;
+  }
+  const enrolledStudents = Array.isArray(classData.enrolledStudents)
+    ? classData.enrolledStudents
+    : [];
+  if (hasPermanentRoom({ capacity, enrolledStudents, studentId })) return null;
+  return `${label} is full (${enrolledStudents.length} of ${capacity} places). Choose another class for this enrolment, then accept`;
+}
+
+function fullClassError(problems) {
+  return new HttpsError("failed-precondition", `${problems.join(". ")}.`);
+}
+
+function sessionStart(data) {
+  const raw = data?.date;
+  const date = raw && typeof raw.toDate === "function" ? raw.toDate() : raw;
+  return date instanceof Date && Number.isFinite(date.getTime()) ? date : null;
 }
 
 /**
@@ -136,6 +181,12 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
       parentId: data.createdParentId,
       studentId: data.createdStudentId,
       classIds: (data.classes || []).map((c) => c?.id).filter(Boolean),
+      sessionsSkipped: Array.isArray(data.acceptedSessionsSkipped)
+        ? data.acceptedSessionsSkipped
+        : [],
+      firstSessions: Array.isArray(data.acceptedFirstSessions)
+        ? data.acceptedFirstSessions
+        : [],
       welcomeEmail: { sent: false, reason: "already-accepted" },
       acceptedEmail: { sent: false, reason: "already-accepted" },
     };
@@ -172,6 +223,24 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
     ? data.classes.map((c) => c?.id).filter(Boolean)
     : [];
 
+  // Refuse a full class before anything is created. The transaction below
+  // checks again, because a place can be taken between here and the write;
+  // this early check only keeps a refused acceptance from leaving a parent
+  // login behind.
+  const earlyProblems = [];
+  for (const classId of classIds) {
+    const classSnap = await db.collection("classes").doc(classId).get();
+    if (!classSnap.exists) {
+      throw new HttpsError(
+        "failed-precondition",
+        "A class on this enrolment no longer exists. Choose another class, then accept."
+      );
+    }
+    const problem = permanentPlaceProblem(classSnap.data() || {}, classId, null);
+    if (problem) earlyProblems.push(problem);
+  }
+  if (earlyProblems.length) throw fullClassError(earlyProblems);
+
   const { uid: parentUid, created: authUserCreated } = await ensureAuthUser(
     {
       email: parentInput.email,
@@ -186,6 +255,10 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
   const targets = await gatherClassEnrolmentTargets(db, classIds, clock);
   const referrerParentId = claimedReferrer(data, parentUid);
   let referralId = null;
+  // What the capacity rule decided, reported to the admin. Set inside the
+  // transaction, which can run more than once, so each run starts them again.
+  let sessionsSkipped = [];
+  let firstSessions = [];
 
   const totalOps =
     2 + // parent + enrolment
@@ -231,6 +304,82 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
       referralSnap = await txn.get(referralRef);
     }
 
+    // Capacity is decided on what the transaction itself reads, so a booking
+    // or a rescheduled lesson that lands while this runs is either already
+    // counted here or forces a retry. Nothing is planned from an older read.
+    sessionsSkipped = [];
+    firstSessions = [];
+    const problems = [];
+    const plans = [];
+    for (const { classId, classRef, attendanceRefs } of targets) {
+      const classSnap = await txn.get(classRef);
+      if (!classSnap.exists) {
+        throw new HttpsError(
+          "failed-precondition",
+          "A class on this enrolment no longer exists. Choose another class, then accept."
+        );
+      }
+      const classData = classSnap.data() || {};
+      const problem = permanentPlaceProblem(classData, classId, studentId);
+      if (problem) {
+        problems.push(problem);
+        continue;
+      }
+      const sessionSnaps = attendanceRefs.length
+        ? await txn.getAll(...attendanceRefs)
+        : [];
+      const sessions = sessionSnaps
+        .filter((sessionSnap) => sessionSnap.exists)
+        .map((sessionSnap) => {
+          const sessionData = sessionSnap.data() || {};
+          return {
+            id: sessionSnap.id,
+            ref: sessionSnap.ref,
+            startsAt: sessionStart(sessionData),
+            attendance: Array.isArray(sessionData.attendance)
+              ? sessionData.attendance
+              : [],
+          };
+        })
+        // Date order, so skipped weeks and the first session read in order.
+        .sort(
+          (a, b) =>
+            (a.startsAt ? a.startsAt.getTime() : Infinity) -
+            (b.startsAt ? b.startsAt.getTime() : Infinity)
+        );
+      const plan = planPermanentAttendanceSync({
+        sessions,
+        capacity: classData.capacity,
+        studentId,
+      });
+      const toAdd = new Set(plan.toAdd);
+      const full = new Set(plan.skipped.map((session) => session.id));
+      const dateOf = (session) =>
+        session.startsAt ? session.startsAt.toISOString() : null;
+      sessions
+        .filter((session) => full.has(session.id))
+        .forEach((session) =>
+          sessionsSkipped.push({
+            classId,
+            sessionId: session.id,
+            date: dateOf(session),
+          })
+        );
+      const first = sessions.find((session) => toAdd.has(session.id));
+      firstSessions.push({
+        classId,
+        sessionId: first ? first.id : null,
+        date: first ? dateOf(first) : null,
+      });
+      plans.push({
+        classRef,
+        sessionRefs: sessions
+          .filter((session) => toAdd.has(session.id))
+          .map((session) => session.ref),
+      });
+    }
+    if (problems.length) throw fullClassError(problems);
+
     if (parentSnap.exists) {
       txn.update(parentRef, {
         students: admin.firestore.FieldValue.arrayUnion(studentId),
@@ -251,11 +400,11 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
     studentDoc.primaryParentId = parentUid;
     txn.set(studentRef, studentDoc);
 
-    targets.forEach(({ classRef, attendanceRefs }) => {
+    plans.forEach(({ classRef, sessionRefs }) => {
       txn.update(classRef, {
         enrolledStudents: admin.firestore.FieldValue.arrayUnion(studentId),
       });
-      attendanceRefs.forEach((aref) => {
+      sessionRefs.forEach((aref) => {
         txn.update(aref, {
           attendance: admin.firestore.FieldValue.arrayUnion(studentId),
           updatedAt: now(clock),
@@ -271,15 +420,18 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
       });
     });
 
-    txn.update(
-      enrolmentRef,
-      acceptedFields({
+    txn.update(enrolmentRef, {
+      ...acceptedFields({
         actorUid: actor.uid,
         createdParentId: parentUid,
         createdStudentId: studentId,
         clock,
-      })
-    );
+      }),
+      // Kept on the enrolment so the portal can still say, after the toast
+      // has gone, which weeks were full and when the student starts.
+      acceptedSessionsSkipped: sessionsSkipped,
+      acceptedFirstSessions: firstSessions,
+    });
 
     // A referrer that is no longer a parent (deleted, or a code that pointed
     // somewhere odd) is skipped rather than failing the acceptance: the family
@@ -347,6 +499,8 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
         classIds,
         authUserCreated,
         referralId,
+        sessionsSkipped,
+        firstSessions,
       },
     },
     { logger, clock }
@@ -360,6 +514,8 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
     authUserCreated,
     classIds,
     referralId,
+    sessionsSkipped,
+    firstSessions,
     welcomeEmail: { sent: false, reason: "sent-on-registration" },
     acceptedEmail,
   };
