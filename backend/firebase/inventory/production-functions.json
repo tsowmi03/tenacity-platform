@@ -105,6 +105,7 @@
       "adminUpdateStudent",
       "adminUpdateTerm",
       "adminUpdateUser",
+      "adminXeroStatus",
       "cancelResourceJob",
       "cancelStudentForWeek",
       "chatAboutResource",
