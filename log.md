@@ -20,6 +20,8 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-15 | [A graph the page check resizes is no longer dropped from the booklet (RES-164)](#2026-12-15--a-graph-the-page-check-resizes-is-no-longer-dropped-from-the-booklet-res-164) |
+| 2026-12-15 | [Parallel-lines diagrams can draw a ray that splits an angle (RES-166)](#2026-12-15--parallel-lines-diagrams-can-draw-a-ray-that-splits-an-angle-res-166) |
 | 2026-12-14 | [PostHog gets the chat event that never fired, and attendance, waitlist, push and invoice events from the server (TP-42)](#2026-12-14--posthog-gets-the-chat-event-that-never-fired-and-attendance-waitlist-push-and-invoice-events-from-the-server-tp-42) |
 | 2026-12-14 | [Parents are asked once for a Google review, on the app's home screen (MOB-72)](#2026-12-14--parents-are-asked-once-for-a-google-review-on-the-apps-home-screen-mob-72) |
 | 2026-12-14 | [Accepting an enrolment can no longer overbook a class (AWP-28)](#2026-12-14--accepting-an-enrolment-can-no-longer-overbook-a-class-awp-28) |
@@ -320,6 +322,31 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-15 — A graph the page check resizes is no longer dropped from the booklet (RES-164)
+
+**What changed**
+- When the page check finds a drawn diagram too large, too small or clipped, it marks the diagram to print smaller or larger and rebuilds the booklet. The rebuild's diagram check did not know that mark on drawn diagrams, so it refused the diagram and left it out. The mark is now accepted on every diagram type, and the diagram prints at the new size.
+- Any other value for the mark, and any unknown field on a diagram, is still refused.
+
+**Why:** The 14 December health check lost the graph for Question 17 of a Year 10 quadratics booklet this way, on all nine rebuilds. Only textbook diagrams could be resized without being dropped.
+
+**Status:** Live. Deployed to production Cloud Functions.
+
+---
+
+## 2026-12-15 — Parallel-lines diagrams can draw a ray that splits an angle (RES-166)
+
+**What changed**
+- A parallel-lines diagram can now show one more ray at a crossing, splitting one corner's angle into two labelled parts (for example 35° and 73°). At most one ray at each crossing. When both parts are numbers the ray and the transversal are drawn to size.
+- The generator is told about the ray in its instructions and its output format. A question without an extra ray sends none, and saved resources build as before.
+- A whole-angle label in the corner a ray splits is refused, so the two parts are always labelled separately.
+
+**Why:** The 14 December health check lost the required diagram for a Year 7 parallel-lines question. The question needed a ray splitting an angle, the diagram had no way to draw one, and four redraws by two models each joined the parts into one label and were refused. Splitting rays were listed in RES-115 but never built.
+
+**Status:** Live. Deployed to production Cloud Functions. Checked with a live model: the failed question's brief now gives a valid diagram with the ray.
 
 ---
 

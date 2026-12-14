@@ -320,6 +320,13 @@ const BESPOKE = Object.freeze({
         position: { type: "string", enum: ["above-left", "above-right", "below-left", "below-right"] },
         label: str,
       })),
+      // RES-166. A ray that splits one corner's angle in two; [] for none.
+      rays: arr(obj({
+        line: { type: "string", enum: ["line1", "line2"] },
+        position: { type: "string", enum: ["above-left", "above-right", "below-left", "below-right"] },
+        lineSideLabel: str,
+        transversalSideLabel: str,
+      })),
       labels: obj({ line1: str, line2: str, transversal: str }),
     }),
 
