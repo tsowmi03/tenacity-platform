@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:tenacity/src/ui/components/components.dart';
 import 'package:tenacity/src/ui/dashboard/parent/parent_dashboard_data.dart';
 import 'package:tenacity/src/ui/referrals/referral_widgets.dart';
+import 'package:tenacity/src/ui/reviews/google_review_card.dart';
 import 'package:tenacity/src/ui/theme/design_tokens.dart';
 
 /// The parent dashboard: today's classes, anything needing attention, the most
@@ -30,6 +31,16 @@ class ParentDashboardView extends StatelessWidget {
   final bool isCopyingReferral;
   final bool justCopiedReferral;
 
+  /// Opens the Google review page (MOB-72). The card is shown only when
+  /// this and [onDismissGoogleReview] are both set.
+  final VoidCallback? onOpenGoogleReview;
+
+  /// Closes the Google review card for good.
+  final VoidCallback? onDismissGoogleReview;
+
+  /// Called once the Google review card is on screen.
+  final VoidCallback? onGoogleReviewShown;
+
   const ParentDashboardView({
     super.key,
     required this.data,
@@ -44,6 +55,9 @@ class ParentDashboardView extends StatelessWidget {
     this.onCopyReferral,
     this.isCopyingReferral = false,
     this.justCopiedReferral = false,
+    this.onOpenGoogleReview,
+    this.onDismissGoogleReview,
+    this.onGoogleReviewShown,
   });
 
   @override
@@ -109,6 +123,15 @@ class ParentDashboardView extends StatelessWidget {
                       feedback: data.latestFeedback!,
                       onTap: onOpenFeedback,
                       onOpenAll: onOpenAllFeedback,
+                    ),
+                  ],
+                  if (onOpenGoogleReview != null &&
+                      onDismissGoogleReview != null) ...[
+                    const SizedBox(height: AppSpacing.sectionGap),
+                    GoogleReviewCard(
+                      onOpen: onOpenGoogleReview!,
+                      onDismiss: onDismissGoogleReview!,
+                      onShown: onGoogleReviewShown,
                     ),
                   ],
                   if (onCopyReferral != null) ...[

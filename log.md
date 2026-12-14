@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-14 | [Parents are asked once for a Google review, on the app's home screen (MOB-72)](#2026-12-14--parents-are-asked-once-for-a-google-review-on-the-apps-home-screen-mob-72) |
 | 2026-12-14 | [Accepting an enrolment can no longer overbook a class (AWP-28)](#2026-12-14--accepting-an-enrolment-can-no-longer-overbook-a-class-awp-28) |
 | 2026-12-14 | [Money shows whether Xero is really connected (AWP-38)](#2026-12-14--money-shows-whether-xero-is-really-connected-awp-38) |
 | 2026-12-14 | [A failed security check on registration no longer leaves a parent stuck (WEB-6)](#2026-12-14--a-failed-security-check-on-registration-no-longer-leaves-a-parent-stuck-web-6) |
@@ -318,6 +319,23 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-14 — Parents are asked once for a Google review, on the app's home screen (MOB-72)
+
+**What changed**
+- A parent's home screen shows a card, "Review Tenacity on Google", with two buttons: "Leave a review", which opens Tenacity's Google page outside the app, and "No thanks".
+- Every family gets it once a term they were part of has finished: the parent's account must be older than the last day of the most recent finished term. A family accepted in the holidays waits until their first term is over. An account with no creation date counts as older. Tutors and admins never see it.
+- The card stays until the parent taps one of the buttons, then never returns, on any phone. The answer is saved on the parent's own user record (`googleReviewCard`: when it was first shown, "tapped" or "dismissed", and when), not on the phone.
+- The wording is the same for every family and offers nothing in return. Google's rules do not allow asking only happy customers or rewarding a review.
+- PostHog gets three new events: `google_review_card_shown` (once per family, the first time), `google_review_card_tapped` and `google_review_card_dismissed`. None carries personal details.
+- The Firestore rules let a parent write only that one field on their own record, each part once, with the time set by the server. A parent cannot clear it to bring the card back.
+- The Google link is one named setting in the app (`googleReviewUrl`), the same link as the website's "5.0 on Google" badge, so it can be swapped for a direct "write a review" link later.
+
+**Why:** Tenacity has 16 Google reviews against 113 at a competitor, and 5 of 7 surveyed parents scored 9 or 10 for recommending.
+
+**Status:** Built, not released. The rules tests pass (63 of 63). The app's code passes the format and analysis checks, but the app's tests, including the new ones for this card, were not run where this was built: they run in CI when the branch is pushed. No parent sees the card until two steps are done, in this order: deploy the Firestore rules, then release the app. Released the other way round, the app could not save an answer and the card would come back.
 
 ---
 
