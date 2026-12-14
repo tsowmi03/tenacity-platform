@@ -88,6 +88,7 @@ Future<Taps> pumpDashboard(
   Size size = const Size(402, 874),
   double textScale = 1.0,
   bool withReferral = true,
+  bool withGoogleReview = false,
 }) async {
   final taps = Taps();
 
@@ -111,6 +112,12 @@ Future<Taps> pumpDashboard(
           onOpenFeedback: () => taps.feedback++,
           onOpenAllFeedback: () => taps.allFeedback++,
           onCopyReferral: withReferral ? () => taps.referrals++ : null,
+          onOpenGoogleReview:
+              withGoogleReview ? () => taps.googleReviewOpens++ : null,
+          onDismissGoogleReview:
+              withGoogleReview ? () => taps.googleReviewDismissals++ : null,
+          onGoogleReviewShown:
+              withGoogleReview ? () => taps.googleReviewShown++ : null,
         ),
       ),
     ),
@@ -130,6 +137,9 @@ class Taps {
   int feedback = 0;
   int allFeedback = 0;
   int referrals = 0;
+  int googleReviewOpens = 0;
+  int googleReviewDismissals = 0;
+  int googleReviewShown = 0;
 }
 
 void main() {
@@ -152,6 +162,49 @@ void main() {
     testWidgets('no card where sharing is not wired up', (tester) async {
       await pumpDashboard(tester, _data(), withReferral: false);
       expect(find.byKey(const Key('referral-card')), findsNothing);
+    });
+  });
+
+  group('Google review (MOB-72)', () {
+    testWidgets('the card shows when it is due, and reports what was tapped',
+        (tester) async {
+      final taps = await pumpDashboard(tester, _data(), withGoogleReview: true);
+
+      final open = find.byKey(const Key('google-review-card-open'));
+      final dismiss = find.byKey(const Key('google-review-card-dismiss'));
+      await tester.scrollUntilVisible(
+        dismiss,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pump();
+      expect(find.text('Review Tenacity on Google'), findsOneWidget);
+      // Counted as shown once the whole card is in view.
+      await tester.ensureVisible(find.byKey(const Key('google-review-card')));
+      await tester.pump();
+      expect(taps.googleReviewShown, 1);
+
+      await tester.ensureVisible(open);
+      await tester.pump();
+      await tester.tap(open);
+      expect(taps.googleReviewOpens, 1);
+
+      await tester.ensureVisible(dismiss);
+      await tester.pump();
+      await tester.tap(dismiss);
+      expect(taps.googleReviewDismissals, 1);
+    });
+
+    testWidgets('no card when it is not due', (tester) async {
+      final taps = await pumpDashboard(tester, _data());
+
+      await tester.scrollUntilVisible(
+        find.text('Message a tutor'),
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(find.byKey(const Key('google-review-card')), findsNothing);
+      expect(taps.googleReviewShown, 0);
     });
   });
 

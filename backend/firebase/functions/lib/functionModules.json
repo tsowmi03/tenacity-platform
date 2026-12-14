@@ -175,6 +175,10 @@
     "../src/users/updateUser",
     "adminUpdateUser"
   ],
+  "adminXeroStatus": [
+    "../src/portal/xeroStatus",
+    "adminXeroStatus"
+  ],
   "cancelResourceJob": [
     "../src/resources/index",
     "cancelResourceJob"

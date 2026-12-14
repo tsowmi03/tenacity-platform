@@ -103,7 +103,10 @@ Properties are listed in `AnalyticsEvents`. Grouped by page:
   times suit", WEB-19),
   `registration_class_slot_toggled`, `registration_child_added` / `_edited` /
   `_removed` / `_limit_reached`, `registration_same_as_parent_toggled`,
-  `registration_referral_source_selected`, `registration_turnstile_result`,
+  `registration_referral_source_selected`, `registration_turnstile_result`
+  (on an error it carries `error_code`: Cloudflare's own code,
+  `script_not_loaded` or `server_rejected`), `registration_turnstile_retried`
+  (the parent pressed Try again, WEB-6),
   `registration_submitted`, `registration_succeeded` / `_failed`,
   `registration_abandoned` (beacon on leaving mid-way),
   `registration_completed` (server). For Year 11, `subjects` holds course

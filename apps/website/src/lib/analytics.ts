@@ -162,7 +162,12 @@ export type AnalyticsEvents = {
   };
   registration_turnstile_result: {
     outcome: "success" | "expired" | "error" | "not_configured";
+    // On an error: Cloudflare's own code, or `script_not_loaded` when its
+    // script never arrived, or `server_rejected` when the API turned the
+    // token down (WEB-6).
+    error_code?: string;
   };
+  registration_turnstile_retried: { widget_loaded: boolean };
   registration_submitted: {
     child_count: number;
     years: string[];

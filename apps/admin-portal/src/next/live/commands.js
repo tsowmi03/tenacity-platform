@@ -27,9 +27,10 @@ import { promoteWaitlistEntry, updateWaitlistEntryStatus } from "../../backend/w
 import { createWeeklyUpdate, deleteWeeklyUpdate, duplicateWeeklyUpdate, previewWeeklyUpdate, saveWeeklyUpdate, sendWeeklyUpdate, sendWeeklyUpdateTest } from "../../backend/weeklyUpdateApi";
 import { DEFAULT_CTA, DEFAULT_MASTHEAD_EYEBROW, newBlock } from "../../backend/weeklyUpdateBlocks";
 import { setYear11InterestArchived, setYear11InterestStatus } from "../../backend/year11InterestApi";
-import { CAL, classPrice, isoDay, staffHours, termRunRows } from "../store.jsx";
+import { CAL, classPrice, isoDay, slot, staffHours, termRunRows } from "../store.jsx";
 import { WEEKLY_TYPE, coursesOf, defaultHours, primaryType } from "../classKinds.js";
 import { dayNameOf, dayNumber, dayParts, shortDate } from "./dates";
+import { fullWeekLines } from "./fullWeeks";
 import { LEAD_STATUS_CODE } from "./shape";
 
 const WEEKLY = ["classes", "attendance"];
@@ -502,7 +503,14 @@ export const remotes = {
     if (q.kind === "lead") throw new Error("An enquiry can't be deleted. Close it as not going ahead instead.");
     await deleteEnrolment(id, "Deleted in the portal");
   } }),
-  acceptEnrolment: (id) => ({ optimistic: false, touch: ["enrolments", "users", "students", "classes", "attendance", "invoices", "drafts", "referrals", "audit"], remote: async () => { await acceptEnrolment(id); } }),
+  // A week that was already full is left alone by the server (AWP-28). The
+  // admin is told which weeks, and when the student actually starts.
+  acceptEnrolment: (id) => ({ optimistic: false, touch: ["enrolments", "users", "students", "classes", "attendance", "invoices", "drafts", "referrals", "audit"], remote: async ({ s }) => {
+    const out = await acceptEnrolment(id);
+    const q = s.queue.find((x) => x.id === id);
+    const lines = fullWeekLines({ student: q?.student, skipped: out?.sessionsSkipped, first: out?.firstSessions }, (cid) => { const c = classOf(s, cid); return c ? slot(c) : ""; });
+    return lines.length ? { msg: `${[q?.student, q?.family].filter(Boolean).join(" ") || "Enrolment"} accepted. Family emailed. ${lines.join(" ")}` } : undefined;
+  } }),
   referral: (id, patch) => ({ touch: ["referrals"], remote: async ({ s }) => {
     const r = s.referrals.find((x) => x.id === id);
     if (patch.status && patch.status !== r.status) await setReferralStatus(id, patch.status);

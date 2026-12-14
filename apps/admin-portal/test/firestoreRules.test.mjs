@@ -9,6 +9,7 @@ import {
   collection,
   collectionGroup,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -1196,6 +1197,86 @@ describe("firestore rules", () => {
     const parentDb = authedDb("parent-1", "parent");
     await assertFails(
       updateDoc(doc(parentDb, "users", "parent-1"), { referralCode: "ABC234" })
+    );
+  });
+
+  // MOB-72: the Google review card's state on the parent's own user document.
+  // These are the two writes the mobile app makes, with the same field paths.
+  const reviewShown = () => ({
+    "googleReviewCard.shownAt": serverTimestamp(),
+  });
+  const reviewOutcome = (outcome, overrides = {}) => ({
+    "googleReviewCard.outcome": outcome,
+    "googleReviewCard.outcomeAt": serverTimestamp(),
+    ...overrides,
+  });
+
+  it("lets a parent record the Google review card once: shown, then an answer", async () => {
+    const ref = doc(authedDb("parent-1", "parent"), "users", "parent-1");
+
+    await assertSucceeds(updateDoc(ref, reviewShown()));
+    // The first showing is recorded once and never moved.
+    await assertFails(updateDoc(ref, reviewShown()));
+
+    await assertSucceeds(updateDoc(ref, reviewOutcome("dismissed")));
+    // An answer is final: not changed, not repeated, not cleared.
+    await assertFails(updateDoc(ref, reviewOutcome("tapped")));
+    await assertFails(updateDoc(ref, reviewOutcome("dismissed")));
+    await assertFails(updateDoc(ref, { "googleReviewCard.outcome": deleteField() }));
+    await assertFails(updateDoc(ref, { googleReviewCard: deleteField() }));
+    await assertFails(updateDoc(ref, { googleReviewCard: {} }));
+
+    // The rest of the profile still saves once the card is answered.
+    await assertSucceeds(updateDoc(ref, { firstName: "Patrick" }));
+  });
+
+  it("lets a parent answer a Google review card whose first showing was never saved", async () => {
+    const ref = doc(authedDb("parent-1", "parent"), "users", "parent-1");
+
+    await assertSucceeds(updateDoc(ref, reviewOutcome("tapped")));
+    await assertFails(updateDoc(ref, reviewOutcome("dismissed")));
+    // The showing can still be recorded afterwards, once.
+    await assertSucceeds(updateDoc(ref, reviewShown()));
+    await assertFails(updateDoc(ref, reviewShown()));
+  });
+
+  it("rejects a malformed Google review card", async () => {
+    const ref = doc(authedDb("parent-1", "parent"), "users", "parent-1");
+    const past = new Date("2020-01-01");
+
+    // Times the client chose rather than the server clock.
+    await assertFails(updateDoc(ref, { "googleReviewCard.shownAt": past }));
+    await assertFails(
+      updateDoc(ref, reviewOutcome("tapped", { "googleReviewCard.outcomeAt": past }))
+    );
+    // An answer the app does not have.
+    await assertFails(updateDoc(ref, reviewOutcome("reviewed")));
+    await assertFails(updateDoc(ref, reviewOutcome(true)));
+    // An answer and its time travel together.
+    await assertFails(updateDoc(ref, { "googleReviewCard.outcome": "tapped" }));
+    await assertFails(
+      updateDoc(ref, { "googleReviewCard.outcomeAt": serverTimestamp() })
+    );
+    // Nothing else may ride along inside the field, or in its place.
+    await assertFails(
+      updateDoc(ref, { ...reviewShown(), "googleReviewCard.rating": 5 })
+    );
+    await assertFails(updateDoc(ref, { googleReviewCard: "dismissed" }));
+    // Nor alongside it, outside the fields a parent may edit.
+    await assertFails(updateDoc(ref, { ...reviewShown(), lessonTokens: 99 }));
+  });
+
+  it("keeps the Google review card to the parent it belongs to", async () => {
+    // Another parent's document.
+    await assertFails(
+      updateDoc(doc(authedDb("parent-2", "parent"), "users", "parent-1"), reviewShown())
+    );
+    // Staff are never asked, so a tutor cannot record one on their own profile.
+    const tutorRef = doc(authedDb("tutor-1", "tutor"), "users", "tutor-1");
+    await assertFails(updateDoc(tutorRef, reviewShown()));
+    await assertFails(updateDoc(tutorRef, reviewOutcome("dismissed")));
+    await assertFails(
+      updateDoc(doc(anonDb(), "users", "parent-1"), reviewOutcome("dismissed"))
     );
   });
 });
