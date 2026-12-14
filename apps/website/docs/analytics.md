@@ -2,7 +2,9 @@
 
 The website reports how families move through it to PostHog **US Cloud**
 (WEB-8): where they come from, what they look at, and where they drop out of
-enquiry and registration. The mobile app and admin portal are not covered.
+enquiry and registration. The mobile app and admin portal are not covered,
+apart from the list of [platform events](#platform-events-cloud-functions) the
+Cloud Functions send.
 
 ## How it is wired
 
@@ -14,6 +16,7 @@ enquiry and registration. The mobile app and admin portal are not covered.
 | Marketing pages and registration | [`DesignRuntime.tsx`](../src/modules/design/DesignRuntime.tsx). The static design HTML has no tracking attributes. |
 | React pages | `parent-feedback`, `unsubscribe` and `privacy` call `track()` directly. |
 | Server events | [`src/lib/analyticsServer.ts`](../src/lib/analyticsServer.ts) (posthog-node). `registration_completed` from `/api/register` is the conversion of record, since ad blockers and closed tabs can't lose it. `referral_link_opened` comes from the `/r/<code>` redirect. `lead_delivery_failed` fires when an enquiry or class-time request was not both saved and emailed (AWP-29); a PostHog alert on it emails Tom, so it does not depend on SendGrid. |
+| Errors | `capture_exceptions` sends uncaught errors and rejected promises as `$exception`. A page that crashes while rendering never reaches those listeners (Next catches it to show its error page), so `ReportRenderErrors` in `_app.tsx` reports it with `captureError()` and passes it on (TP-42). |
 | Proxy | `/ingest/*` rewrites in `next.config.ts` send browser traffic to PostHog US through our own domain, so ad blockers don't drop it. |
 
 ## Privacy rules
@@ -112,6 +115,40 @@ Properties are listed in `AnalyticsEvents`. Grouped by page:
 - **Unsubscribe:** `email_unsubscribe_viewed` (token valid or not),
   `email_unsubscribed`, `email_resubscribed`, `email_unsubscribe_failed`.
 - **Privacy:** `analytics_opted_out`.
+
+## Platform events (Cloud Functions)
+
+Not website events, but they land in the same PostHog project. Firebase
+Functions build them from records the platform already keeps, so no app
+release, ad blocker or closed tab can lose them. Each carries
+`source: "server"` and `environment`, and is attributed to the family's parent
+UID unless noted. The code is the source of truth:
+`backend/firebase/functions/src/analytics/businessEvents.js` and
+`operationsEvents.js`. Properties are IDs, fixed choices, counts, amounts and
+dates, never names or message text.
+
+- **Enrolments and payments (TP-35):** `enrolment_created`,
+  `enrolment_cancelled`, `swap_processed`, `payment_received`,
+  `payment_failed`.
+- **Attendance (TP-42):** `attendance_marked` (`status` attended or absent,
+  one per student per session; a corrected mark replaces the earlier event),
+  `session_cancelled` (one per student on the roll).
+- **Waitlist (TP-42):** `booking_blocked` (a waitlist entry opened: `reason`
+  class_full or class_not_open), `waitlist_spot_offered`,
+  `waitlist_spot_taken`, `waitlist_offer_expired` (an admin marked the offer
+  expired; nothing expires one automatically).
+- **Push (TP-42):** `notification_sent`, one per person per push, attributed
+  to whoever received it. `type` matches the app's `notification_opened`.
+- **Invoices (TP-42):** `invoice_created`, `invoice_sent` (emailed through
+  Xero), `invoice_overdue` (the first day after the due date, from the daily
+  reminder run), `invoice_voided` (an invoice deleted; the platform has no
+  separate void).
+- **Email (TP-42):** `weekly_update_sent`, one per send with recipient and
+  failure counts, attributed to the admin who sent it.
+
+Not sent yet: email delivered, opened, clicked and bounced (needs a SendGrid
+Event Webhook), and a one-off booking refused because the class is full (the
+app reports some of these as `one_off_booked` with `outcome: no_capacity`).
 
 ## Dashboards
 

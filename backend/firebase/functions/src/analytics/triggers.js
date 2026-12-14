@@ -17,6 +17,7 @@ const {
   personPropertiesChanged,
   personPropertiesForUser,
 } = require("./businessEvents");
+const { invoiceSentByBackfill, notificationSent } = require("./operationsEvents");
 const {
   parentForStudent,
   sendToPostHog,
@@ -29,10 +30,14 @@ const {
  * need their own analytics call.
  *
  * - `adminAuditLogs` carries enrolments, unenrolments and swaps, from the app
- *   and the portal alike.
+ *   and the portal alike, and (TP-42) deleted invoices and weekly updates.
  * - `invoices` turning paid covers every payment method.
  * - `paymentLogs` adds one-off bookings and failed payments.
  * - `users` keeps names, emails and roles on PostHog persons current.
+ * - `notifications` (TP-42) is the ledger of every push sent.
+ *
+ * The other TP-42 events ride on triggers that already existed for another
+ * reason: see `operationsAnalytics.js`.
  */
 
 /** The audit entry's business event, with its parent resolved. */
@@ -58,7 +63,8 @@ async function auditLogEventImpl({ entry, logId, db }) {
   const draft = eventFromAuditEntry(entry, logId);
   if (!draft) return null;
 
-  const distinctId = draft.parentId || (await parentForStudent(db, draft.studentId));
+  const distinctId =
+    draft.distinctId || draft.parentId || (await parentForStudent(db, draft.studentId));
   if (!distinctId) {
     logger.info("[analytics] no parent for audit event; skipped", {
       logId,
@@ -99,13 +105,15 @@ const onAuditLogAnalytics = onDocumentCreated(
 const onInvoicePaidAnalytics = onDocumentUpdated(
   "invoices/{invoiceId}",
   async (event) => {
-    const evt = paymentFromInvoice({
-      invoiceId: event.params.invoiceId,
-      before: event.data?.before.data(),
-      after: event.data?.after.data(),
-      fallbackTime: event.time,
-    });
-    if (evt) await sendToPostHog({ events: [evt] }, { logger });
+    const invoiceId = event.params.invoiceId;
+    const before = event.data?.before.data();
+    const after = event.data?.after.data();
+    const events = [
+      paymentFromInvoice({ invoiceId, before, after, fallbackTime: event.time }),
+      // The Xero recovery run emailing an invoice the first attempt missed.
+      invoiceSentByBackfill({ invoiceId, before, after }),
+    ].filter(Boolean);
+    if (events.length) await sendToPostHog({ events }, { logger });
   }
 );
 
@@ -118,6 +126,29 @@ const onPaymentLogAnalytics = onDocumentWritten(
       after: event.data?.after?.exists ? event.data.after.data() : null,
     });
     if (evt) await sendToPostHog({ events: [evt] }, { logger });
+  }
+);
+
+// Its own trigger, unlike the other TP-42 events: pushes are sent from a
+// dozen callables and triggers, and a send to PostHog inside a callable would
+// hold up the app. The ledger row each of them writes is the one place that
+// sees every push.
+const onNotificationAnalytics = onDocumentCreated(
+  "notifications/{notificationId}",
+  async (event) => {
+    try {
+      const evt = notificationSent({
+        notificationId: event.params.notificationId,
+        notification: event.data?.data(),
+        fallbackTime: event.time,
+      });
+      if (evt) await sendToPostHog({ events: [evt] }, { logger });
+    } catch (err) {
+      logger.warn("[analytics] notification event failed", {
+        notificationId: event.params.notificationId,
+        errorMessage: err?.message,
+      });
+    }
   }
 );
 
@@ -141,6 +172,7 @@ module.exports = {
   auditLogEventImpl,
   onAuditLogAnalytics,
   onInvoicePaidAnalytics,
+  onNotificationAnalytics,
   onPaymentLogAnalytics,
   onUserAnalytics,
 };

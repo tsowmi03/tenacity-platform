@@ -125,6 +125,7 @@ const {
 const {
   onAuditLogAnalytics,
   onInvoicePaidAnalytics,
+  onNotificationAnalytics,
   onPaymentLogAnalytics,
   onUserAnalytics,
 } = require("../src/analytics/triggers");
@@ -205,6 +206,7 @@ module.exports = Object.assign(
     adminUpdateReferral,
     onAuditLogAnalytics,
     onInvoicePaidAnalytics,
+    onNotificationAnalytics,
     onPaymentLogAnalytics,
     onUserAnalytics,
   }

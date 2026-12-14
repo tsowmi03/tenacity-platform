@@ -402,6 +402,14 @@ export const track = <E extends AnalyticsEvent>(
 };
 
 /**
+ * Reports an error PostHog can't see for itself. `capture_exceptions` listens
+ * for uncaught errors on `window`, and a page that crashes while rendering
+ * never gets there: Next catches it to show its error page (TP-42).
+ */
+export const captureError = (error: unknown) =>
+  withClient((posthog) => posthog.captureException(error));
+
+/**
  * Records only while the visitor is on /register (WEB-10). Called on load, on
  * every client-side route change (`_app.tsx`), and when registration starts,
  * so leaving registration for another page stops the recording.

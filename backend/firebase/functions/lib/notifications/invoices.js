@@ -15,6 +15,7 @@ const shared_1 = require("./shared");
 const send_1 = require("../../src/notifications/send");
 const xero_sync_flag_1 = require("../xero_sync_flag");
 const invoiceCreateIdempotency_1 = require("../../src/invoices/invoiceCreateIdempotency");
+const operationsAnalytics_1 = require("../../src/analytics/operationsAnalytics");
 const sendgridApiKey = (0, params_1.defineSecret)("SENDGRID_API_KEY");
 const ADMIN_NOTIFY_EMAIL = "admin@tenacitytutoring.com";
 function requiredString(data, key) {
@@ -255,7 +256,9 @@ exports.createInvoice = (0, https_1.onCall)(async (request) => {
         deduplicated: !result.created,
     };
 });
-exports.invoiceCreatedNotif = (0, firestore_1.onDocumentCreated)("invoices/{invoiceId}", async (event) => {
+// Every new invoice is also PostHog's `invoice_created` (TP-42), whether or
+// not this trigger is the one that notifies the family.
+exports.invoiceCreatedNotif = (0, firestore_1.onDocumentCreated)("invoices/{invoiceId}", (0, operationsAnalytics_1.alongside)(async (event) => {
     var _a;
     const invoice = (_a = event.data) === null || _a === void 0 ? void 0 : _a.data();
     if (!invoice)
@@ -264,7 +267,7 @@ exports.invoiceCreatedNotif = (0, firestore_1.onDocumentCreated)("invoices/{invo
         return;
     const invoiceId = event.params.invoiceId;
     await sendInvoiceCreatedNotification(invoiceId, invoice);
-});
+}, operationsAnalytics_1.invoiceCreatedAnalytics));
 exports.invoiceReminderScheduler = (0, scheduler_1.onSchedule)({ schedule: "0 10 * * *", timeZone: "Australia/Sydney" }, async (event) => {
     var _a, _b, _c, _d, _e, _f;
     const db = (0, firestore_2.getFirestore)();
@@ -274,6 +277,9 @@ exports.invoiceReminderScheduler = (0, scheduler_1.onSchedule)({ schedule: "0 10
         .collection("invoices")
         .where("status", "in", ["unpaid", "overdue"])
         .get();
+    // Invoices on their first day overdue, for PostHog's `invoice_overdue`
+    // (TP-42). Sent once the reminders below have gone out.
+    const newlyOverdue = [];
     for (const doc of invoicesSnap.docs) {
         const invoice = doc.data();
         const invoiceId = doc.id;
@@ -283,6 +289,9 @@ exports.invoiceReminderScheduler = (0, scheduler_1.onSchedule)({ schedule: "0 10
         const dueDate = luxon_1.DateTime.fromJSDate(invoice.dueDate.toDate(), { zone: "Australia/Sydney" }).startOf("day");
         const daysUntilDue = Math.floor(dueDate.diff(today, "days").days);
         const daysOverdue = Math.floor(today.diff(dueDate, "days").days);
+        if (daysOverdue === 1) {
+            newlyOverdue.push({ invoiceId, invoice, overdueOn: today.toJSDate() });
+        }
         let shouldSend = false;
         let notifTitle = "";
         let notifBody = "";
@@ -333,6 +342,7 @@ exports.invoiceReminderScheduler = (0, scheduler_1.onSchedule)({ schedule: "0 10
             console.error(`Error sending invoice reminder to parent ${parentId}:`, err);
         }
     }
+    await (0, operationsAnalytics_1.captureInvoicesOverdue)(newlyOverdue);
 });
 /**
  * Tell the admins an invoice has been paid.

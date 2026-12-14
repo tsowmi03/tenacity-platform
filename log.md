@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-14 | [PostHog gets the chat event that never fired, and attendance, waitlist, push and invoice events from the server (TP-42)](#2026-12-14--posthog-gets-the-chat-event-that-never-fired-and-attendance-waitlist-push-and-invoice-events-from-the-server-tp-42) |
 | 2026-12-13 | [Admins edit a class and its students from the Classes page (AWP-40)](#2026-12-13--admins-edit-a-class-and-its-students-from-the-classes-page-awp-40) |
 | 2026-12-11 | [Opus and Sol write booklets about equally well; Sol stays the default (RES-163)](#2026-12-11--opus-and-sol-write-booklets-about-equally-well-sol-stays-the-default-res-163) |
 | 2026-12-11 | [One command shows where a resource job went wrong (RES-162)](#2026-12-11--one-command-shows-where-a-resource-job-went-wrong-res-162) |
@@ -315,6 +316,39 @@ omitted, and open follow-ups are tracked at the bottom.
 | 2026-07-21 | [Phase 3 CI and deployment controls](#2026-07-21--phase-3-ci-and-deployment-controls) |
 | 2026-07-21 | [Phase 2 Firebase extraction](#2026-07-21--phase-2-firebase-extraction) |
 | 2026-07-21 | [Phase 0–1 history import and hardening](#2026-07-21--phase-01-history-import-and-hardening) |
+
+---
+
+## 2026-12-14 — PostHog gets the chat event that never fired, and attendance, waitlist, push and invoice events from the server (TP-42)
+
+**What changed**
+- **Silent events, traced through the code.** One was broken: the app's `chat_message_sent` sat in a controller method that nothing has called since messages moved to the send queue (MOB-36), so it never fired. The queue now reports it: once when a message goes through, and once the first time it fails. `is_group` is no longer on it, because the queue does not know the chat's type.
+- The other silent app and website events (`swap_requested`, `waitlist_joined`, `permanent_enrolment_requested`, `invoice_payment_failed`, `enquiry_form_started` / `_succeeded`, `referral_link_opened`, `parent_feedback_submitted`, `email_unsubscribed`) are wired correctly and reachable. Nothing in the code explains their silence. `year11_interest_succeeded` belongs to the form retired in WEB-24 and was already gone from the code and the docs.
+- **Errors (`$exception`).** All four clients have error capture switched on with option names that are valid for the installed SDKs, and nothing filters the events out. One real hole, now closed: a website page that crashed while rendering was caught by Next before PostHog could see it, so it is now reported and then handed on to Next's error page.
+- **New server events**, built from records the platform already writes and attributed to the family's parent account:
+  - `attendance_marked` (attended or absent, one per student per session; a corrected mark replaces the first) and `session_cancelled`.
+  - `booking_blocked` (a waitlist entry opened because the class was full or not open), `waitlist_spot_offered`, `waitlist_spot_taken`, `waitlist_offer_expired`.
+  - `notification_sent`, one per person per push, with its type and whether any device accepted it.
+  - `invoice_created`, `invoice_sent` (emailed through Xero), `invoice_overdue` (the first day past due), `invoice_voided` (an invoice deleted; the platform has no separate void).
+  - `weekly_update_sent`, one per send, with recipient, failure and opt-out counts. The weekly update and the parent email blast are the same send.
+- They carry IDs, fixed choices, counts, amounts and dates. No names, emails, subject lines or notification wording.
+- All but one ride on triggers and schedules that already existed, running beside the trigger's own work so a slow PostHog cannot hold up a notification. **One new Cloud Function, `onNotificationAnalytics`**, reads the notification ledger: pushes are sent from a dozen callables, and sending to PostHog inside a callable would slow the app.
+- The app already sends its version and build number with every event (the PostHog SDKs add `$app_version` and `$app_build` on iOS and Android), so nothing was added for that.
+- The event list is in `apps/website/docs/analytics.md`.
+
+**Why:** A PostHog audit on 2026-10-28 found events that were declared but had never arrived, and no way to see attendance, waitlist movement, pushes or the life of an invoice.
+
+**Status:** Built and tested in code. Not confirmed in PostHog and not deployed: this work had no PostHog or staging access, so no event has been seen arriving. Functions, CI-script and website tests pass, the website builds, and the app passes format and analyze. The new app tests were written but could not be run here.
+
+**Next steps**
+- Run the mobile tests (`flutter test` in `apps/mobile`), then release the app for `chat_message_sent` to start arriving. If `is_group` is wanted back on it, the queue needs to be told the chat's type when a message is queued.
+- After the Functions deploy (which adds `onNotificationAnalytics`), check each new event in PostHog on staging, then production.
+- In PostHog, check why the correctly wired events and `$exception` are silent: whether they have simply not happened since release, and the error tracking settings (billing cap, suppression rules).
+- Email delivered, opened, clicked and bounced need a SendGrid Event Webhook. Not built.
+- Nothing runs when a waitlist offer or a one-off seat hold runs out, so `waitlist_offer_expired` only fires when an admin marks one expired, and seat holds have no event.
+- A one-off booking refused because the class is full leaves no record on the server, so it has no server event.
+- `invoice_overdue` comes from the daily reminder run. A day that run is missed is a day of events missed.
+- Not done, from the same ticket: parent person properties (discount, tenure, term, outstanding balance) and the family as a PostHog group.
 
 ---
 

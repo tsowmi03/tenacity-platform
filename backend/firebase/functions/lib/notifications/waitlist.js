@@ -9,6 +9,7 @@ const permanent_enrollment_action_1 = require("./permanent_enrollment_action");
 const waitlist_action_1 = require("./waitlist_action");
 const waitlist_promotion_action_1 = require("./waitlist_promotion_action");
 const { className, displayName, writeAuditLog } = require("../../src/shared/auditLog");
+const operationsAnalytics_1 = require("../../src/analytics/operationsAnalytics");
 function requiredString(data, key) {
     const value = data[key];
     if (typeof value !== "string" || value.trim() === "") {
@@ -551,7 +552,9 @@ exports.updateWaitlistEntryStatus = (0, https_1.onCall)(async (request) => {
     }, { logger: console });
     return result;
 });
-exports.onWaitlistEntryCreatedNotifyAdmins = (0, firestore_1.onDocumentCreated)("waitlistEntries/{waitlistEntryId}", async (event) => {
+// Both waitlist triggers also send the entry's PostHog events (TP-42): a
+// place asked for and not available, then offered, taken or expired.
+exports.onWaitlistEntryCreatedNotifyAdmins = (0, firestore_1.onDocumentCreated)("waitlistEntries/{waitlistEntryId}", (0, operationsAnalytics_1.alongside)(async (event) => {
     var _a;
     const waitlistEntry = (_a = event.data) === null || _a === void 0 ? void 0 : _a.data();
     if (!waitlistEntry)
@@ -560,8 +563,8 @@ exports.onWaitlistEntryCreatedNotifyAdmins = (0, firestore_1.onDocumentCreated)(
     if ((notificationAction === null || notificationAction === void 0 ? void 0 : notificationAction.type) === "join_waitlist")
         return;
     await (0, shared_1.sendWaitlistJoinedAdminNotification)(event.params.waitlistEntryId, waitlistEntry, event.id);
-});
-exports.onWaitlistEntryReactivatedNotifyAdmins = (0, firestore_1.onDocumentUpdated)("waitlistEntries/{waitlistEntryId}", async (event) => {
+}, operationsAnalytics_1.waitlistAnalytics));
+exports.onWaitlistEntryReactivatedNotifyAdmins = (0, firestore_1.onDocumentUpdated)("waitlistEntries/{waitlistEntryId}", (0, operationsAnalytics_1.alongside)(async (event) => {
     var _a, _b;
     if (!((_a = event.data) === null || _a === void 0 ? void 0 : _a.before) || !((_b = event.data) === null || _b === void 0 ? void 0 : _b.after))
         return;
@@ -574,4 +577,4 @@ exports.onWaitlistEntryReactivatedNotifyAdmins = (0, firestore_1.onDocumentUpdat
     if (before.status === "active" || after.status !== "active")
         return;
     await (0, shared_1.sendWaitlistJoinedAdminNotification)(event.params.waitlistEntryId, after, event.id);
-});
+}, operationsAnalytics_1.waitlistAnalytics));

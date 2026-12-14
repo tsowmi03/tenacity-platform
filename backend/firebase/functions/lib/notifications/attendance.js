@@ -16,6 +16,7 @@ const send_1 = require("../../src/notifications/send");
 const params_1 = require("firebase-functions/params");
 const auditLog_1 = require("../../src/shared/auditLog");
 const { availableLessonTokens, lessonTokenYear, recordLessonTokenExpiry } = require("../../src/users/lessonTokenBalance");
+const operationsAnalytics_1 = require("../../src/analytics/operationsAnalytics");
 const NO_LESSON_TOKENS_MESSAGE = "You don't have a lesson token for this booking. Pay for the class instead.";
 function requiredString(data, key) {
     const value = data[key];
@@ -683,7 +684,9 @@ exports.notifyStudentAbsence = (0, https_1.onCall)(async (request) => {
         alreadyAbsent: !result.didRemoveStudent,
     };
 });
-exports.onAttendanceChangeNotifyAdmins = (0, firestore_1.onDocumentUpdated)("classes/{classId}/attendance/{attendanceId}", async (event) => {
+// Roll marks and cancelled sessions go to PostHog from here too (TP-42), next
+// to the admin notifications rather than in front of them.
+exports.onAttendanceChangeNotifyAdmins = (0, firestore_1.onDocumentUpdated)("classes/{classId}/attendance/{attendanceId}", (0, operationsAnalytics_1.alongside)(async (event) => {
     var _a, _b, _c, _d, _e, _f;
     if (!((_a = event.data) === null || _a === void 0 ? void 0 : _a.before) || !((_b = event.data) === null || _b === void 0 ? void 0 : _b.after))
         return;
@@ -761,4 +764,4 @@ exports.onAttendanceChangeNotifyAdmins = (0, firestore_1.onDocumentUpdated)("cla
             console.error(`Error sending student-absent admin notification for ${studentId} on ${classId}:`, error);
         }
     }
-});
+}, operationsAnalytics_1.attendanceAnalytics));
