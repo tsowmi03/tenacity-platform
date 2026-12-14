@@ -1865,16 +1865,20 @@ const setupRegistrationRuntime = () => {
         // The server turned the check down. Everything typed is still here.
         turnstileServerRejected = true;
         turnstileFailed("server_rejected");
-        getEl<HTMLElement>("turnstileCheck")?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
       } else {
         window.alert("Failed to submit enrolment.");
       }
       isSubmitting = false;
       nextBtn.disabled = false;
       render();
+      if (statusCode === 403) {
+        // After render(), which scrolls to the top of the page: the panel is
+        // at the bottom of the step and is the only word on what happened.
+        getEl<HTMLElement>("turnstileCheck")?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+      }
     }
   };
 
