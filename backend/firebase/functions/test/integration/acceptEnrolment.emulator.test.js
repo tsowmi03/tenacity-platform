@@ -88,7 +88,7 @@ describe("acceptEnrolmentImpl (firestore + auth emulators)", () => {
       await ref.collection("attendance").doc(a.id).set({
         date: ts(a.date),
         termId: "2026_T2",
-        cancelled: false,
+        cancelled: a.cancelled === true,
         weekNum: a.weekNum,
         attendance: a.attendance || [],
         tutors: ["t1"],
@@ -340,6 +340,28 @@ describe("acceptEnrolmentImpl (firestore + auth emulators)", () => {
         .where("action", "==", "enrolment.accept")
         .get();
       assert.equal(audit.docs[0].data().payloadSummary.sessionsSkipped.length, 1);
+    });
+
+    it("does not name a cancelled week as the first session", async () => {
+      const permanent = ["s1", "s2", "s3"];
+      await seedClass("c1", {
+        capacity: 4,
+        enrolledStudents: permanent,
+        attendanceDates: [
+          { id: "2026_T4_W8", date: inDays(5), weekNum: 8, attendance: [...permanent, "visitor"] },
+          { id: "2026_T4_W9", date: inDays(12), weekNum: 9, attendance: permanent, cancelled: true },
+          { id: "2026_T4_W10", date: inDays(19), weekNum: 10, attendance: permanent },
+        ],
+      });
+      await seedEnrolment("e1");
+
+      const out = await acceptEnrolmentImpl({ payload: { enrolmentId: "e1" }, actor, deps });
+
+      assert.equal(out.firstSessions[0].sessionId, "2026_T4_W10");
+      // Still on the cancelled week's roll, in case the week is restored.
+      assert.deepEqual(await roll("c1", "2026_T4_W9"), [...permanent, out.studentId]);
+      assert.equal(out.sessionsSkipped.length, 1);
+      assert.equal(out.sessionsSkipped[0].sessionId, "2026_T4_W8");
     });
 
     it("reports no first session when every upcoming week is full", async () => {

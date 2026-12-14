@@ -336,6 +336,7 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
             id: sessionSnap.id,
             ref: sessionSnap.ref,
             startsAt: sessionStart(sessionData),
+            cancelled: sessionData.cancelled === true,
             attendance: Array.isArray(sessionData.attendance)
               ? sessionData.attendance
               : [],
@@ -365,7 +366,11 @@ async function acceptEnrolmentImpl({ payload, actor, deps }) {
             date: dateOf(session),
           })
         );
-      const first = sessions.find((session) => toAdd.has(session.id));
+      // A cancelled week keeps its roll, so the student still joins it and
+      // is there if the week is restored, but no lesson runs that day.
+      const first = sessions.find(
+        (session) => toAdd.has(session.id) && !session.cancelled
+      );
       firstSessions.push({
         classId,
         sessionId: first ? first.id : null,
