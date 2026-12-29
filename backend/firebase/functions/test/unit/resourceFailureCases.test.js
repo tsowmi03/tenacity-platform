@@ -26,6 +26,8 @@ const { failureFields } = require("../../src/resources/failureName");
 const { resourceStage } = require("../../src/resources/resourceLog");
 const { repairDiagrams } = require("../../src/resources/diagramRepair");
 const { buildResourceDocx } = require("../../src/resources/builder");
+const { validateDiagram } = require("../../src/resources/builder/validation");
+const { renderDiagramSvgForTest } = require("../../src/resources/diagramGenerator");
 const { buildSystemPrompt } = require("../../src/resources/promptBuilder");
 const { validatePlan } = require("../../src/resources/plannedGeneration");
 const { createDurableCaller } = require("../../src/resources/durableStages");
@@ -155,6 +157,37 @@ describe("failure cases: diagrams", () => {
     assert.match(entry, /at most one extra ray at each crossing that splits one corner's angle into two parts/);
     assert.match(entry, /cannot draw a second transversal, a point between the lines, a triangle, or any other line/);
     assert.match(entry, /not by which way t slopes/);
+  });
+
+  // 27 December 2026, 22:19 UTC (the weekly health check, RES-168). The same
+  // request. The writer named the crossings in Question 9 A and B and gave them
+  // rays AP and BQ. "parallel-lines" can draw both rays but has no label for a
+  // point: the last of four repairs put "l (A)" and "m (B)" at the ends of the
+  // lines, and the diagram was left out. Without the names it can be drawn.
+  it("2026-12-27: the worksheet's writer is told parallel-lines cannot label a point", () => {
+    const prompt = buildSystemPrompt("worksheet", { year: 7, subject: "maths", answerMode: "worked" });
+    const entry = prompt.split("\n- ").find((line) => line.startsWith("parallel-lines:"));
+
+    assert.match(entry, /cannot label a point/);
+    assert.match(entry, /do not name a crossing or the end of a ray/);
+    assert.match(entry, /in the question, its answer or its diagramBrief/);
+  });
+
+  it("2026-12-27: Question 9 can be drawn once its points have no names", () => {
+    const diagram = {
+      type: "parallel-lines",
+      marked: [],
+      rays: [
+        { line: "line1", position: "below-left", lineSideLabel: "38 degrees", transversalSideLabel: "47 degrees" },
+        { line: "line2", position: "above-right", lineSideLabel: "29 degrees", transversalSideLabel: "x" },
+      ],
+      labels: { line1: "l", line2: "m", transversal: "t" },
+    };
+
+    assert.doesNotThrow(() => validateDiagram(diagram, "diagram"));
+    const rendered = renderDiagramSvgForTest(diagram);
+    const svg = String(rendered.svg || rendered);
+    for (const label of ["38°", "47°", "29°", "x"]) assert.ok(svg.includes(`>${label}<`), label);
   });
 });
 

@@ -20,6 +20,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 | Date | Entry |
 | --- | --- |
+| 2026-12-29 | [The question writer is told not to name points on a parallel-lines diagram (RES-168)](#2026-12-29--the-question-writer-is-told-not-to-name-points-on-a-parallel-lines-diagram-res-168) |
 | 2026-12-15 | [The question writer is told where the parallel-lines diagram stops (RES-165)](#2026-12-15--the-question-writer-is-told-where-the-parallel-lines-diagram-stops-res-165) |
 | 2026-12-15 | [A graph the page check resizes is no longer dropped from the booklet (RES-164)](#2026-12-15--a-graph-the-page-check-resizes-is-no-longer-dropped-from-the-booklet-res-164) |
 | 2026-12-15 | [Parallel-lines diagrams can draw a ray that splits an angle (RES-166)](#2026-12-15--parallel-lines-diagrams-can-draw-a-ray-that-splits-an-angle-res-166) |
@@ -326,6 +327,18 @@ omitted, and open follow-ups are tracked at the bottom.
 
 ---
 
+## 2026-12-29 — The question writer is told not to name points on a parallel-lines diagram (RES-168)
+
+**What changed**
+- The model writing a maths booklet is now told that a `parallel-lines` diagram can't label points, so it shouldn't name a crossing or the end of a ray (A, B, P, Q) in the question, the answer or the description of the diagram.
+- The plotter is unchanged. It could already draw the question that failed, once the points had no names. That request and its diagram are now cases in `resourceFailureCases.test.js`.
+
+**Why:** The 28 December health check lost the required diagram for a Year 7 parallel-lines question that named its crossings A and B. The diagram has labels only for the lines, the transversal and the angles, so four redraws by two models were refused.
+
+**Status:** Live. Deployed to production Cloud Functions on 29 December 2026. In-flight jobs keep questions written under the old prompt (checkpoint version kept).
+
+---
+
 ## 2026-12-15 — The question writer is told where the parallel-lines diagram stops (RES-165)
 
 **What changed**
@@ -411,7 +424,7 @@ omitted, and open follow-ups are tracked at the bottom.
 
 **Why:** Tenacity has 16 Google reviews against 113 at a competitor, and 5 of 7 surveyed parents scored 9 or 10 for recommending.
 
-**Status:** Built, not released. The rules tests pass (63 of 63). The app's code passes the format and analysis checks, but the app's tests, including the new ones for this card, were not run where this was built: they run in CI when the branch is pushed. No parent sees the card until two steps are done, in this order: deploy the Firestore rules, then release the app. Released the other way round, the app could not save an answer and the card would come back.
+**Status:** Built, not released. The rules tests pass (63 of 63). The app's code passes the format and analysis checks, but the app's tests, including the new ones for this card, were not run where this was built: they run in CI when the branch is pushed. The Firestore rules were deployed to production on 29 December 2026. No parent sees the card until the app is released. The rules had to go first. Released the other way round, the app could not save an answer and the card would come back.
 
 ---
 
