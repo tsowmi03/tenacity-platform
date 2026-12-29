@@ -294,7 +294,9 @@ A curve's equation goes in that function's "label", never on a point. A point's 
     // the example. A Year 7 question asked for a ray splitting one angle into 35°
     // and 73° before the plotter could draw one (RES-166), so every repair failed
     // and the diagram was left out. The writer now knows where the type stops.
-    writerNote: `Draws two parallel lines and one transversal, with angles marked at the eight corners where it crosses them, plus at most one extra ray at each crossing that splits one corner's angle into two parts. It cannot draw a second transversal, a point between the lines, a triangle, or any other line. Give each angle by its corner (above-left, above-right, below-left or below-right of where t crosses l or m), not by which way t slopes: the slope is drawn to fit the values. Write every question on this type so it needs nothing more than this.`,
+    // RES-168. A later question named its crossings A and B and its rays AP and BQ.
+    // Only the lines, the transversal and the angles have labels, so it was lost too.
+    writerNote: `Draws two parallel lines and one transversal, with angles marked at the eight corners where it crosses them, plus at most one extra ray at each crossing that splits one corner's angle into two parts. It cannot draw a second transversal, a point between the lines, a triangle, or any other line. It cannot label a point either: do not name a crossing or the end of a ray (no A, B, P or Q, and no angle written with three letters) in the question, its answer or its diagramBrief. Say "the crossing on l" and call an angle by its value or its letter, such as x. Give each angle by its corner (above-left, above-right, below-left or below-right of where t crosses l or m), not by which way t slopes: the slope is drawn to fit the values. Write every question on this type so it needs nothing more than this.`,
     fixture: {
       type: "parallel-lines",
       marked: [
